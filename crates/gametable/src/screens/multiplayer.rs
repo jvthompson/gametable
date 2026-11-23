@@ -28,7 +28,7 @@ use gametable_core::uuid::new_v4_uuid;
 use crate::app::{Frame, Screen, ScreenCommand};
 use crate::data::deck_library::load_all_decks_for_game;
 use crate::data::deck_store::{DeckStore, ServerDeckStore};
-use crate::data::game_loader::load_games_from_folder;
+use crate::data::game_library_cache::game_library_now;
 use crate::data::image_resolver::merge_local_image_paths;
 use crate::data::profile;
 use crate::graphics::tessellation::DrawMode;
@@ -1138,8 +1138,7 @@ impl ClientGame {
         if !Path::new(&library).is_dir() {
             return remote;
         }
-        let (games, _) = load_games_from_folder(&library);
-        match games.iter().find(|game| game.id == remote.id) {
+        match game_library_now(&library).game_by_id(&remote.id) {
             Some(local) => merge_local_image_paths(&remote, local),
             None => remote,
         }

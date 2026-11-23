@@ -22,6 +22,7 @@ use sdl3::mouse::{Cursor, SystemCursor};
 use sdl3::video::Window;
 
 use crate::data::display_settings::HandSettings;
+use crate::data::game_library_cache::preload_game_library;
 use crate::data::legacy_migration::{LegacyMigrationJob, plan_legacy_migration, size_text};
 use crate::data::paths::{AppPaths, DEFAULT_IDENTITY, LEGACY_IDENTITIES};
 use crate::data::profile;
@@ -465,6 +466,10 @@ impl App {
         }
         app.apply_scale(true);
         app.window.maximize();
+        // A migration may still move games into the library; it preloads once it finishes.
+        if app.legacy_migration.is_none() {
+            app.start_game_library_preload();
+        }
         let home = home();
         app.run_commands(vec![ScreenCommand::Push(home)]);
         Ok(app)
@@ -472,6 +477,7 @@ impl App {
 
     /// The old app's data is in place: picks up its settings, profile, theme and scale, as if the
     /// app had started with them. A failed copy says so and carries on with fresh settings.
+    /// Either way, the game library preloads now that the games are where they'll stay.
     fn finish_legacy_migration(&mut self, result: Result<(), String>) {
         match result {
             Ok(()) => {
@@ -488,6 +494,14 @@ impl App {
                 ),
             ),
         }
+        self.start_game_library_preload();
+    }
+
+    /// Starts loading the game library in the background, so the first game picker opens with
+    /// its games ready.
+    fn start_game_library_preload(&self) {
+        let library = self.paths.games_folder(&self.settings).to_string_lossy().into_owned();
+        preload_game_library(&library);
     }
 
     fn elapsed(&self) -> f64 {

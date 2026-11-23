@@ -680,6 +680,13 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     built-in decks from the zip; the manifest uses the folder walk's rules, so its hash equals the unpacked game's
     (tested). Admin file list/upload/delete refuse packaged games; deleting the game removes the package; admin
     install still unzips.
+- [x] **Game library cache** (`data/game_library_cache.rs`): the game pickers no longer reload every game on the UI
+  thread each time one opens (about 250 ms release / 630 ms debug on the real library, mostly zip tables of
+  contents and parsing `gamedef.json`). The library loads on a background thread (preloaded at startup, or after
+  the legacy migration finishes) and is shared until its files change: a stamp of every game folder's
+  `gamedef.json` and every `.gamedef` (name, size, modified time) is compared on each request, so editor saves,
+  installs, extractions and outside copies are picked up without hooks. Refresh forces a reload
+  (`forget_game_library`). The multiplayer local-image lookup uses `game_library_now` (loads at once if not ready).
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1169,3 +1176,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   starts) and added to the end of the title prompt as "Additional instructions for the title: …"
   (`SuggestionTarget::Title { custom_instructions }`, `ClaudeCardRequest::custom_instructions`). Test:
   `the_users_instructions_go_at_the_end_of_the_title_prompt`. Checked: the dialog on a scratch ahlcg copy.
+- 2026-11-23: **Game library cache.** The game pickers take their games from a shared library loaded on a background
+  thread and preloaded at startup; it reloads only when a game's `gamedef.json` or `.gamedef` changes (name, size,
+  modified time) or on Refresh. Measured first: ~255 ms (release) / ~630 ms (debug) of UI-thread work per picker
+  open on the real library. Test: `loads_in_the_background_and_reloads_when_files_change`. Checked: the practice
+  picker shows its progress bar animating, then every game from `D:\CardfluxLibrary\game_library`.

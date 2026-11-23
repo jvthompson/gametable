@@ -3,12 +3,14 @@
 //! that screens embed, not a screen itself.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use gametable_core::models::GameDefinition;
 
 use crate::app::Frame;
 use crate::data::file_system::{folder_has_entries, is_same_path, move_folder_contents};
-use crate::data::game_loader::{load_games_from_folder, load_standard_deck};
+use crate::data::game_library_cache::{LoadedGameLibrary, forget_game_library, request_game_library};
+use crate::data::game_loader::load_standard_deck;
 use crate::data::image_resolver::{clear_existence_cache, resolve_game_logo_image_path};
 use crate::data::paths::set_games_folder;
 use crate::graphics::draw_list::Color;
@@ -200,15 +202,16 @@ impl MoveLibraryPrompt {
 }
 
 /// The embedded game picker.
+///
+/// GameTable change: the games come from the shared [`crate::data::game_library_cache`], which loads them on
+/// a background thread and keeps them between pickers, so opening a picker doesn't freeze the
+/// window. The progress bar shows while the library is still loading.
 pub struct GamePicker {
     pub exclude_standard_deck: bool,
     directory_path: String,
     standard_deck: GameDefinition,
-    games: Vec<GameDefinition>,
-    busy: bool,
-    error: Option<String>,
-    /// Frames until the load runs (so the progress bar gets drawn first).
-    pending_load: Option<u32>,
+    /// `None` while the library is loading.
+    library: Option<Arc<LoadedGameLibrary>>,
     folder_picker: Option<FilePicker>,
     move_prompt: Option<MoveLibraryPrompt>,
 }
@@ -217,49 +220,42 @@ impl GamePicker {
     /// `P.new(onGameChosen, opts)`; `exclude_standard_deck` hides the Standard 52-Card Deck (it
     /// can't be customized, so the deck editors leave it out).
     pub fn new(frame: &Frame, exclude_standard_deck: bool) -> GamePicker {
-        let mut picker = GamePicker {
+        // Logos may have been added or removed since the last picker was open.
+        clear_existence_cache();
+        let directory_path = frame.paths.games_folder(frame.settings).to_string_lossy().into_owned();
+        GamePicker {
             exclude_standard_deck,
-            directory_path: frame.paths.games_folder(frame.settings).to_string_lossy().into_owned(),
+            library: request_game_library(&directory_path),
+            directory_path,
             standard_deck: load_standard_deck(),
-            games: Vec::new(),
-            busy: false,
-            error: None,
-            pending_load: None,
             folder_picker: None,
             move_prompt: None,
-        };
-        picker.refresh();
-        picker
+        }
     }
 
-    /// Loads on the second update from now so the progress indicator gets a frame first.
+    /// The Refresh button: loads every game again, even ones whose files look unchanged.
     pub fn refresh(&mut self) {
-        self.busy = true;
-        self.error = None;
-        self.pending_load = Some(2);
+        clear_existence_cache();
+        forget_game_library();
+        self.library = request_game_library(&self.directory_path);
     }
 
+    fn is_loading(&self) -> bool {
+        self.library.is_none()
+    }
+
+    /// Picks up the library once its background load finishes.
     pub fn update(&mut self) {
-        let Some(frames_left) = self.pending_load else { return };
-        if frames_left > 1 {
-            self.pending_load = Some(frames_left - 1);
-            return;
+        if self.is_loading() {
+            self.library = request_game_library(&self.directory_path);
         }
-        self.pending_load = None;
-        clear_existence_cache();
-        let (mut games, _errors) = load_games_from_folder(&self.directory_path);
-        games.sort_by(|first, second| first.name.cmp(&second.name));
-        if games.is_empty() {
-            self.error = Some("No valid games found in that folder.".to_string());
-        }
-        self.games = games;
-        self.busy = false;
     }
 
     fn use_folder(&mut self, frame: &mut Frame, folder: String) {
         let _ = set_games_folder(frame.settings, &folder);
         self.directory_path = folder;
-        self.refresh();
+        clear_existence_cache();
+        self.library = request_game_library(&self.directory_path);
     }
 
     /// Draws the picker; returns the game the player chose this frame.
@@ -277,11 +273,11 @@ impl GamePicker {
             .middle_of(40.0)
             .ellipsis();
         frame.text(&self.directory_path, x, row_y, path_options);
-        let refresh_options = IconButtonOptions::tooltip("Refresh").id("gp:refresh").disabled(self.busy);
+        let refresh_options = IconButtonOptions::tooltip("Refresh").id("gp:refresh").disabled(self.is_loading());
         if frame.icon_button("refresh", x + width - 88.0, row_y, &refresh_options) {
             self.refresh();
         }
-        let folder_options = IconButtonOptions::tooltip("Change Folder...").id("gp:folder").disabled(self.busy);
+        let folder_options = IconButtonOptions::tooltip("Change Folder...").id("gp:folder").disabled(self.is_loading());
         if frame.icon_button("folder_open", x + width - 44.0, row_y, &folder_options) {
             self.folder_picker = Some(FilePicker::new(
                 frame,
@@ -292,17 +288,23 @@ impl GamePicker {
             ));
         }
         row_y += 44.0;
-        if self.busy {
-            frame.progress_bar(x, row_y + 4.0, width, 2.0, None, None);
-            row_y += 10.0;
-        } else if let Some(error) = &self.error {
-            frame.text(error, x, row_y + 4.0, TextOptions::new().color(fixed::RED).width(width));
-            row_y += 24.0;
+        match &self.library {
+            None => {
+                frame.progress_bar(x, row_y + 4.0, width, 2.0, None, None);
+                row_y += 10.0;
+            }
+            Some(library) if library.games.is_empty() => {
+                let error_options = TextOptions::new().color(fixed::RED).width(width);
+                frame.text("No valid games found in that folder.", x, row_y + 4.0, error_options);
+                row_y += 24.0;
+            }
+            Some(_) => {}
         }
         row_y += 12.0;
 
+        let library_games = self.library.as_ref().map_or(&[][..], |library| &library.games[..]);
         let mut games: Vec<&GameDefinition> =
-            self.games.iter().filter(|game| game.id != self.standard_deck.id).collect();
+            library_games.iter().filter(|game| game.id != self.standard_deck.id).collect();
         if !self.exclude_standard_deck {
             games.push(&self.standard_deck);
         }

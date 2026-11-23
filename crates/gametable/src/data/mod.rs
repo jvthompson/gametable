@@ -8,6 +8,7 @@ pub mod file_system;
 pub mod game_extract;
 pub mod game_files;
 pub mod game_install;
+pub mod game_library_cache;
 pub mod game_loader;
 pub mod game_package;
 pub mod gamedef_ops;
