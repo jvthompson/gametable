@@ -1181,3 +1181,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   modified time) or on Refresh. Measured first: ~255 ms (release) / ~630 ms (debug) of UI-thread work per picker
   open on the real library. Test: `loads_in_the_background_and_reloads_when_files_change`. Checked: the practice
   picker shows its progress bar animating, then every game from `D:\CardfluxLibrary\game_library`.
+- 2026-11-23: **Minimize button.** The title bar's light/dark toggle (from the original) is replaced by a Minimize
+  button (`TitleAction::Minimize`, `remove` glyph, left of Maximize); light/dark stays in Settings > Appearance >
+  Dark mode, which already existed. Checked: capture of Home with the Settings dialog open.

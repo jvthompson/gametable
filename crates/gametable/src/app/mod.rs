@@ -303,7 +303,7 @@ enum TitleAction {
     Back,
     Close,
     Maximize,
-    Theme,
+    Minimize,
 }
 
 /// What drawing the title bar reports: a clicked button and the draggable span.
@@ -893,9 +893,8 @@ impl App {
                         self.window.maximize();
                     }
                 }
-                Some(TitleAction::Theme) => {
-                    self.theme.is_dark = !self.theme.is_dark;
-                    profile::set_dark_mode(&mut self.settings, self.theme.is_dark);
+                Some(TitleAction::Minimize) => {
+                    self.window.minimize();
                 }
                 Some(TitleAction::Back) => {
                     let (_, back_commands) = self.with_frame(|frame, screens| {
@@ -990,11 +989,10 @@ fn draw_title_bar(frame: &mut Frame, title: &str, shows_back: bool, maximized: b
     if frame.icon_button(maximize_icon, button_x, 8.0, &button("title:max", maximize_tooltip)) {
         action = Some(TitleAction::Maximize);
     }
+    // GameTable change: the original had a light/dark toggle here; it's in Settings > Appearance.
     button_x -= 48.0;
-    let (theme_icon, theme_tooltip) =
-        if frame.theme.is_dark { ("light_mode", "Switch to light mode") } else { ("dark_mode", "Switch to dark mode") };
-    if frame.icon_button(theme_icon, button_x, 8.0, &button("title:theme", theme_tooltip)) {
-        action = Some(TitleAction::Theme);
+    if frame.icon_button("remove", button_x, 8.0, &button("title:min", "Minimize")) {
+        action = Some(TitleAction::Minimize);
     }
     TitleBarResult { action, title_end, buttons_start: button_x - 4.0 }
 }
