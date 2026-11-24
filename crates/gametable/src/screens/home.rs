@@ -1,23 +1,37 @@
-//! The Home screen. Port of `src/ui/screens/home.lua` (from `home_screen.dart`, since extended
-//! with an inline Join panel — host/port fields right on Home with a one-tap reconnect to the
-//! last server — and a two-column layout that becomes a Join/Host toggle when the window is
-//! narrow).
+//! The Home screen. Port of `src/ui/screens/home.lua` (from `home_screen.dart`).
+//!
+//! GameTable change: Host Game / Join Game / Practice Offline buttons on the left, and on the
+//! right one card whose content follows the button pressed: the active game (the default, with
+//! its Deck Editor and Game Definition Editor), the Join fields, or the player count and then
+//! Host Setup or the practice game. The active game is remembered between launches, so hosting
+//! and practising don't ask for a game. The player's avatar sits in the lower-right corner above
+//! the tool icons.
 
+use gametable_core::models::GameDefinition;
 use gametable_core::protocol::DEFAULT_GAME_PORT;
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::app::{Frame, Screen, ScreenCommand};
+use crate::data::active_game::{active_game_id, resolve_active_game, save_active_game_id};
+use crate::data::game_files::is_packaged_game_folder;
 use crate::data::game_install::{GameInstallJob, InstallPlan, plan_install};
+use crate::data::game_library_cache::request_game_library;
+use crate::data::game_loader::STANDARD_DECK_ID;
+use crate::data::gamedef_ops::{find_game_definition_file, load_game_definition_file};
 use crate::data::image_resolver::clear_existence_cache;
 use crate::data::profile::{self, RecentServer};
 use crate::platform::updater::{self, AvailableRelease, UpdateJob, UpdateProgress};
-use crate::screens::deck_editor::DeckEditorGameSelect;
+use crate::screens::active_game_select::ActiveGameSelect;
+use crate::screens::deck_editor::DeckEditor;
 use crate::screens::edit_player_settings::EditPlayerSettings;
-use crate::screens::gamedef::GameDefinitionEntry;
+use crate::screens::game_picker::GameTile;
+use crate::screens::gamedef::{GameDefinitionEditor, GameDefinitionEntry};
 use crate::screens::info_dialogs::{show_controls_dialog, show_support_dialog};
-use crate::screens::multiplayer::Join;
-use crate::screens::player_count::PlayerCount;
+use crate::screens::load_saved_game::{LoadSavedGame, OnLoaded};
+use crate::screens::multiplayer::{HostSetup, HostSetupResponse, Join};
+use crate::screens::practice_game::{PracticeGame, build_practice_players};
 use crate::screens::recent_servers::recent_servers_dropdown;
 use crate::screens::settings_dialog::SettingsDialog;
 use crate::ui::components::{AvatarSource, BannerKind};
@@ -26,7 +40,7 @@ use crate::ui::draw::TextOptions;
 use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{Weight, with_alpha};
-use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions};
+use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions, ScrollbarStyle};
 use crate::version;
 use gametable_core::util::trim_lua_whitespace;
 
@@ -35,9 +49,28 @@ const WIDE_BREAKPOINT: f32 = 760.0;
 /// The logo's width when the window is too short for more (the original's fixed size).
 const LOGO_MINIMUM_WIDTH: f32 = 220.0;
 const RECONNECT_BANNER_HEIGHT: f32 = 76.0;
-/// The left column sets the wide layout's height: it's taller than the join card with or
-/// without a recent server.
-const LEFT_COLUMN_HEIGHT: f32 = 16.0 + 160.0 + 12.0 + 30.0 + 24.0 + 48.0 + 16.0 + 40.0 + 40.0;
+
+/// The left column's Host Game / Join Game / Practice Offline buttons.
+const ACTION_BUTTON_HEIGHT: f32 = 48.0;
+const ACTION_BUTTON_GAP: f32 = 16.0;
+const ACTION_COLUMN_HEIGHT: f32 = 3.0 * ACTION_BUTTON_HEIGHT + 2.0 * ACTION_BUTTON_GAP;
+
+/// The right-hand card: padding, then the title row (icon, title, Back), then the panel.
+const CARD_PADDING: f32 = 24.0;
+const CARD_HEADER_HEIGHT: f32 = 36.0;
+const CARD_HEADER_GAP: f32 = 16.0;
+/// The active game card's height, the shortest the card gets (so the shorter panels don't move
+/// anything); taller panels (Host Setup) shrink the logo to make room.
+const NOMINAL_CARD_HEIGHT: f32 = 2.0 * CARD_PADDING + CARD_HEADER_HEIGHT + CARD_HEADER_GAP + ACTIVE_GAME_BODY_HEIGHT;
+
+/// The active game's tile, as in the game picker but smaller.
+const ACTIVE_GAME_TILE_WIDTH: f32 = 168.0;
+const ACTIVE_GAME_TILE_HEIGHT: f32 = ACTIVE_GAME_TILE_WIDTH + 64.0;
+const ACTIVE_GAME_BODY_HEIGHT: f32 = ACTIVE_GAME_TILE_HEIGHT + 20.0 + 48.0 + 12.0 + 48.0;
+
+/// The profile in the lower-right corner, above the tool icons.
+const CORNER_AVATAR_SIZE: f32 = 56.0;
+const CORNER_BLOCK_WIDTH: f32 = 128.0;
 
 /// `Home.joinFieldsHeight(hasRecent)`: the reconnect banner and its divider line when there's a
 /// recent server, then the address and port fields and the Connect button.
@@ -49,11 +82,45 @@ fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Join or Host in the narrow layout.
+/// The left column's buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HomeTab {
-    Join,
+enum HomeAction {
     Host,
+    Join,
+    Practice,
+}
+
+/// What the right-hand card shows.
+enum HomePanel {
+    ActiveGame,
+    Join,
+    HostPlayerCount,
+    /// Waiting for players, then Start Game.
+    Hosting(HostSetup),
+    PracticePlayerCount,
+}
+
+impl HomePanel {
+    /// The left-column button that opened this panel.
+    fn action(&self) -> Option<HomeAction> {
+        match self {
+            HomePanel::ActiveGame => None,
+            HomePanel::Join => Some(HomeAction::Join),
+            HomePanel::HostPlayerCount | HomePanel::Hosting(_) => Some(HomeAction::Host),
+            HomePanel::PracticePlayerCount => Some(HomeAction::Practice),
+        }
+    }
+
+    /// The card's title and its icon.
+    fn title(&self) -> (&'static str, String) {
+        match self {
+            HomePanel::ActiveGame => ("style", "Active Game".to_string()),
+            HomePanel::Join => ("sports_esports", "Join a Game".to_string()),
+            HomePanel::HostPlayerCount => ("group", "Host Game".to_string()),
+            HomePanel::Hosting(_) => ("group", "Host Game".to_string()),
+            HomePanel::PracticePlayerCount => ("person", "Practice Offline".to_string()),
+        }
+    }
 }
 
 /// A dialog Home has open.
@@ -96,15 +163,28 @@ fn update_phase_label(progress: &UpdateProgress) -> String {
 pub struct Home {
     /// The orange banner (`App.popToHome(message)`).
     message: Option<String>,
-    tab: HomeTab,
+    panel: HomePanel,
+    /// The panel's content height last frame, which sizes the card this frame.
+    panel_content_height: f32,
+    /// The active game, once the library has loaded.
+    active_game: Option<GameDefinition>,
+    /// Whether the library has loaded at least once (before that the card shows a progress bar
+    /// rather than "No game selected").
+    library_loaded: bool,
+    /// Waiting for the game library to (re)load, to pick up the active game.
+    library_requested: bool,
+    /// Host Game or Practice Offline pressed with no active game: opened once one is chosen.
+    action_after_game_pick: Option<HomeAction>,
     join_host: String,
     join_port: String,
     recent_open: bool,
     dialog: Option<HomeDialog>,
     /// A newer release found by the launch check (`updater.state`).
     update_available: Option<AvailableRelease>,
-    /// Development hook (`GAMETABLE_HOME_OPEN=settings|support|editplayer|controls|recent`, or
-    /// `drop:<file>` to act as if that file were dropped on Home): opened on the first frame.
+    /// Development hook (`GAMETABLE_HOME_OPEN=settings|support|editplayer|controls|recent|join|
+    /// host|host:<players>|practice|choosegame|activegame:<id>`, or `drop:<file>` to act as if
+    /// that file were dropped on Home; several separated by commas): opened once the game library
+    /// has loaded.
     development_open: Option<String>,
 }
 
@@ -112,7 +192,12 @@ impl Home {
     pub fn new(message: Option<String>) -> Home {
         Home {
             message,
-            tab: HomeTab::Join,
+            panel: HomePanel::ActiveGame,
+            panel_content_height: ACTIVE_GAME_BODY_HEIGHT,
+            active_game: None,
+            library_loaded: false,
+            library_requested: true,
+            action_after_game_pick: None,
             join_host: String::new(),
             join_port: DEFAULT_GAME_PORT.to_string(),
             recent_open: false,
@@ -134,13 +219,37 @@ impl Home {
         }
     }
 
-    fn open_development_dialog(&mut self, frame: &mut Frame) {
-        match self.development_open.take().as_deref() {
+    /// Opens each comma-separated item of the development hook in turn.
+    fn open_development_items(&mut self, frame: &mut Frame) {
+        let Some(items) = self.development_open.take() else { return };
+        for item in items.split(',') {
+            self.open_development_item(frame, item.trim());
+        }
+    }
+
+    fn open_development_item(&mut self, frame: &mut Frame, item: &str) {
+        match Some(item) {
+            Some(game) if game.starts_with("activegame:") => {
+                save_active_game_id(frame.settings, &game[11..]);
+                self.library_requested = true;
+                self.poll_game_library(frame);
+            }
             Some("settings") => self.dialog = Some(HomeDialog::Settings(SettingsDialog::new())),
             Some("support") => self.dialog = Some(HomeDialog::Support),
             Some("controls") => self.dialog = Some(HomeDialog::Controls),
             Some("editplayer") => self.dialog = Some(HomeDialog::EditPlayer(EditPlayerSettings::new(frame))),
-            Some("recent") => self.recent_open = true,
+            Some("recent") => {
+                self.switch_panel(HomePanel::Join);
+                self.recent_open = true;
+            }
+            Some("join") => self.switch_panel(HomePanel::Join),
+            Some("host") => self.switch_panel(HomePanel::HostPlayerCount),
+            Some(host) if host.starts_with("host:") => {
+                let player_count = host[5..].parse().unwrap_or(2);
+                self.switch_panel(HomePanel::Hosting(HostSetup::new(frame, player_count)));
+            }
+            Some("practice") => self.switch_panel(HomePanel::PracticePlayerCount),
+            Some("choosegame") => Self::push_active_game_select(frame),
             Some(dropped) if dropped.starts_with("drop:") => self.install_dropped_file(frame, &dropped[5..]),
             // With `GAMETABLE_UPDATE_TEST_URL`: the confirmation, or the update straight away.
             Some("update") => self.dialog = updater::available_release().map(HomeDialog::ConfirmUpdate),
@@ -154,6 +263,105 @@ impl Home {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // The active game
+    // -----------------------------------------------------------------------
+
+    /// Picks up the active game once the (shared, background-loaded) game library is ready.
+    fn poll_game_library(&mut self, frame: &mut Frame) {
+        if !self.library_requested {
+            return;
+        }
+        let folder = frame.paths.games_folder(frame.settings).to_string_lossy().into_owned();
+        if let Some(library) = request_game_library(&folder) {
+            self.active_game = resolve_active_game(frame.settings, &library);
+            self.library_loaded = true;
+            self.library_requested = false;
+        }
+    }
+
+    fn push_active_game_select(frame: &mut Frame) {
+        let screen = ActiveGameSelect::new(frame);
+        frame.commands.push(ScreenCommand::Push(Box::new(screen)));
+    }
+
+    /// The active game for Host Game or Practice Offline. With none, opens the game selection
+    /// screen and remembers `action` to continue with once a game is chosen.
+    fn active_game_or_choose(&mut self, frame: &mut Frame, action: HomeAction) -> Option<GameDefinition> {
+        if self.active_game.is_none() && (self.library_loaded || active_game_id(frame.settings).is_none()) {
+            self.action_after_game_pick = Some(action);
+            Self::push_active_game_select(frame);
+        }
+        self.active_game.clone()
+    }
+
+    fn open_deck_editor(frame: &mut Frame, game: &GameDefinition) {
+        frame.commands.push(ScreenCommand::Push(Box::new(DeckEditor::new(game.clone(), None, None))));
+    }
+
+    /// The Game Definition Editor on the active game: straight in for a game folder; a packaged
+    /// `.gamedef` is offered for extracting first. Reads the definition fresh from disk, as the
+    /// editor's own game list does.
+    fn open_game_definition_editor(frame: &mut Frame, game: &GameDefinition) {
+        let Some(folder) = game.folder_path.clone() else { return };
+        if is_packaged_game_folder(&folder) {
+            let screen = GameDefinitionEntry::extract_first(frame, game.clone());
+            frame.commands.push(ScreenCommand::Push(Box::new(screen)));
+            return;
+        }
+        let loaded = find_game_definition_file(&folder)
+            .ok_or_else(|| format!("No gamedef.json found in {folder}."))
+            .and_then(|path| load_game_definition_file(&path, &folder));
+        match loaded {
+            Ok(game) => frame.commands.push(ScreenCommand::Push(Box::new(GameDefinitionEditor::new(game)))),
+            Err(error) => frame.ui.alert("Couldn't Open Game", &error),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Panels
+    // -----------------------------------------------------------------------
+
+    /// Shows `panel` in the card; leaving Host Setup stops hosting.
+    fn switch_panel(&mut self, panel: HomePanel) {
+        if let HomePanel::Hosting(host) = &mut self.panel {
+            host.stop();
+        }
+        self.panel = panel;
+        self.recent_open = false;
+    }
+
+    /// A left-column button (or the continuation after choosing a game).
+    fn open_action(&mut self, frame: &mut Frame, action: HomeAction) {
+        if self.panel.action() == Some(action) {
+            return;
+        }
+        match action {
+            HomeAction::Join => self.switch_panel(HomePanel::Join),
+            HomeAction::Host | HomeAction::Practice => {
+                if self.active_game_or_choose(frame, action).is_none() && self.library_loaded {
+                    return;
+                }
+                let panel = if action == HomeAction::Host {
+                    HomePanel::HostPlayerCount
+                } else {
+                    HomePanel::PracticePlayerCount
+                };
+                self.switch_panel(panel);
+            }
+        }
+    }
+
+    /// Back: Host Setup returns to its player count, everything else to the active game.
+    fn go_back(&mut self) {
+        let previous = if matches!(self.panel, HomePanel::Hosting(_)) {
+            HomePanel::HostPlayerCount
+        } else {
+            HomePanel::ActiveGame
+        };
+        self.switch_panel(previous);
+    }
+
     /// Opens the Join screen for this address, which connects straight away (an unparsable port
     /// means the default port).
     fn connect(frame: &mut Frame, host: &str, port: &str) {
@@ -162,34 +370,229 @@ impl Home {
         frame.commands.push(ScreenCommand::Push(Box::new(join)));
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_profile(
+    /// The left column: Host Game, Join Game, Practice Offline.
+    fn draw_action_buttons(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32) {
+        let actions = [
+            (HomeAction::Host, "Host Game", "home:host"),
+            (HomeAction::Join, "Join Game", "home:join"),
+            (HomeAction::Practice, "Practice Offline", "home:practice"),
+        ];
+        let mut button_y = y;
+        for (action, label, id) in actions {
+            let options = ButtonOptions::variant(ButtonVariant::Outlined).id(id);
+            if frame.button(label, x, button_y, Some(width), Some(ACTION_BUTTON_HEIGHT), &options) {
+                self.open_action(frame, action);
+            }
+            button_y += ACTION_BUTTON_HEIGHT + ACTION_BUTTON_GAP;
+        }
+    }
+
+    /// The right-hand card at (x, y), at most `max_height` tall: the title row, then the panel
+    /// (scrolling if it doesn't fit).
+    fn draw_panel_card(
         &mut self,
         frame: &mut Frame,
         x: f32,
         y: f32,
         width: f32,
-        avatar_size: f32,
-        name_gap: f32,
-        name_size: f32,
-        name_height: f32,
+        max_height: f32,
+        recent: &[RecentServer],
     ) {
         let palette = frame.palette();
-        let block_height = avatar_size + name_gap + name_height;
-        let region = frame.ui.region("home:profile", x, y, width, block_height, RegionOptions::hand());
-        if region.hovered {
-            frame.fill_rect(x, y, width, block_height, 12.0, with_alpha(palette.on_surface, 0.05));
+        let chrome_height = 2.0 * CARD_PADDING + CARD_HEADER_HEIGHT + CARD_HEADER_GAP;
+        let card_height = (chrome_height + self.panel_content_height).min(max_height.max(chrome_height + 120.0));
+        frame.card(x, y, width, card_height, Some(20.0), None, true);
+
+        let inner_x = x + CARD_PADDING;
+        let inner_width = width - 2.0 * CARD_PADDING;
+        let header_y = y + CARD_PADDING;
+        let (icon, title) = self.panel.title();
+        frame.icon(icon, inner_x, header_y + (CARD_HEADER_HEIGHT - 22.0) / 2.0, 22.0, palette.primary);
+        let header_button_width = 140.0;
+        let title_options = TextOptions::new()
+            .size(18.0)
+            .color(palette.on_surface)
+            .width(inner_width - 30.0 - header_button_width)
+            .middle_of(CARD_HEADER_HEIGHT)
+            .ellipsis();
+        frame.text(&title, inner_x + 30.0, header_y, title_options);
+        // Back on every panel but the active game, which offers Change Game there instead.
+        let (header_label, header_icon, header_id) = match self.panel {
+            HomePanel::ActiveGame => ("Change Game", "swap_horiz", "home:changegame"),
+            _ => ("Back", "arrow_back", "home:back"),
+        };
+        let header_options = ButtonOptions::text().icon(header_icon).id(header_id);
+        let show_header_button = !matches!(self.panel, HomePanel::ActiveGame) || self.active_game.is_some();
+        if show_header_button {
+            let button_width = frame.button_width(header_label, &header_options);
+            let button_x = inner_x + inner_width - button_width + 12.0;
+            let clicked = frame.button(
+                header_label,
+                button_x,
+                header_y,
+                Some(button_width),
+                Some(CARD_HEADER_HEIGHT),
+                &header_options,
+            );
+            if clicked {
+                match self.panel {
+                    HomePanel::ActiveGame => Self::push_active_game_select(frame),
+                    _ => self.go_back(),
+                }
+            }
         }
-        let avatar_x = x + (width - avatar_size) / 2.0;
-        let avatar_path = frame.profile.avatar_path.clone();
-        let color = frame.profile.color;
-        frame.avatar(avatar_x, y, avatar_size, color, avatar_path.as_deref().map(AvatarSource::Path), true);
-        let name = frame.profile.display_name();
-        let name_options = TextOptions::new().size(name_size).width(width).centered().ellipsis();
-        frame.text(&name, x, y + avatar_size + name_gap, name_options);
-        if region.clicked {
-            self.dialog = Some(HomeDialog::EditPlayer(EditPlayerSettings::new(frame)));
+
+        // The panel scrolls inside the card when the window is too short for it.
+        let body_y = header_y + CARD_HEADER_HEIGHT + CARD_HEADER_GAP;
+        let body_height = y + card_height - CARD_PADDING - body_y;
+        let scroll_offset = frame.begin_scroll("home:panel", x, body_y, width, body_height);
+        let content_height = self.draw_panel_body(frame, inner_x, body_y - scroll_offset, inner_width, recent);
+        frame.end_scroll("home:panel", content_height, &ScrollbarStyle::default());
+        self.panel_content_height = content_height;
+    }
+
+    /// The current panel's content; returns its height.
+    fn draw_panel_body(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, recent: &[RecentServer]) -> f32 {
+        match self.panel {
+            HomePanel::ActiveGame => self.draw_active_game(frame, x, y, width),
+            HomePanel::Join => {
+                self.draw_join_fields(frame, x, y, width, recent);
+                join_fields_height(!recent.is_empty())
+            }
+            HomePanel::HostPlayerCount => self.draw_player_count(frame, x, y, width, HomeAction::Host),
+            HomePanel::PracticePlayerCount => self.draw_player_count(frame, x, y, width, HomeAction::Practice),
+            HomePanel::Hosting(_) => self.draw_hosting(frame, x, y, width),
         }
+    }
+
+    /// The active game's tile with its Deck Editor and Game Definition Editor, or the way to
+    /// choose one.
+    fn draw_active_game(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32) -> f32 {
+        let palette = frame.palette();
+        if !self.library_loaded {
+            frame.progress_bar(x, y + 4.0, width, 2.0, None, None);
+            let options = TextOptions::new().width(width).centered().color(palette.on_surface_variant);
+            frame.text("Loading games...", x, y + 20.0, options);
+            return ACTIVE_GAME_BODY_HEIGHT;
+        }
+        let Some(game) = self.active_game.clone() else {
+            let mut row_y = y + 48.0;
+            frame.icon("style", x + (width - 48.0) / 2.0, row_y, 48.0, palette.on_surface_variant);
+            row_y += 48.0 + 16.0;
+            let options = TextOptions::new().width(width).centered().color(palette.on_surface_variant);
+            frame.text("No game selected.", x, row_y, options);
+            row_y += 20.0 + 24.0;
+            let choose_options = ButtonOptions::variant(ButtonVariant::Filled).id("home:choosegame");
+            if frame.button("Choose a Game", x, row_y, Some(width), Some(48.0), &choose_options) {
+                Self::push_active_game_select(frame);
+            }
+            return ACTIVE_GAME_BODY_HEIGHT;
+        };
+        let mut row_y = y;
+        let tile_x = x + (width - ACTIVE_GAME_TILE_WIDTH) / 2.0;
+        let tile = GameTile { tooltip: Some("Change game"), ..GameTile::for_game(&game) };
+        if frame.game_tile(&tile, tile_x, row_y, ACTIVE_GAME_TILE_WIDTH, ACTIVE_GAME_TILE_HEIGHT) {
+            Self::push_active_game_select(frame);
+        }
+        row_y += ACTIVE_GAME_TILE_HEIGHT + 20.0;
+        // The built-in Standard 52-Card Deck can't be edited or have decks built for it.
+        let is_standard_deck = game.id == STANDARD_DECK_ID;
+        let deck_options = ButtonOptions::variant(ButtonVariant::Outlined)
+            .icon("layers")
+            .id("home:deckeditor")
+            .disabled(is_standard_deck);
+        if frame.button("Deck Editor", x, row_y, Some(width), Some(48.0), &deck_options) {
+            Self::open_deck_editor(frame, &game);
+        }
+        row_y += 48.0 + 12.0;
+        let editor_options = ButtonOptions::variant(ButtonVariant::Outlined)
+            .icon("build")
+            .id("home:gamedefeditor")
+            .disabled(is_standard_deck);
+        if frame.button("Game Definition Editor", x, row_y, Some(width), Some(48.0), &editor_options) {
+            Self::open_game_definition_editor(frame, &game);
+        }
+        row_y += 48.0;
+        if is_standard_deck {
+            row_y += 12.0;
+            let message = "The built-in Standard 52-Card Deck can't be edited.";
+            let options = TextOptions::new().size(12.0).width(width).centered().color(palette.on_surface_variant);
+            frame.text(message, x, row_y, options);
+            row_y += frame.text_height(message, width, 12.0, Weight::Regular);
+        }
+        row_y - y
+    }
+
+    /// "How many players?" for hosting (2-4) or "How many decks?" for practice (1-4), with Load a
+    /// Saved Game under the practice counts.
+    fn draw_player_count(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, action: HomeAction) -> f32 {
+        let (question, counts): (&str, &[usize]) = match action {
+            HomeAction::Practice => ("How many decks?", &[1, 2, 3, 4]),
+            _ => ("How many players?", &[2, 3, 4]),
+        };
+        let mut row_y = y;
+        frame.text(question, x, row_y, TextOptions::new().bold().width(width).centered());
+        row_y += 20.0 + 24.0;
+        for &count in counts {
+            let label = if count == 1 { "1 Player".to_string() } else { format!("{count} Players") };
+            let id = format!("home:count{count}");
+            let options = ButtonOptions::variant(ButtonVariant::Filled).id(&id);
+            if frame.button(&label, x, row_y, Some(width), Some(48.0), &options) {
+                self.choose_player_count(frame, action, count);
+            }
+            row_y += 60.0;
+        }
+        if action == HomeAction::Practice {
+            let options = ButtonOptions::text().icon("folder_open").id("home:practice:load");
+            if frame.button("Load a Saved Game...", x, row_y, Some(width), Some(40.0), &options) {
+                self.load_practice_save(frame);
+            }
+            row_y += 40.0;
+        } else {
+            row_y -= 12.0;
+        }
+        row_y - y
+    }
+
+    fn choose_player_count(&mut self, frame: &mut Frame, action: HomeAction, count: usize) {
+        let Some(game) = self.active_game_or_choose(frame, action) else { return };
+        match action {
+            HomeAction::Host => self.switch_panel(HomePanel::Hosting(HostSetup::new(frame, count))),
+            _ => {
+                // Built-deck zones start empty: each seat loads a deck at the table.
+                let players = build_practice_players(frame.profile, count);
+                let screen = PracticeGame::new(frame, game, players, HashMap::new());
+                frame.commands.push(ScreenCommand::Push(Box::new(screen)));
+            }
+        }
+    }
+
+    /// Practice's Load a Saved Game: any of the active game's saves, seated for its own count.
+    fn load_practice_save(&mut self, frame: &mut Frame) {
+        let Some(game) = self.active_game_or_choose(frame, HomeAction::Practice) else { return };
+        let on_loaded: OnLoaded = Box::new(|frame, game, state| {
+            let seats = build_practice_players(frame.profile, state.players.len());
+            Box::new(PracticeGame::resume(frame, game, &seats, state)) as Box<dyn Screen>
+        });
+        let screen = LoadSavedGame::for_practice(frame, game, on_loaded);
+        frame.commands.push(ScreenCommand::Push(Box::new(screen)));
+    }
+
+    /// Host Setup; once it opens the game, the card goes back to the active game.
+    fn draw_hosting(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32) -> f32 {
+        let Some(game) = self.active_game.clone() else {
+            let palette = frame.palette();
+            let options = TextOptions::new().width(width).centered().color(palette.on_surface_variant);
+            frame.text("Waiting for the game library to load...", x, y, options);
+            return 40.0;
+        };
+        let HomePanel::Hosting(host) = &mut self.panel else { return 0.0 };
+        let (height, response) = host.draw(frame, x, y, width, &game);
+        if response == HostSetupResponse::HandedOff {
+            // The opened screen now owns the server: drop the panel without stopping it.
+            self.panel = HomePanel::ActiveGame;
+        }
+        height
     }
 
     /// The arrow at the right end of the address field opening the recently joined servers;
@@ -252,20 +655,7 @@ impl Home {
         }
     }
 
-    fn push_host(frame: &mut Frame) {
-        frame.commands.push(ScreenCommand::Push(Box::new(PlayerCount::host())));
-    }
-
-    fn push_practice(frame: &mut Frame) {
-        frame.commands.push(ScreenCommand::Push(Box::new(PlayerCount::practice())));
-    }
-
-    fn push_deck_editor(frame: &mut Frame) {
-        let screen = DeckEditorGameSelect::new(frame);
-        frame.commands.push(ScreenCommand::Push(Box::new(screen)));
-    }
-
-    /// Two columns: profile + Host Game on the left, the Join card on the right.
+    /// Two columns: the action buttons on the left, the card on the right.
     #[allow(clippy::too_many_arguments)]
     fn draw_wide(
         &mut self,
@@ -273,88 +663,80 @@ impl Home {
         x: f32,
         y: f32,
         width: f32,
+        bottom: f32,
         left_width: f32,
         gap: f32,
         right_width: f32,
         recent: &[RecentServer],
     ) {
-        let palette = frame.palette();
         let total_width = left_width + gap + right_width;
         let left_x = (x + (width - total_width) / 2.0).floor();
         let right_x = left_x + left_width + gap;
-
-        let mut left_y = y + 16.0;
-        self.draw_profile(frame, left_x, left_y, left_width, 160.0, 12.0, 18.0, 30.0);
-        left_y += 160.0 + 12.0 + 30.0 + 24.0;
-        let outlined = ButtonOptions::variant(ButtonVariant::Outlined);
-        if frame.button("Host Game", left_x, left_y, Some(left_width), Some(48.0), &outlined) {
-            Self::push_host(frame);
-        }
-        left_y += 48.0 + 16.0;
-        if frame.button("Practice Offline", left_x, left_y, Some(left_width), Some(40.0), &ButtonOptions::text()) {
-            Self::push_practice(frame);
-        }
-        left_y += 40.0;
-        if frame.button("Deck Editor", left_x, left_y, Some(left_width), Some(40.0), &ButtonOptions::text()) {
-            Self::push_deck_editor(frame);
-        }
-
-        // The Join a Game card: the hero action.
-        let card_padding = 24.0;
-        let card_height = card_padding * 2.0 + 28.0 + 16.0 + join_fields_height(!recent.is_empty());
-        frame.card(right_x, y, right_width, card_height, Some(20.0), None, true);
-        let mut join_y = y + card_padding;
-        frame.icon("sports_esports", right_x + card_padding, join_y, 22.0, palette.primary);
-        let title_options = TextOptions::new().size(18.0).color(palette.on_surface);
-        frame.text("Join a Game", right_x + card_padding + 30.0, join_y, title_options);
-        join_y += 28.0 + 16.0;
-        self.draw_join_fields(frame, right_x + card_padding, join_y, right_width - card_padding * 2.0, recent);
+        // The buttons line up with the card's panel, below its title row.
+        let buttons_y = y + CARD_PADDING + CARD_HEADER_HEIGHT + CARD_HEADER_GAP;
+        self.draw_action_buttons(frame, left_x, buttons_y, left_width);
+        self.draw_panel_card(frame, right_x, y, right_width, bottom - y, recent);
     }
 
-    /// One column with a Join/Host toggle in place of the two columns.
+    /// One column: the action buttons above the card.
     fn draw_narrow(
         &mut self,
         frame: &mut Frame,
         x: f32,
         y: f32,
         width: f32,
+        bottom: f32,
         column_width: f32,
         recent: &[RecentServer],
     ) {
-        let palette = frame.palette();
         let column_x = (x + (width - column_width) / 2.0).floor();
-        let mut row_y = y;
-        self.draw_profile(frame, column_x, row_y, column_width, 64.0, 10.0, 16.0, 20.0);
-        row_y += 64.0 + 10.0 + 20.0 + 20.0;
+        self.draw_action_buttons(frame, column_x, y, column_width);
+        let card_y = y + ACTION_COLUMN_HEIGHT + 24.0;
+        self.draw_panel_card(frame, column_x, card_y, column_width, bottom - card_y, recent);
+    }
 
-        let choices = [Choice::new(HomeTab::Join, "Join"), Choice::new(HomeTab::Host, "Host")];
-        self.tab = frame.segmented("home:tab", column_x, row_y, column_width, &choices, self.tab, None, false);
-        row_y += 40.0 + 16.0;
-
-        if self.tab == HomeTab::Host {
-            frame.icon("sports_esports", column_x + column_width / 2.0 - 15.0, row_y, 30.0, palette.primary);
-            let mut host_y = row_y + 30.0 + 12.0;
-            let filled = ButtonOptions::variant(ButtonVariant::Filled);
-            if frame.button("Host Game", column_x, host_y, Some(column_width), Some(48.0), &filled) {
-                Self::push_host(frame);
-            }
-            host_y += 48.0 + 12.0;
-            let helper = "Starts a game and shows your address so others can connect.";
-            let helper_options =
-                TextOptions::new().width(column_width).size(12.5).centered().color(palette.on_surface_variant);
-            frame.text(helper, column_x, host_y, helper_options);
-        } else {
-            self.draw_join_fields(frame, column_x, row_y, column_width, recent);
+    /// The player's avatar and name in the lower-right corner, above the tool icons; click to
+    /// edit them.
+    fn draw_profile_corner(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
+        let palette = frame.palette();
+        let name_height = 20.0;
+        let block_height = 8.0 + CORNER_AVATAR_SIZE + 6.0 + name_height + 4.0;
+        let block_x = x + width - 16.0 - CORNER_BLOCK_WIDTH;
+        let block_y = y + height - 16.0 - 40.0 - 8.0 - block_height;
+        let region = frame.ui.region(
+            "home:profile",
+            block_x,
+            block_y,
+            CORNER_BLOCK_WIDTH,
+            block_height,
+            RegionOptions::hand().with_tooltip(Some("Edit your profile")),
+        );
+        if region.hovered {
+            frame.fill_rect(
+                block_x,
+                block_y,
+                CORNER_BLOCK_WIDTH,
+                block_height,
+                12.0,
+                with_alpha(palette.on_surface, 0.05),
+            );
         }
-        // The same block height for either tab, so the rows below don't jump.
-        row_y += join_fields_height(!recent.is_empty()) + 24.0;
-
-        if frame.button("Practice Offline", column_x, row_y, Some(column_width), Some(40.0), &ButtonOptions::text()) {
-            Self::push_practice(frame);
-        }
-        row_y += 40.0;
-        if frame.button("Deck Editor", column_x, row_y, Some(column_width), Some(40.0), &ButtonOptions::text()) {
-            Self::push_deck_editor(frame);
+        let avatar_x = block_x + (CORNER_BLOCK_WIDTH - CORNER_AVATAR_SIZE) / 2.0;
+        let avatar_path = frame.profile.avatar_path.clone();
+        let color = frame.profile.color;
+        frame.avatar(
+            avatar_x,
+            block_y + 8.0,
+            CORNER_AVATAR_SIZE,
+            color,
+            avatar_path.as_deref().map(AvatarSource::Path),
+            true,
+        );
+        let name = frame.profile.display_name();
+        let name_options = TextOptions::new().size(14.0).width(CORNER_BLOCK_WIDTH - 8.0).centered().ellipsis();
+        frame.text(&name, block_x + 4.0, block_y + 8.0 + CORNER_AVATAR_SIZE + 6.0, name_options);
+        if region.clicked {
+            self.dialog = Some(HomeDialog::EditPlayer(EditPlayerSettings::new(frame)));
         }
     }
 
@@ -512,6 +894,31 @@ impl Screen for Home {
         self.message = message;
     }
 
+    /// Back from another screen: the active game may have changed (or been edited), and Host
+    /// Game / Practice Offline continue once a game was chosen for them.
+    fn resume(&mut self, frame: &mut Frame) {
+        self.library_requested = true;
+        self.poll_game_library(frame);
+        if let Some(action) = self.action_after_game_pick.take()
+            && active_game_id(frame.settings).is_some()
+        {
+            self.open_action(frame, action);
+        }
+    }
+
+    fn background_update(&mut self, frame: &mut Frame, _dt: f32) {
+        if let HomePanel::Hosting(host) = &mut self.panel {
+            host.update_server(frame);
+        }
+    }
+
+    fn update(&mut self, frame: &mut Frame, _dt: f32) {
+        self.poll_game_library(frame);
+        if let HomePanel::Hosting(host) = &mut self.panel {
+            host.update(frame);
+        }
+    }
+
     /// Dropping a `.gamedef` file on Home offers to install it.
     fn file_dropped(&mut self, frame: &mut Frame, path: &Path) {
         if self.dialog.is_some() {
@@ -521,8 +928,8 @@ impl Screen for Home {
     }
 
     fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
-        if self.development_open.is_some() {
-            self.open_development_dialog(frame);
+        if self.development_open.is_some() && self.library_loaded {
+            self.open_development_items(frame);
         }
         let palette = frame.palette();
         let wide = width >= WIDE_BREAKPOINT;
@@ -531,7 +938,7 @@ impl Screen for Home {
         let banner_width = if wide { left_width + gap + right_width } else { narrow_column_width };
         let recent = profile::recent_servers(frame.settings);
 
-        // Measure the column first so it can be centred vertically.
+        // Measure the content first so it can be centred vertically.
         if self.update_available.is_none() {
             self.update_available = updater::available_release();
         }
@@ -543,11 +950,10 @@ impl Screen for Home {
         for text in update_text.iter().chain(self.message.iter()) {
             banners_height += frame.text_height(text, banner_width - 24.0, 14.0, Weight::Regular) + 24.0 + 24.0;
         }
-        let content_height = if wide {
-            LEFT_COLUMN_HEIGHT
-        } else {
-            (64.0 + 10.0 + 20.0) + 20.0 + 40.0 + 16.0 + join_fields_height(!recent.is_empty()) + 24.0 + 40.0 + 40.0
-        };
+        // A taller panel (Host Setup) makes the logo smaller rather than running off the window.
+        let card_height = (2.0 * CARD_PADDING + CARD_HEADER_HEIGHT + CARD_HEADER_GAP + self.panel_content_height)
+            .max(NOMINAL_CARD_HEIGHT);
+        let content_height = if wide { card_height } else { ACTION_COLUMN_HEIGHT + 24.0 + card_height };
 
         // The logo, centred above everything else: as wide as the content below it when the
         // window is tall enough (16 above, 24 below it, 16 at the bottom), never under
@@ -585,12 +991,15 @@ impl Screen for Home {
             row_y += banner_height + 24.0;
         }
 
+        // With the logo at its smallest, a panel taller than the window scrolls inside the card.
+        let bottom = y + height - 16.0;
         if wide {
-            self.draw_wide(frame, x, row_y, width, left_width, gap, right_width, &recent);
+            self.draw_wide(frame, x, row_y, width, bottom, left_width, gap, right_width, &recent);
         } else {
-            self.draw_narrow(frame, x, row_y, width, narrow_column_width, &recent);
+            self.draw_narrow(frame, x, row_y, width, bottom, narrow_column_width, &recent);
         }
 
+        self.draw_profile_corner(frame, x, y, width, height);
         self.draw_corner_tools(frame, x, y, width, height);
         let build = format!("Build {}", version::BUILD);
         frame.text(&build, x + 8.0, y + height - 8.0 - 16.0, TextOptions::new().size(12.0).color(palette.disabled));

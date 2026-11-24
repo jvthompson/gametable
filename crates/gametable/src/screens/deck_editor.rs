@@ -9,13 +9,12 @@ use std::rc::Rc;
 
 use gametable_core::models::{DeckConfig, DeckEntry, GameDefinition, SubDeck};
 
-use crate::app::{Frame, Screen, ScreenCommand};
+use crate::app::{Frame, Screen};
 use crate::data::deck_store::{DeckStore, LocalDeckStore};
 use crate::data::settings::keys;
 use crate::graphics::draw_list::Color;
 use crate::graphics::tessellation::DrawMode;
 use crate::screens::deck_library_dialog::{DeckLibraryDialog, LoadDeckResponse, SaveDeckDialog, SaveDeckResponse};
-use crate::screens::game_picker::GamePicker;
 use crate::screens::rulebook_viewer::RulebookViewer;
 use crate::table::card_pool_grid::{CardZoom, any_card_turned};
 use crate::table::card_render::{CardDraw, definition_faces, orientation_turns};
@@ -621,33 +620,6 @@ impl Screen for DeckEditor {
             _ => {}
         }
         self.show_dialogs(frame);
-    }
-}
-
-/// `DeckEditorGameSelectScreen`: pick the game to build a deck for (not the Standard 52).
-pub struct DeckEditorGameSelect {
-    picker: GamePicker,
-}
-
-impl DeckEditorGameSelect {
-    pub fn new(frame: &Frame) -> DeckEditorGameSelect {
-        DeckEditorGameSelect { picker: GamePicker::new(frame, true) }
-    }
-}
-
-impl Screen for DeckEditorGameSelect {
-    fn title(&self) -> String {
-        "Deck Editor".to_string()
-    }
-
-    fn update(&mut self, _frame: &mut Frame, _dt: f32) {
-        self.picker.update();
-    }
-
-    fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
-        if let Some(game) = self.picker.draw(frame, x, y, width, height) {
-            frame.commands.push(ScreenCommand::Push(Box::new(DeckEditor::new(game, None, None))));
-        }
     }
 }
 

@@ -2,6 +2,10 @@
 //! `assign_seats_screen.dart`, `game_select_screen.dart`, `host_game_screen.dart`,
 //! `join_screen.dart`, `client_game_screen.dart`).
 //!
+//! GameTable change: Host Setup is a panel on Home rather than its own screen, and the game is
+//! Home's active game, so there's no game-select step (`game_select_screen.dart`). The host
+//! presses Start Game (or Load a Saved Game) once everyone has joined.
+//!
 //! The host server is shared by the lobby screens and the game (`Rc<RefCell<…>>`) and pumped from
 //! every live screen's `background_update` (at most once a frame), as the original's global
 //! network loop did. Discord invites arrive with Phase 11; until then the Discord tab says
@@ -39,7 +43,6 @@ use crate::net::netinfo::{LookupProgress, PublicAddressLookup, local_ipv4_addres
 use crate::net::server_client::{ServerClient, ServerGameChannel, ServerStatus, SharedServer};
 use crate::net::server_models::local_time_label;
 use crate::platform::discord;
-use crate::screens::game_picker::GamePicker;
 use crate::screens::load_saved_game::{LoadSavedGame, OnLoaded};
 use crate::screens::practice_game::{save_game_dialog, save_table};
 use crate::screens::recent_servers::recent_servers_dropdown;
@@ -127,7 +130,6 @@ pub struct HostSetup {
     addresses: Vec<String>,
     public_lookup: Option<PublicAddressLookup>,
     mode: InviteMode,
-    navigated: bool,
     /// `discordConnecting`: the sign-in and connection in progress.
     discord_connecting: Option<discord::Outcome>,
     discord_error: Option<String>,
@@ -152,7 +154,6 @@ impl HostSetup {
             addresses: Vec::new(),
             public_lookup: None,
             mode: InviteMode::Manual,
-            navigated: false,
             discord_connecting: None,
             discord_error: None,
             friends: None,
@@ -313,20 +314,27 @@ impl HostSetup {
     }
 }
 
-impl Screen for HostSetup {
-    fn title(&self) -> String {
-        "Host Game".to_string()
-    }
+/// What the host panel did this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostSetupResponse {
+    Open,
+    /// Start Game or Load a Saved Game opened the next screen, which now owns the server: Home
+    /// drops the panel without stopping it.
+    HandedOff,
+}
 
-    fn on_back(&mut self, frame: &mut Frame) {
+impl HostSetup {
+    /// Stops hosting (the panel's Back, or leaving it for another Home panel).
+    pub fn stop(&mut self) {
         if let Some(server) = &self.server {
             server.borrow_mut().stop(None);
         }
         discord::set_idle();
-        frame.commands.push(ScreenCommand::Pop);
     }
 
-    fn background_update(&mut self, frame: &mut Frame, _dt: f32) {
+    /// Pumps the server and the public address lookup. Home calls this every frame from its
+    /// `background_update`, so players can connect while a dialog is open.
+    pub fn update_server(&mut self, frame: &mut Frame) {
         let Some(server) = &self.server else { return };
         server.borrow_mut().update(frame.ui.frame_index());
         if let Some(lookup) = &mut self.public_lookup
@@ -337,40 +345,63 @@ impl Screen for HostSetup {
         }
     }
 
-    fn update(&mut self, frame: &mut Frame, _dt: f32) {
+    /// Discord sign-in and invites, and the hosting Rich Presence.
+    pub fn update(&mut self, frame: &mut Frame) {
         self.poll_discord(frame);
-        if !self.navigated {
-            self.publish_hosting_presence();
-        }
-        let Some(server) = &self.server else { return };
-        if self.navigated || server.borrow().roster().len() < self.max_players {
-            return;
-        }
-        self.navigated = true;
-        let next: Box<dyn Screen> = if self.max_players > 2 {
-            Box::new(AssignSeats::new(server.clone(), self.host_player_id.clone()))
-        } else {
-            Box::new(HostGameSelect::new(frame, server.clone(), self.host_player_id.clone()))
-        };
-        frame.commands.push(ScreenCommand::Replace(next));
+        self.publish_hosting_presence();
     }
 
-    fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
+    fn is_roster_full(&self) -> bool {
+        self.server.as_ref().is_some_and(|server| server.borrow().roster().len() >= self.max_players)
+    }
+
+    /// Start Game: the hosted game on `game`, with Assign Seats first for 3-4 players.
+    fn start_game(&self, frame: &mut Frame, game: &GameDefinition) {
+        let Some(server) = self.server.clone() else { return };
+        let host_player_id = self.host_player_id.clone();
+        let next: Box<dyn Screen> = if self.max_players > 2 {
+            Box::new(AssignSeats::new(server, host_player_id, game.clone()))
+        } else {
+            Box::new(HostGame::new(frame, server, host_player_id, game.clone(), None))
+        };
+        frame.commands.push(ScreenCommand::Push(next));
+    }
+
+    /// Load a Saved Game: the saves of `game` with this roster's player count.
+    fn load_saved_game(&self, frame: &mut Frame, game: &GameDefinition) {
+        let Some(server) = self.server.clone() else { return };
+        let roster = server.borrow().roster();
+        let host_player_id = self.host_player_id.clone();
+        let on_loaded: OnLoaded = Box::new(move |frame, game, state| {
+            Box::new(HostGame::new(frame, server.clone(), host_player_id.clone(), game, Some(state))) as Box<dyn Screen>
+        });
+        let screen = LoadSavedGame::for_game(frame, game.clone(), roster, on_loaded);
+        frame.commands.push(ScreenCommand::Push(Box::new(screen)));
+    }
+
+    /// Draws the panel in a column `width` wide; returns the height used. Start Game and Load a
+    /// Saved Game open `game` once every player has joined.
+    pub fn draw(
+        &mut self,
+        frame: &mut Frame,
+        column_x: f32,
+        top_y: f32,
+        column_width: f32,
+        game: &GameDefinition,
+    ) -> (f32, HostSetupResponse) {
         let palette = frame.palette();
-        let column_width = (width - 48.0).min(420.0);
+        let mut row_y = top_y;
         let Some(server) = self.server.clone() else {
             let message = format!("Failed to start hosting: {}", self.start_error.clone().unwrap_or_default());
-            let options = TextOptions::new().width(width - 48.0).middle_of(height).centered().color(fixed::RED);
-            frame.text(&message, x + 24.0, y, options);
-            return;
+            let options = TextOptions::new().width(column_width).color(fixed::RED);
+            frame.text(&message, column_x, row_y, options);
+            return (frame.text_height(&message, column_width, 14.0, Weight::Regular), HostSetupResponse::Open);
         };
         let roster = server.borrow().roster();
         let (port, public_ip, upnp_mapped) = {
             let server = server.borrow();
             (server.port, server.public_ip.clone(), server.upnp_mapped)
         };
-        let (column_x, mut row_y) =
-            centered_column(x, y, width, height, column_width, 460.0 + roster.len() as f32 * 28.0);
         let choices =
             [Choice::new(InviteMode::Manual, "Manual IP"), Choice::new(InviteMode::Discord, "Invite via Discord")];
         let mode = frame.segmented("hs:mode", column_x, row_y, column_width, &choices, self.mode, None, false);
@@ -412,7 +443,7 @@ impl Screen for HostSetup {
                 };
                 let options = TextOptions::new().size(12.0).color(palette.on_surface_variant).width(column_width);
                 frame.text(message, column_x, row_y, options);
-                row_y += 36.0;
+                row_y += frame.text_height(message, column_width, 12.0, Weight::Regular) + 12.0;
             } else {
                 let message = "Couldn't determine your public IP -- check your internet connection.";
                 frame.text(message, column_x, row_y, TextOptions::new().width(column_width));
@@ -429,14 +460,31 @@ impl Screen for HostSetup {
             frame.text(&player.name, column_x + 20.0, row_y, TextOptions::new());
             row_y += 28.0;
         }
-        row_y += 24.0;
+        row_y += 16.0;
         let waiting = self.max_players.saturating_sub(roster.len());
         if waiting > 0 {
-            frame.spinner(column_x + column_width / 2.0, row_y + 18.0, 16.0, None);
-            row_y += 52.0;
             let message = format!("Waiting for {waiting} more player{}...", if waiting == 1 { "" } else { "s" });
-            frame.text(&message, column_x, row_y, TextOptions::new().width(column_width).centered());
+            frame.spinner(column_x + 10.0, row_y + 10.0, 8.0, None);
+            let options = TextOptions::new().width(column_width - 28.0).color(palette.on_surface_variant);
+            frame.text(&message, column_x + 28.0, row_y, options);
+            row_y += 20.0 + 16.0;
         }
+        let ready = self.is_roster_full();
+        let mut response = HostSetupResponse::Open;
+        let start_options = ButtonOptions::variant(ButtonVariant::Filled).id("hs:start").disabled(!ready);
+        if frame.button("Start Game", column_x, row_y, Some(column_width), Some(48.0), &start_options) {
+            self.start_game(frame, game);
+            response = HostSetupResponse::HandedOff;
+        }
+        row_y += 48.0 + 8.0;
+        let load_options =
+            ButtonOptions::variant(ButtonVariant::Text).icon("folder_open").id("hs:load").disabled(!ready);
+        if frame.button("Load a Saved Game...", column_x, row_y, Some(column_width), Some(40.0), &load_options) {
+            self.load_saved_game(frame, game);
+            response = HostSetupResponse::HandedOff;
+        }
+        row_y += 40.0;
+        (row_y - top_y, response)
     }
 }
 
@@ -448,12 +496,14 @@ pub struct AssignSeats {
     server: SharedHostServer,
     host_player_id: String,
     order: Vec<PlayerInfo>,
+    /// The active game, opened by Start.
+    game: GameDefinition,
 }
 
 impl AssignSeats {
-    pub fn new(server: SharedHostServer, host_player_id: String) -> AssignSeats {
+    pub fn new(server: SharedHostServer, host_player_id: String, game: GameDefinition) -> AssignSeats {
         let order = server.borrow().roster();
-        AssignSeats { server, host_player_id, order }
+        AssignSeats { server, host_player_id, order, game }
     }
 
     fn labels(&self) -> Vec<String> {
@@ -542,14 +592,14 @@ impl Screen for AssignSeats {
         row_y += 24.0;
         if frame.button("Start", column_x, row_y, Some(column_width), Some(48.0), &ButtonOptions::default()) {
             self.server.borrow_mut().set_seat_order(self.order.iter().map(|player| player.id.clone()).collect());
-            let next = HostGameSelect::new(frame, self.server.clone(), self.host_player_id.clone());
+            let next = HostGame::new(frame, self.server.clone(), self.host_player_id.clone(), self.game.clone(), None);
             frame.commands.push(ScreenCommand::Replace(Box::new(next)));
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Choose a game (or load a save)
+// Shared decks
 // ---------------------------------------------------------------------------
 
 /// Shared zones with a `deckName` load that deck from the library by name.
@@ -570,57 +620,6 @@ pub fn resolve_shared_deck_configs(frame: &Frame, game: &GameDefinition) -> Hash
         .filter(wanted)
         .filter_map(|zone| Some((zone.id.clone(), by_name.get(zone.deck_name.as_deref()?)?.clone())))
         .collect()
-}
-
-pub struct HostGameSelect {
-    server: SharedHostServer,
-    host_player_id: String,
-    picker: GamePicker,
-}
-
-impl HostGameSelect {
-    pub fn new(frame: &Frame, server: SharedHostServer, host_player_id: String) -> HostGameSelect {
-        HostGameSelect { server, host_player_id, picker: GamePicker::new(frame, false) }
-    }
-}
-
-impl Screen for HostGameSelect {
-    fn title(&self) -> String {
-        "Choose a Game".to_string()
-    }
-
-    fn on_back(&mut self, frame: &mut Frame) {
-        self.server.borrow_mut().stop(Some("hostLeft"));
-        frame.commands.push(ScreenCommand::Pop);
-    }
-
-    fn background_update(&mut self, frame: &mut Frame, _dt: f32) {
-        self.server.borrow_mut().update(frame.ui.frame_index());
-    }
-
-    fn update(&mut self, _frame: &mut Frame, _dt: f32) {
-        self.picker.update();
-    }
-
-    fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
-        let label = "Load a Saved Game...";
-        let options = ButtonOptions::variant(ButtonVariant::Outlined).icon("folder_open");
-        let button_width = frame.button_width(label, &options);
-        if frame.button(label, x + width - 16.0 - button_width, y + 16.0, Some(button_width), None, &options) {
-            let roster = self.server.borrow().roster();
-            let (server, host_player_id) = (self.server.clone(), self.host_player_id.clone());
-            let on_loaded: OnLoaded = Box::new(move |frame, game, state| {
-                Box::new(HostGame::new(frame, server.clone(), host_player_id.clone(), game, Some(state)))
-                    as Box<dyn Screen>
-            });
-            let screen = LoadSavedGame::new(frame, roster, on_loaded);
-            frame.commands.push(ScreenCommand::Push(Box::new(screen)));
-        }
-        if let Some(game) = self.picker.draw(frame, x, y + 56.0, width, height - 56.0) {
-            let screen = HostGame::new(frame, self.server.clone(), self.host_player_id.clone(), game, None);
-            frame.commands.push(ScreenCommand::Push(Box::new(screen)));
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

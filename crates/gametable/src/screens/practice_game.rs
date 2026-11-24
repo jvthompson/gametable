@@ -3,15 +3,46 @@
 
 use std::collections::HashMap;
 
-use gametable_core::models::{DeckConfig, GameDefinition, PlayerInfo, SavedGame, TableState};
+use gametable_core::color::{ArgbColor, BOARD_WIDGET_COLOR_PALETTE};
+use gametable_core::models::{DeckConfig, GameDefinition, PlayerInfo, PlayerRole, SavedGame, TableState};
 use gametable_core::session::{DealOptions, Session, SessionEnvironment};
 
-use crate::app::{Frame, Screen, ScreenCommand};
+use crate::app::{Frame, PlayerProfile, Screen, ScreenCommand};
 use crate::data::save_files::{list_save_games, local_now, save_exists, write_save_game};
 use crate::platform::discord;
 use crate::table::{PracticeBackend, TableEvent, TableOptions, TableScreen};
 use crate::ui::save_name_dialog::{ExistingName, SaveNameDialog, SaveNameResponse};
 use gametable_core::models::format_iso_local_timestamp;
+
+/// The colours the other practice seats take, in order: red, green and blue first, then orange,
+/// purple and yellow (a GameTable change: the palette's first swatches are greys, white and black,
+/// which are hard to tell apart on the table).
+const PRACTICE_SEAT_COLORS: [ArgbColor; 6] = [
+    BOARD_WIDGET_COLOR_PALETTE[3],
+    BOARD_WIDGET_COLOR_PALETTE[6],
+    BOARD_WIDGET_COLOR_PALETTE[7],
+    BOARD_WIDGET_COLOR_PALETTE[4],
+    BOARD_WIDGET_COLOR_PALETTE[8],
+    BOARD_WIDGET_COLOR_PALETTE[5],
+];
+
+/// Seat 1 is you; the other seats get the next practice seat colour you aren't using (then any
+/// unused palette colour).
+pub fn build_practice_players(profile: &PlayerProfile, player_count: usize) -> Vec<PlayerInfo> {
+    let mut players = vec![PlayerInfo::new("seat1", profile.display_name(), PlayerRole::Host, profile.color)];
+    let mut used_colors = vec![profile.color];
+    for seat in 2..=player_count {
+        let color = PRACTICE_SEAT_COLORS
+            .iter()
+            .chain(BOARD_WIDGET_COLOR_PALETTE.iter())
+            .copied()
+            .find(|color| !used_colors.contains(color))
+            .unwrap_or(PRACTICE_SEAT_COLORS[0]);
+        used_colors.push(color);
+        players.push(PlayerInfo::new(format!("seat{seat}"), format!("Player {seat}"), PlayerRole::Host, color));
+    }
+    players
+}
 
 /// The Save Game prompt (`saveNameDialog.open` in `S:saveGame`), for games with a folder.
 pub fn save_game_dialog(game: &GameDefinition) -> Option<SaveNameDialog> {
@@ -180,5 +211,28 @@ impl Screen for PracticeGame {
 
     fn key_pressed(&mut self, frame: &mut Frame, key: &'static str, is_repeat: bool) {
         self.table.key_pressed(frame, key, is_repeat);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn practice_seats_are_red_green_and_blue_skipping_your_colour() {
+        let (red, green, blue, orange) = (0xFFD32F2F, 0xFF388E3C, 0xFF1976D2, 0xFFF57C00);
+        let profile = PlayerProfile { name: " Ann ".into(), color: BOARD_WIDGET_COLOR_PALETTE[0], avatar_path: None };
+        let players = build_practice_players(&profile, 4);
+        assert_eq!(
+            players.iter().map(|player| player.name.as_str()).collect::<Vec<_>>(),
+            ["Ann", "Player 2", "Player 3", "Player 4"]
+        );
+        assert_eq!(players.iter().skip(1).map(|player| player.color).collect::<Vec<_>>(), [red, green, blue]);
+        assert_eq!(players[2].id, "seat3");
+
+        // A red player's practice opponents are green, blue and orange.
+        let red_profile = PlayerProfile { color: red, ..profile };
+        let players = build_practice_players(&red_profile, 4);
+        assert_eq!(players.iter().skip(1).map(|player| player.color).collect::<Vec<_>>(), [green, blue, orange]);
     }
 }

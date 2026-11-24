@@ -9,14 +9,12 @@ use gametable::data::file_system::join_path;
 use gametable::data::game_loader::{load_library, load_standard_deck};
 use gametable::data::gamedef_ops::{find_game_definition_file, load_game_definition_file};
 use gametable::platform::updater;
-use gametable::screens::deck_editor::{DeckEditor, DeckEditorGameSelect};
+use gametable::screens::deck_editor::DeckEditor;
 use gametable::screens::gamedef::{GameDefinitionEditor, GameDefinitionEntry};
 use gametable::screens::home::Home;
 use gametable::screens::kit_gallery::KitGallery;
-use gametable::screens::multiplayer::{HostSetup, Join};
-use gametable::screens::player_count::PlayerCount;
-use gametable::screens::practice_game::PracticeGame;
-use gametable::screens::practice_select::{PracticeSelect, build_practice_players};
+use gametable::screens::multiplayer::Join;
+use gametable::screens::practice_game::{PracticeGame, build_practice_players};
 use gametable_core::models::DeckConfig;
 use std::collections::HashMap;
 
@@ -31,19 +29,12 @@ fn main() {
     // `U.check`: once per launch, packaged builds only (`--update-check` forces it).
     updater::start_check(options.force_update_check);
     let result = App::new(&options, || Box::new(Home::new(None))).and_then(|mut app| {
-        // Development hook: `GAMETABLE_SCREEN=kit_gallery|player_count|practice_select` opens that
-        // screen at startup.
+        // Development hook: `GAMETABLE_SCREEN=kit_gallery|join|practice|...` opens that screen at
+        // startup. Home's own panels (Host Setup, the player counts, choosing the active game)
+        // open with `GAMETABLE_HOME_OPEN`.
         match std::env::var("GAMETABLE_SCREEN").as_deref() {
             Ok("kit_gallery") => app.push(Box::new(KitGallery::default())),
-            Ok("player_count") => app.push(Box::new(PlayerCount::practice())),
-            Ok("practice_select") => app.push_with_frame(|frame| Box::new(PracticeSelect::new(frame, 2))),
-            // Hosting (`GAMETABLE_PLAYERS`, default 2) and joining (`GAMETABLE_JOIN=<host:port>`
-            // connects straight away).
-            Ok("host") => app.push_with_frame(|frame| {
-                let player_count =
-                    std::env::var("GAMETABLE_PLAYERS").ok().and_then(|text| text.parse().ok()).unwrap_or(2);
-                Box::new(HostSetup::new(frame, player_count))
-            }),
+            // Joining (`GAMETABLE_JOIN=<host:port>` connects straight away).
             Ok("join") => app.push(Box::new(match std::env::var("GAMETABLE_JOIN") {
                 Ok(address) => {
                     let (host, port) = address.rsplit_once(':').unwrap_or((address.as_str(), ""));
@@ -102,7 +93,6 @@ fn main() {
                 Box::new(editor)
             }),
             Ok("gamedef_entry") => app.push_with_frame(|frame| Box::new(GameDefinitionEntry::new(frame))),
-            Ok("deck_editor_select") => app.push_with_frame(|frame| Box::new(DeckEditorGameSelect::new(frame))),
             _ => {}
         }
         app.run()

@@ -672,6 +672,12 @@ impl GameDefinitionEntry {
         }
     }
 
+    /// The list with the Extract prompt already open for this packaged game (Home's Game
+    /// Definition Editor button on a `.gamedef` active game); the editor opens once it's unpacked.
+    pub fn extract_first(frame: &Frame, packaged_game: GameDefinition) -> GameDefinitionEntry {
+        GameDefinitionEntry { extract_prompt: Some(packaged_game), ..GameDefinitionEntry::new(frame) }
+    }
+
     /// The Extract prompt for a packaged game, then the progress while it unpacks, then the
     /// editor on the new folder.
     fn show_extract_dialogs(&mut self, frame: &mut Frame) {

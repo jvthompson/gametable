@@ -778,6 +778,12 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   for a 200 MB game on first start).
 - The original game definition editor had no unsaved-changes prompt; GameTable asks before Back, quitting, New
   or Open would drop unsaved edits (a deliberate change requested by the user).
+- Home (a deliberate change requested by the user): Host Game / Join Game / Practice Offline buttons on the left
+  and one card on the right whose panel follows them; the original's Host/Practice player-count screens, Host
+  Setup screen and game-select screens (`PlayerCount`, `PracticeSelect`, `HostGameSelect`,
+  `DeckEditorGameSelect`) are gone. A remembered **active game** (settings key `active_game_id`) replaces every
+  game pick; Host Setup no longer moves on by itself when the last player joins: the host presses Start Game (or
+  Load a Saved Game, which lists the active game's saves).
 
 ## Build and tooling notes
 
@@ -1184,3 +1190,21 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-11-23: **Minimize button.** The title bar's light/dark toggle (from the original) is replaced by a Minimize
   button (`TitleAction::Minimize`, `remove` glyph, left of Maximize); light/dark stays in Settings > Appearance >
   Dark mode, which already existed. Checked: capture of Home with the Settings dialog open.
+- 2026-11-23: **Home redesign + active game.** Left column: Host Game / Join Game / Practice Offline (outlined, the
+  old Host Game style). Right: one card (`HomePanel` in `screens/home.rs`) showing the **active game** by default
+  (its tile, Change Game, Deck Editor, Game Definition Editor; "No game selected" + Choose a Game before one is
+  picked), or Join, or the player count then Host Setup / the practice game, each with Back (Host Setup's Back
+  stops the server and returns to the count). The avatar and name moved to the lower-right corner above the tool
+  icons (the wrench still opens the full Game Definition Editor list). The active game is remembered by id
+  (`data/active_game.rs`, picked on the new `ActiveGameSelect` screen) and resolved from the shared library cache;
+  Host/Practice with none open the picker first and then continue. `HostSetup` is now a panel Home owns (pumped from
+  Home's `background_update`), with Start Game / Load a Saved Game once the roster is full; 3-4 players go through
+  Assign Seats, which now opens the game directly. `LoadSavedGame::for_game` / `for_practice` open straight on a
+  game's saves (practice seats any save, built for its own player count). The Game Definition Editor button on a
+  packaged game opens the list with its Extract prompt (`GameDefinitionEntry::extract_first`); both editors are
+  disabled for the Standard 52. A taller panel shrinks the logo; past that the card scrolls. Dev hooks:
+  `GAMETABLE_HOME_OPEN=activegame:<id>,join|host|host:<n>|practice|choosegame` (comma-separated, opened once the
+  library loads); `GAMETABLE_SCREEN=player_count|practice_select|deck_editor_select|host` removed. Test:
+  `remembers_and_resolves_the_active_game`. Checked by capture (`--identity`, real library): no game, Lorcana
+  active, Join, practice count, Host Setup for 2. Not yet clicked through: Start Game with a second client,
+  practice launch, Load a Saved Game, the editor buttons, the narrow layout.

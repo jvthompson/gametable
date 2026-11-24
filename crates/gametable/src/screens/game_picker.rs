@@ -69,7 +69,7 @@ pub fn grid_height(width: f32, count: usize) -> f32 {
 }
 
 impl Frame<'_> {
-    fn game_tile(&mut self, tile: &GameTile, x: f32, y: f32, width: f32, height: f32) -> bool {
+    pub(crate) fn game_tile(&mut self, tile: &GameTile, x: f32, y: f32, width: f32, height: f32) -> bool {
         let palette = self.palette();
         let region = if tile.disabled {
             None

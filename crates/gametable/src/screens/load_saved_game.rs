@@ -9,9 +9,10 @@ use std::rc::Rc;
 use gametable_core::models::{GameDefinition, PlayerInfo, SavedGame, TableState, build_standard_deck_cards};
 use gametable_core::save_remap::{build_loaded_table_state, match_players_by_name};
 
-use crate::app::{Frame, Screen, ScreenCommand};
+use crate::app::{Frame, PlayerProfile, Screen, ScreenCommand};
 use crate::data::save_files::{SaveGameListing, format_saved_at, list_save_games, read_save_game};
 use crate::screens::game_picker::GamePicker;
+use crate::screens::practice_game::build_practice_players;
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
@@ -94,11 +95,32 @@ struct PendingLoad {
     dropped: usize,
 }
 
+/// Who sits at the loaded game.
+enum CurrentPlayers {
+    /// The players connected now: only saves with the same player count can load.
+    Connected(Vec<PlayerInfo>),
+    /// Offline practice: seats are made for each save's own player count, so every save loads.
+    Practice(PlayerProfile),
+}
+
+impl CurrentPlayers {
+    /// The players for a save with `player_count` seats; `None` when it can't load.
+    fn for_save(&self, player_count: usize) -> Option<Vec<PlayerInfo>> {
+        match self {
+            CurrentPlayers::Connected(players) => (players.len() == player_count).then(|| players.clone()),
+            CurrentPlayers::Practice(profile) => Some(build_practice_players(profile, player_count)),
+        }
+    }
+}
+
 pub struct LoadSavedGame {
-    current_players: Vec<PlayerInfo>,
+    current_players: CurrentPlayers,
     on_loaded: OnLoaded,
     picker: GamePicker,
     game: Option<GameDefinition>,
+    /// Opened on a game already chosen (Home's active game): Back leaves instead of returning
+    /// to the game picker.
+    opened_on_game: bool,
     entries: Vec<SaveGameListing>,
     /// A save waiting on the seat match.
     awaiting_match: Option<(SavedGame, HashMap<String, String>)>,
@@ -117,16 +139,47 @@ fn valid_definition_ids(game: &GameDefinition) -> HashSet<String> {
 
 impl LoadSavedGame {
     pub fn new(frame: &Frame, current_players: Vec<PlayerInfo>, on_loaded: OnLoaded) -> LoadSavedGame {
+        LoadSavedGame::with_players(frame, CurrentPlayers::Connected(current_players), on_loaded)
+    }
+
+    fn with_players(frame: &Frame, current_players: CurrentPlayers, on_loaded: OnLoaded) -> LoadSavedGame {
         LoadSavedGame {
             current_players,
             on_loaded,
             picker: GamePicker::new(frame, false),
             game: None,
+            opened_on_game: false,
             entries: Vec::new(),
             awaiting_match: None,
             seat_match_result: Rc::new(RefCell::new(None)),
             confirm: None,
         }
+    }
+
+    /// The saves of `game` straight away, for these connected players (GameTable addition: Home's
+    /// active game means there's no game to pick).
+    pub fn for_game(
+        frame: &mut Frame,
+        game: GameDefinition,
+        current_players: Vec<PlayerInfo>,
+        on_loaded: OnLoaded,
+    ) -> LoadSavedGame {
+        let mut screen = LoadSavedGame::with_players(frame, CurrentPlayers::Connected(current_players), on_loaded);
+        screen.open_on_game(frame, game);
+        screen
+    }
+
+    /// The saves of `game` for offline practice: any player count loads, seating you in seat 1.
+    pub fn for_practice(frame: &mut Frame, game: GameDefinition, on_loaded: OnLoaded) -> LoadSavedGame {
+        let players = CurrentPlayers::Practice(frame.profile.clone());
+        let mut screen = LoadSavedGame::with_players(frame, players, on_loaded);
+        screen.open_on_game(frame, game);
+        screen
+    }
+
+    fn open_on_game(&mut self, frame: &mut Frame, game: GameDefinition) {
+        self.opened_on_game = true;
+        self.choose_game(frame, game);
     }
 
     fn choose_game(&mut self, frame: &mut Frame, game: GameDefinition) {
@@ -140,7 +193,8 @@ impl LoadSavedGame {
 
     fn finish(&mut self, frame: &mut Frame, save: &SavedGame, id_map: &HashMap<String, String>) {
         let Some(game) = &self.game else { return };
-        let loaded = build_loaded_table_state(&save.state, &self.current_players, id_map, &valid_definition_ids(game));
+        let Some(players) = self.current_players.for_save(save.state.players.len()) else { return };
+        let loaded = build_loaded_table_state(&save.state, &players, id_map, &valid_definition_ids(game));
         if loaded.dropped_card_count > 0 {
             self.confirm = Some(PendingLoad { state: loaded.state, dropped: loaded.dropped_card_count });
         } else {
@@ -162,7 +216,8 @@ impl LoadSavedGame {
                 return;
             }
         };
-        let matched = match_players_by_name(&save.state.players, &self.current_players);
+        let Some(players) = self.current_players.for_save(save.state.players.len()) else { return };
+        let matched = match_players_by_name(&save.state.players, &players);
         if !matched.unmatched_saved_players.is_empty() {
             *self.seat_match_result.borrow_mut() = None;
             let seat_match = SeatMatch {
@@ -187,7 +242,7 @@ impl Screen for LoadSavedGame {
     }
 
     fn on_back(&mut self, frame: &mut Frame) {
-        if self.game.is_some() {
+        if self.game.is_some() && !self.opened_on_game {
             self.game = None;
             self.entries.clear();
         } else {
@@ -233,10 +288,9 @@ impl Screen for LoadSavedGame {
             let view_height = total.min(height - 32.0);
             let offset = frame.begin_scroll("loadsave:list", column_x - 8.0, list_y, column_width + 16.0, view_height);
             let mut row_y = list_y - offset;
-            let needed = self.current_players.len();
             let mut picked = None;
             for (index, listing) in self.entries.iter().enumerate() {
-                let compatible = listing.player_count == needed;
+                let compatible = self.current_players.for_save(listing.player_count).is_some();
                 let region = compatible.then(|| {
                     frame.ui.region(
                         &format!("loadsave:{}", index + 1),
@@ -265,6 +319,10 @@ impl Screen for LoadSavedGame {
                 let detail = if compatible {
                     format!("{} player(s)", listing.player_count)
                 } else {
+                    let needed = match &self.current_players {
+                        CurrentPlayers::Connected(players) => players.len(),
+                        CurrentPlayers::Practice(_) => listing.player_count,
+                    };
                     format!("needs {needed} player(s), this save has {}", listing.player_count)
                 };
                 let subtitle = format!("Saved {} -- {detail}", format_saved_at(&listing.saved_at));
