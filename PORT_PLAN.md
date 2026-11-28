@@ -1208,3 +1208,11 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `remembers_and_resolves_the_active_game`. Checked by capture (`--identity`, real library): no game, Lorcana
   active, Join, practice count, Host Setup for 2. Not yet clicked through: Start Game with a second client,
   practice launch, Load a Saved Game, the editor buttons, the narrow layout.
+- 2026-11-27: Lobby game-list diagnostics. A Linux client once reported "This server doesn't have any games yet."
+  against the dev server, which had 12 games installed (the server log showed that session signing in and chatting);
+  a restart fixed it and it hasn't been reproduced. New `net/server_diagnostics.rs` appends timestamped lines (OS and
+  app version included) to `<save folder>/server_diagnostics.log` (rolled to `.old.log` past 1 MB) and stderr:
+  connecting, every `lobbyState` / `games` message (its `games` field and the list size before and after, flagging an
+  emptied list), lines `Connection::poll` couldn't decode (size, reason, first 120 characters), losing the
+  connection, an admin rescan replacing the list, and each "No Games" alert or empty game picker with a snapshot of
+  the client (`ServerClient::game_list_snapshot`). Remove once the cause is found.

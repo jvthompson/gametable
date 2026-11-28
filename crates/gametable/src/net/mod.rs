@@ -12,5 +12,6 @@ pub mod host_server;
 pub mod netinfo;
 pub mod plain_http;
 pub mod server_client;
+pub mod server_diagnostics;
 pub mod server_models;
 pub mod upnp;

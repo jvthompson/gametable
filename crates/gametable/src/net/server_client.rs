@@ -25,6 +25,7 @@ use crate::app::Frame;
 use crate::data::settings::Settings;
 use crate::net::connection::{Connection, HeartbeatAction};
 use crate::net::game_connection::GameConnection;
+use crate::net::server_diagnostics::{describe_games_field, write_server_diagnostic};
 use crate::net::server_models::{ServerChatLine, ServerGameInfo, ServerInfo, ServerRoom, ServerTrade, ServerUser};
 
 pub type SharedServer = Rc<RefCell<ServerClient>>;
@@ -214,6 +215,8 @@ pub struct ServerClient {
     last_game_data: Option<WireMessage>,
     last_full_state: Option<WireMessage>,
     last_update_frame: Option<u64>,
+    /// How many `lobbyState` messages have arrived (for the game-list diagnostics).
+    pub lobby_states_received: u32,
 }
 
 impl ServerClient {
@@ -258,6 +261,7 @@ impl ServerClient {
             last_game_data: None,
             last_full_state: None,
             last_update_frame: None,
+            lobby_states_received: 0,
         }
     }
 
@@ -335,6 +339,44 @@ impl ServerClient {
     /// The room this client is in (kept fresh from `rooms` broadcasts).
     pub fn current_room(&self) -> Option<&ServerRoom> {
         self.room_id.as_deref().and_then(|room_id| self.room_by_id(room_id))
+    }
+
+    /// One line describing the client's game list and what it knows of the lobby, for the
+    /// game-list diagnostics.
+    pub fn game_list_snapshot(&self) -> String {
+        let game_ids: Vec<&str> = self.games.iter().map(|game| game.id.as_str()).collect();
+        format!(
+            "server {}, status {:?}, {} game(s) [{}], lobbyState received {} time(s), signed in as {}, {} user(s), {} room(s), {} chat line(s)",
+            self.key,
+            self.status,
+            self.games.len(),
+            game_ids.join(", "),
+            self.lobby_states_received,
+            self.me.as_ref().map_or("nobody", |me| me.name.as_str()),
+            self.users.len(),
+            self.rooms.len(),
+            self.chat.len(),
+        )
+    }
+
+    /// Logs a message that replaced the game list: what its `games` field held and what was kept.
+    fn log_game_list_message(
+        &self,
+        frame: &Frame,
+        message_type: &str,
+        payload: &JsonValue,
+        previous_game_count: usize,
+    ) {
+        let mut text = format!(
+            "{}: {message_type} arrived, its games field: {}; the list went from {previous_game_count} to {} game(s)",
+            self.key,
+            describe_games_field(payload),
+            self.games.len()
+        );
+        if previous_game_count > 0 && self.games.is_empty() {
+            text.push_str(" (THE LIST WAS EMPTIED)");
+        }
+        write_server_diagnostic(frame.paths.save_folder(), &text);
     }
 
     pub fn take_events(&mut self) -> Vec<ServerEvent> {
@@ -430,8 +472,11 @@ impl ServerClient {
                 self.me = payload.get("self").filter(|me| me.as_object().is_some()).map(ServerUser::parse);
                 self.users = list_of("users").iter().map(ServerUser::parse).collect();
                 self.rooms = sorted_rooms(list_of("rooms"));
+                let previous_game_count = self.games.len();
                 self.games = list_of("games").iter().map(ServerGameInfo::parse).collect();
                 self.chat = list_of("chat").iter().map(ServerChatLine::parse).collect();
+                self.lobby_states_received += 1;
+                self.log_game_list_message(frame, "lobbyState", payload, previous_game_count);
                 self.events.push(ServerEvent::LobbyState);
             }
             "users" => self.users = list_of("users").iter().map(ServerUser::parse).collect(),
@@ -439,7 +484,11 @@ impl ServerClient {
                 self.rooms = sorted_rooms(list_of("rooms"));
                 self.events.push(ServerEvent::Rooms);
             }
-            "games" => self.games = list_of("games").iter().map(ServerGameInfo::parse).collect(),
+            "games" => {
+                let previous_game_count = self.games.len();
+                self.games = list_of("games").iter().map(ServerGameInfo::parse).collect();
+                self.log_game_list_message(frame, "games", payload, previous_game_count);
+            }
             "serverInfo" => self.info = ServerInfo::parse(payload),
             "self" => self.me = Some(ServerUser::parse(payload)),
             "tokens" => {
@@ -553,6 +602,13 @@ impl ServerClient {
                 self.handle(frame, message);
             }
         }
+        let undecodable_lines = self.connection.as_mut().map(Connection::take_undecodable_lines).unwrap_or_default();
+        for description in undecodable_lines {
+            write_server_diagnostic(
+                frame.paths.save_folder(),
+                &format!("{}: skipped an undecodable line: {description}", self.key),
+            );
+        }
         let mut lost = false;
         if let Some(connection) = &mut self.connection {
             match connection.heartbeat(got_data) {
@@ -563,6 +619,12 @@ impl ServerClient {
             lost |= connection.closed;
         }
         if lost {
+            let partial_line_bytes = self.connection.as_ref().map_or(0, Connection::partial_line_bytes);
+            let text = format!(
+                "lost the connection ({partial_line_bytes} bytes of an unfinished line pending); {}",
+                self.game_list_snapshot()
+            );
+            write_server_diagnostic(frame.paths.save_folder(), &text);
             self.handle_disconnect();
         }
         self.finish_avatar_downloads(frame);

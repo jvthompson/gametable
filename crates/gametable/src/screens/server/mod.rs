@@ -17,6 +17,7 @@ use crate::app::{Frame, Screen, ScreenCommand};
 use crate::data::game_loader::STANDARD_DECK_ID;
 use crate::net::asset_sync::{DownloadProgress, GameDownload, game_folder};
 use crate::net::server_client::{SharedServer, saved_session};
+use crate::net::server_diagnostics::write_server_diagnostic;
 use crate::net::server_models::{ServerGameInfo, ServerUser};
 use crate::screens::game_picker::GameTile;
 use crate::screens::multiplayer::{ClientGame, ServerGameContext};
@@ -147,6 +148,8 @@ pub struct GameChoice {
     subtitle: String,
     purpose: GamePickPurpose,
     exclude_standard_deck: bool,
+    /// Whether the empty-list diagnostic was written (once per screen, not every frame).
+    logged_empty_list: bool,
 }
 
 impl GameChoice {
@@ -157,7 +160,14 @@ impl GameChoice {
         purpose: GamePickPurpose,
         exclude_standard_deck: bool,
     ) -> GameChoice {
-        GameChoice { server, title: title.to_string(), subtitle: subtitle.to_string(), purpose, exclude_standard_deck }
+        GameChoice {
+            server,
+            title: title.to_string(),
+            subtitle: subtitle.to_string(),
+            purpose,
+            exclude_standard_deck,
+            logged_empty_list: false,
+        }
     }
 }
 
@@ -182,6 +192,15 @@ impl Screen for GameChoice {
         let shown: Vec<&ServerGameInfo> =
             games.iter().filter(|game| !(self.exclude_standard_deck && game.id == STANDARD_DECK_ID)).collect();
         if shown.is_empty() {
+            if !self.logged_empty_list {
+                self.logged_empty_list = true;
+                let text = format!(
+                    "the {} picker has no games to show; {}",
+                    self.title,
+                    self.server.borrow().game_list_snapshot()
+                );
+                write_server_diagnostic(frame.paths.save_folder(), &text);
+            }
             let options = TextOptions::new().width(width).color(palette.on_surface_variant);
             frame.text("This server doesn't have any games yet.", x, row_y, options);
             return;

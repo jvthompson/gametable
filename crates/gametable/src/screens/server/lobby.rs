@@ -18,6 +18,7 @@ use crate::net::server_client::{
     ServerEvent, ServerStatus, SharedServer, clear_session, last_game_id, password_error, password_hash,
     response_message, response_ok, save_last_game_id,
 };
+use crate::net::server_diagnostics::write_server_diagnostic;
 use crate::net::server_models::{ServerRoom, ServerUser, local_time_label, quantities};
 use crate::screens::deck_editor::DeckEditor;
 use crate::screens::file_picker::{FilePicker, FilePickerResponse, IMAGE_FILTERS, PickerMode};
@@ -196,6 +197,7 @@ impl ServerLobby {
             return;
         }
         if !has_games {
+            self.log_no_games_shown(frame, title);
             frame.ui.alert(
                 "No Games",
                 "This server doesn't have any games yet. An admin can add game folders to the server's games directory.",
@@ -234,9 +236,16 @@ impl ServerLobby {
         }
     }
 
+    /// Records the client's state when the player is told the server has no games.
+    fn log_no_games_shown(&self, frame: &Frame, action_title: &str) {
+        let text = format!("\"No Games\" shown for {action_title}; {}", self.server.borrow().game_list_snapshot());
+        write_server_diagnostic(frame.paths.save_folder(), &text);
+    }
+
     /// The header's Choose Game: always lets the player pick (or switch) the game.
     fn choose_game(&mut self, frame: &mut Frame) {
         if self.server.borrow().games.is_empty() {
+            self.log_no_games_shown(frame, "Choose a Game");
             frame.ui.alert(
                 "No Games",
                 "This server doesn't have any games yet. An admin can add game folders to the server's games directory.",
@@ -262,6 +271,7 @@ impl ServerLobby {
     /// `Lobby:askToTrade(u)`: pick the game to trade in, then send the request.
     fn ask_to_trade(&mut self, frame: &mut Frame, user: &ServerUser) {
         if self.server.borrow().games.is_empty() {
+            self.log_no_games_shown(frame, "Ask to Trade");
             frame.ui.alert("No Games", "This server doesn't have any games yet.");
             return;
         }

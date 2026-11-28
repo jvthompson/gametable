@@ -14,6 +14,8 @@ use gametable_core::protocol::{
     decode_line, encode_line,
 };
 
+use crate::net::server_diagnostics::describe_undecodable_line;
+
 /// What [`Connection::heartbeat`] asks the caller to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeartbeatAction {
@@ -33,7 +35,13 @@ pub struct Connection {
     pub closed: bool,
     last_activity: Instant,
     last_ping: Instant,
+    /// Descriptions of non-blank lines the decoder skipped, newest last (at most
+    /// [`MAX_REMEMBERED_UNDECODABLE_LINES`]); the server client logs them as diagnostics.
+    undecodable_lines: Vec<String>,
 }
+
+/// How many skipped-line descriptions a connection keeps until they are taken.
+const MAX_REMEMBERED_UNDECODABLE_LINES: usize = 20;
 
 impl Connection {
     /// `P.wrap(sock)`: non-blocking, no Nagle delay.
@@ -49,6 +57,7 @@ impl Connection {
             closed: false,
             last_activity: now,
             last_ping: now,
+            undecodable_lines: Vec::new(),
         })
     }
 
@@ -129,9 +138,24 @@ impl Connection {
         while let Some(line) = self.input.next_line() {
             if let Some(message) = decode_line(&line) {
                 messages.push(message);
+            } else if !line.trim().is_empty() {
+                if self.undecodable_lines.len() >= MAX_REMEMBERED_UNDECODABLE_LINES {
+                    self.undecodable_lines.remove(0);
+                }
+                self.undecodable_lines.push(describe_undecodable_line(&line));
             }
         }
         (messages, got_data)
+    }
+
+    /// Descriptions of the lines the decoder skipped since the last call.
+    pub fn take_undecodable_lines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.undecodable_lines)
+    }
+
+    /// Bytes received after the last complete line (part of a message still arriving).
+    pub fn partial_line_bytes(&self) -> usize {
+        self.input.pending_length()
     }
 
     pub fn close(&mut self) {

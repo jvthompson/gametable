@@ -41,6 +41,7 @@ use crate::net::game_connection::GameConnection;
 use crate::net::host_server::HostServer;
 use crate::net::netinfo::{LookupProgress, PublicAddressLookup, local_ipv4_addresses};
 use crate::net::server_client::{ServerClient, ServerGameChannel, ServerStatus, SharedServer};
+use crate::net::server_diagnostics::write_server_diagnostic;
 use crate::net::server_models::local_time_label;
 use crate::platform::discord;
 use crate::screens::load_saved_game::{LoadSavedGame, OnLoaded};
@@ -872,6 +873,7 @@ impl Screen for Join {
             };
             if let Some(connection) = connection {
                 let server = Rc::new(RefCell::new(ServerClient::adopt(connection, &host, port, &info)));
+                write_server_diagnostic(frame.paths.save_folder(), &format!("connected to {host}:{port}"));
                 let screen = ServerLogin::new(frame, server);
                 frame.commands.push(ScreenCommand::Replace(Box::new(screen)));
             }

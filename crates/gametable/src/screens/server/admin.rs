@@ -13,6 +13,7 @@ use crate::data::file_system::list_files_recursive;
 use crate::data::save_files::last_seen_text;
 use crate::net::admin_files::{FileUpload, UploadProgress, validate_game_zip};
 use crate::net::server_client::{SharedServer, password_error, password_hash, response_message, response_ok};
+use crate::net::server_diagnostics::write_server_diagnostic;
 use crate::net::server_models::{ServerGameInfo, ServerUser};
 use crate::screens::file_picker::{FileFilter, FilePicker, FilePickerResponse, PickerMode};
 use crate::screens::server::{format_bytes, user_row};
@@ -385,6 +386,8 @@ impl AdminScreen {
                             .map(|games| games.iter().map(ServerGameInfo::parse).collect())
                             .unwrap_or_default();
                         frame.ui.toast(&format!("Found {} game(s).", games.len()), None);
+                        let text = format!("admin rescan replaced the game list with {} game(s)", games.len());
+                        write_server_diagnostic(frame.paths.save_folder(), &text);
                         self.server.borrow_mut().games = games;
                         self.take_game_errors(&response);
                     } else {
