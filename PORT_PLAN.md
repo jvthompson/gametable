@@ -687,6 +687,10 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `gamedef.json` and every `.gamedef` (name, size, modified time) is compared on each request, so editor saves,
   installs, extractions and outside copies are picked up without hooks. Refresh forces a reload
   (`forget_game_library`). The multiplayer local-image lookup uses `game_library_now` (loads at once if not ready).
+- [x] **Quick chat** (2026-11-29; `table/panels.rs` `draw_quick_chat`): in a game with chat (server rooms and
+  practice), Enter opens a small message box in the centre of the screen. Enter sends it through the same path as
+  the chat panel (`send_chat_message`, so `/flip` and `/roll dN` work) and opens the chat panel; Escape, or clicking
+  away, closes it and throws the text away. An empty Enter just closes it. Tests in `tests/table_controls.rs`.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -784,6 +788,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `DeckEditorGameSelect`) are gone. A remembered **active game** (settings key `active_game_id`) replaces every
   game pick; Host Setup no longer moves on by itself when the last player joins: the host presses Start Game (or
   Load a Saved Game, which lists the active game's saves).
+- Quick chat (a deliberate addition requested by the user): Enter on the table opens a centred chat / command box;
+  CardTable had no binding for Enter there. Peer-hosted games have no chat, so Enter does nothing in them.
 
 ## Build and tooling notes
 
@@ -1220,3 +1226,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   Create Game player count). The scrim-click dismissal in `draw_dialog` now ignores clicks a higher layer owns
   (`Ui::higher_layer_has_mouse`), so the dropdown list gets the click; with a list open, an outside click only closes
   the list. Tested by the user.
+- 2026-11-29: Quick chat. Enter on the table (players, and spectators in server rooms) opens a centred
+  "Message or /command" box; Enter sends through `send_chat_message` (now shared with the chat panel) and opens the
+  panel; Escape or a click away closes it and clears the text. Tests: three `quick_chat` tests in
+  `tests/table_controls.rs`. Not yet tried in the running app.

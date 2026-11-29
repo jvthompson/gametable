@@ -19,7 +19,7 @@ use crate::table::card_pool_grid::{TILE_CARD_HEIGHT, TILE_CARD_WIDTH, TILE_SCALE
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, PreviewFace, orientation_turns, shown_orientation};
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::menus::TableDialog;
-use crate::table::screen::{ChatLine, PickupItem, TableEvent, TableScreen};
+use crate::table::screen::{ChatLine, PickupItem, QUICK_CHAT_FIELD_ID, TableEvent, TableScreen};
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
@@ -464,6 +464,61 @@ impl TableScreen {
         self.local_chat.push(ChatLine { time_label, name, text });
     }
 
+    /// Sends a chat message (or / command): through the room in server games, where the server
+    /// runs the commands, or into the practice chat, which runs /flip and /roll itself.
+    fn send_chat_message(&mut self, text: &str) {
+        match &mut self.room_chat {
+            Some(chat) => chat.send(text),
+            None => {
+                let trimmed = trim_lua_whitespace(text).to_string();
+                self.send_local_chat(&trimmed);
+            }
+        }
+    }
+
+    /// The centred box Enter opens: Enter sends what was typed and opens the chat panel;
+    /// Escape (or clicking away) closes it and throws the text away.
+    fn draw_quick_chat(&mut self, frame: &mut Frame) {
+        if !self.is_chat_available() || self.game_menu_open {
+            self.close_quick_chat();
+            return;
+        }
+        let (screen_width, screen_height) = frame.ui.screen_size();
+        let (box_width, box_height) = (440.0, 72.0);
+        let box_x = (screen_width - box_width) / 2.0;
+        let box_y = (screen_height - box_height) / 2.0;
+        frame.ui.cover(box_x, box_y, box_width, box_height);
+        frame.fill_rect(box_x, box_y, box_width, box_height, 8.0, fixed::OVERLAY_PANEL);
+        frame.theme.force_dark = true;
+        let options = TextFieldOptions {
+            label_background: Some(fixed::OVERLAY_PANEL),
+            max_length: Some(500),
+            ..TextFieldOptions::label("Message or /command")
+        };
+        let mut text = std::mem::take(&mut self.quick_chat_text);
+        let field =
+            frame.text_field(QUICK_CHAT_FIELD_ID, box_x + 12.0, box_y + 12.0, box_width - 24.0, &mut text, &options);
+        frame.theme.force_dark = false;
+        self.quick_chat_text = text;
+
+        if field.submitted {
+            let message = std::mem::take(&mut self.quick_chat_text);
+            if !message.trim().is_empty() {
+                self.send_chat_message(&message);
+                self.chat_open = true;
+            }
+            self.close_quick_chat();
+            frame.ui.blur();
+            return;
+        }
+        let field_has_focus = frame.ui.focus.as_deref() == Some(QUICK_CHAT_FIELD_ID);
+        if field_has_focus {
+            self.quick_chat_has_focus = true;
+        } else if self.quick_chat_has_focus {
+            self.close_quick_chat();
+        }
+    }
+
     /// The chat panel docked to the right edge.
     fn draw_chat(&mut self, frame: &mut Frame) {
         let lines = match &self.room_chat {
@@ -532,13 +587,7 @@ impl TableScreen {
         let send =
             frame.icon_button("send", x + width - 12.0 - 40.0, y + height - input_height - 12.0 + 4.0, &send_options);
         if (field.submitted || send) && !blank {
-            match &mut self.room_chat {
-                Some(chat) => chat.send(&text),
-                None => {
-                    let trimmed = trim_lua_whitespace(&text).to_string();
-                    self.send_local_chat(&trimmed);
-                }
-            }
+            self.send_chat_message(&text);
             text.clear();
             frame.ui.focus_field("table:chatinput", false);
         }
@@ -989,6 +1038,9 @@ impl TableScreen {
         }
         if self.is_chat_available() && self.chat_animation > 0.001 {
             frame.overlay(|frame| self.draw_chat(frame));
+        }
+        if self.quick_chat_open {
+            frame.overlay(|frame| self.draw_quick_chat(frame));
         }
         frame.overlay(|frame| self.draw_drag_feedback(frame));
         // The card preview renders above everything, chat included.

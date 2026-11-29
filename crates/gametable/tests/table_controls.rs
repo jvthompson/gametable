@@ -299,3 +299,63 @@ fn give_to_asks_first() {
     assert!(!table.is_dialog_open(), "Escape cancels");
     assert_eq!(owned(&table).as_deref(), Some("seat1"), "still ours");
 }
+
+/// Types into the quick chat box: Enter opens it, the field takes focus, then the text goes in.
+fn open_quick_chat_and_type(harness: &mut UiHarness, table: &mut TableScreen, text: &str) {
+    key(harness, table, "return");
+    assert!(table.is_quick_chat_open(), "Enter opens quick chat");
+    frame(harness, table);
+    assert!(harness.type_text(text), "the quick chat field has the keyboard");
+    frame(harness, table);
+}
+
+#[test]
+fn enter_opens_quick_chat_and_enter_again_sends_and_opens_the_chat_panel() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    open_quick_chat_and_type(&mut harness, &mut table, "hello");
+    assert!(!table.is_chat_open(), "the panel stays shut while typing");
+    assert!(harness.key("return"), "the field takes Enter");
+    frame(&mut harness, &mut table);
+    assert!(!table.is_quick_chat_open(), "sending closes quick chat");
+    assert!(table.is_chat_open(), "sending opens the chat panel");
+    let lines = table.local_chat_lines();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, "hello");
+}
+
+#[test]
+fn quick_chat_runs_slash_commands() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    open_quick_chat_and_type(&mut harness, &mut table, "/roll d6");
+    harness.key("return");
+    frame(&mut harness, &mut table);
+    let lines = table.local_chat_lines();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].text.starts_with("rolled d6: "), "got {:?}", lines[0].text);
+}
+
+#[test]
+fn escape_dismisses_quick_chat_and_clears_its_text() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    open_quick_chat_and_type(&mut harness, &mut table, "never sent");
+    assert!(harness.key("escape"), "the field takes Escape, so the game menu stays shut");
+    frame(&mut harness, &mut table);
+    frame(&mut harness, &mut table);
+    assert!(!table.is_quick_chat_open(), "Escape closes quick chat");
+    assert!(!table.is_chat_open());
+    assert!(table.local_chat_lines().is_empty(), "nothing was sent");
+    // Reopened, the box is empty: Enter straight away sends nothing.
+    key(&mut harness, &mut table, "return");
+    frame(&mut harness, &mut table);
+    harness.key("return");
+    frame(&mut harness, &mut table);
+    assert!(!table.is_quick_chat_open());
+    assert!(table.local_chat_lines().is_empty(), "the old text was thrown away");
+    assert!(!table.is_chat_open(), "an empty Enter doesn't open the panel");
+}

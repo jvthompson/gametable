@@ -43,6 +43,8 @@ const PAN_SPEED: f32 = 600.0;
 pub(super) const MIN_ZOOM: f32 = 0.5;
 pub(super) const MAX_ZOOM: f32 = 2.5;
 const CHAT_ANIMATION_RATE: f32 = 14.0;
+/// The UI id of the centred quick chat field.
+pub(super) const QUICK_CHAT_FIELD_ID: &str = "table:quickchat";
 const LOG_ANIMATION_RATE: f32 = 14.0;
 /// A dropped card stacks onto a pile top within this many world units (with Alt).
 pub(super) const STACK_HIT_RADIUS: f64 = CARD_WIDTH as f64 * 0.6;
@@ -290,6 +292,12 @@ pub struct TableScreen {
     pub(super) local_chat: Vec<ChatLine>,
     /// Server games chat through the room instead of the practice log.
     pub(super) room_chat: Option<Box<dyn RoomChat>>,
+    /// The centred message box Enter opens (a GameTable addition, not in CardTable).
+    pub(super) quick_chat_open: bool,
+    pub(super) quick_chat_text: String,
+    /// The quick chat field has taken focus at least once since it opened, so losing focus
+    /// afterwards (Escape, or a click elsewhere) means it should close.
+    pub(super) quick_chat_has_focus: bool,
     pub(super) rulebook: RulebookViewer,
 
     // Selection.
@@ -395,6 +403,9 @@ impl TableScreen {
             seen_chat: 0,
             local_chat: Vec::new(),
             room_chat: None,
+            quick_chat_open: false,
+            quick_chat_text: String::new(),
+            quick_chat_has_focus: false,
             rulebook,
             selection: TableSelection::default(),
             selected_roots: HashSet::new(),
@@ -532,6 +543,21 @@ impl TableScreen {
     /// Whether a table dialog (set value, colours, confirm give, ...) is showing.
     pub fn is_dialog_open(&self) -> bool {
         self.dialog.is_some()
+    }
+
+    /// Whether the centred quick chat box (opened with Enter) is showing.
+    pub fn is_quick_chat_open(&self) -> bool {
+        self.quick_chat_open
+    }
+
+    /// Whether the chat panel is open (or opening).
+    pub fn is_chat_open(&self) -> bool {
+        self.chat_open
+    }
+
+    /// The practice game's chat lines (server games keep theirs in the room).
+    pub fn local_chat_lines(&self) -> &[ChatLine] {
+        &self.local_chat
     }
 
     /// What happened since the last call (leave, save, kick).
@@ -1452,6 +1478,20 @@ impl TableScreen {
         self.room_chat.is_some() || self.is_local_practice
     }
 
+    /// Shows the centred quick chat box and gives its field the keyboard.
+    pub(super) fn open_quick_chat(&mut self, frame: &mut Frame) {
+        self.quick_chat_open = true;
+        self.quick_chat_has_focus = false;
+        frame.ui.focus_field(QUICK_CHAT_FIELD_ID, false);
+    }
+
+    /// Hides the quick chat box and throws away anything typed in it.
+    pub(super) fn close_quick_chat(&mut self) {
+        self.quick_chat_open = false;
+        self.quick_chat_has_focus = false;
+        self.quick_chat_text.clear();
+    }
+
     /// Relays the chat panel through a server room.
     pub fn set_room_chat(&mut self, chat: Box<dyn RoomChat>) {
         self.room_chat = Some(chat);
@@ -1513,6 +1553,8 @@ impl TableScreen {
         if self.spectator {
             if key == "c" && self.room_chat.is_some() {
                 self.chat_open = !self.chat_open;
+            } else if matches!(key, "return" | "kpenter") && self.room_chat.is_some() {
+                self.open_quick_chat(frame);
             } else {
                 self.toggle_view_keys(frame, key);
             }
@@ -1531,6 +1573,7 @@ impl TableScreen {
             "f" => self.flip_hovered(),
             "z" => self.send_hovered_to_back(),
             "c" if self.is_chat_available() => self.chat_open = !self.chat_open,
+            "return" | "kpenter" if self.is_chat_available() => self.open_quick_chat(frame),
             _ => {
                 if self.toggle_view_keys(frame, key) {
                     return;
