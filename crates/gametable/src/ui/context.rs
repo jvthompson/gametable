@@ -584,6 +584,12 @@ impl Ui {
         Rect::new(x, y, width, height).contains(self.input.mouse_x, self.input.mouse_y)
     }
 
+    /// True when a layer above the current one (a dropdown list or other popup opened from
+    /// inside it) was under the mouse last frame, so a click there belongs to that layer.
+    pub fn higher_layer_has_mouse(&self) -> bool {
+        self.top_layer_at_mouse > self.layer
+    }
+
     /// True when nothing above the base layer was under the mouse last frame (for screens that
     /// hit-test on their own).
     pub fn base_has_mouse(&self) -> bool {

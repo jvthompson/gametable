@@ -215,6 +215,8 @@ impl Frame<'_> {
             && spec.dismissible
             && self.ui.mouse_pressed(1)
             && !self.ui.hover_ignoring_layer(x, y, width, height)
+            // A dropdown list that hangs past the dialog's edge gets its own clicks.
+            && !self.ui.higher_layer_has_mouse()
         {
             response = DialogResponse::Dismissed;
         }

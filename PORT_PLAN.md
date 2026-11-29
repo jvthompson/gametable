@@ -1216,3 +1216,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   emptied list), lines `Connection::poll` couldn't decode (size, reason, first 120 characters), losing the
   connection, an admin rescan replacing the list, and each "No Games" alert or empty game picker with a snapshot of
   the client (`ServerClient::game_list_snapshot`). Remove once the cause is found.
+- 2026-11-29: Fixed dialogs closing when a dropdown option hanging past the dialog's edge was clicked (seen with the
+  Create Game player count). The scrim-click dismissal in `draw_dialog` now ignores clicks a higher layer owns
+  (`Ui::higher_layer_has_mouse`), so the dropdown list gets the click; with a list open, an outside click only closes
+  the list. Tested by the user.
