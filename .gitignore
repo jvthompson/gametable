@@ -6,3 +6,6 @@
 
 # Live server connection details for tools/deploy-server.ps1
 /tools/deploy-server.local.json
+
+# Python bytecode from the generator scripts
+__pycache__/
