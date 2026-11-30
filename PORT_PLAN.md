@@ -1324,3 +1324,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   shared. Tests: `card_dice_are_added_by_searching_then_counted_and_removed` and
   `die_search_matches_names_and_ids_with_name_starts_first`. Checked by capture with the SWD data (rows and search
   field); the open suggestion list was only checked by tests.
+- 2026-11-29: Released `v0.5.0+52` (die face `X` amounts and `^` costs, the Star Wars Destiny gamedef generator,
+  the card Dice search). The live server was redeployed first, since the host reads die faces for roll log lines
+  (dry run: all 13 games loaded, no errors; backup `~/backups/20261130-050714`).
