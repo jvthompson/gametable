@@ -9,11 +9,13 @@
 //! required fields, unknown enum values). A field holding the wrong JSON type is an error; the
 //! Dart app that produced these files could never write one.
 
+mod custom_dice;
 mod definitions;
 mod json_fields;
 mod state;
 mod timestamps;
 
+pub use custom_dice::*;
 pub use definitions::*;
 pub use state::*;
 pub use timestamps::*;
@@ -129,6 +131,7 @@ json_string_enum!(
         PackGenerator => "packGenerator",
         DeckBuilder => "deckBuilder",
         TokenBag => "tokenBag",
+        CustomDie => "customDie",
     }
 );
 json_string_enum!(

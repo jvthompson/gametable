@@ -39,6 +39,8 @@ pub const BAND_HEIGHT: f32 = CARD_HEIGHT + PILE_EXTRA + 16.0;
 pub const COUNTER_SIZE: f32 = 80.0;
 pub const TOKEN_SIZE: f32 = 25.0;
 pub const IMAGE_TOKEN_SIZE: f32 = 25.0;
+/// A custom die's width on the table (corner to corner), before resizing.
+pub const CUSTOM_DIE_SIZE: f32 = 48.0;
 
 const DECK_HEADER: f32 = 24.0;
 const DECK_FOOTER: f32 = 36.0;
@@ -353,6 +355,7 @@ impl TableScreen {
             BoardWidgetKind::CardToken => (CARD_WIDTH, CARD_HEIGHT),
             BoardWidgetKind::DeckBuilder => deck_widget_size(self.game.deck_building_zones().count()),
             BoardWidgetKind::Arrow => (0.0, 0.0),
+            BoardWidgetKind::CustomDie => (CUSTOM_DIE_SIZE, CUSTOM_DIE_SIZE),
         }
     }
 

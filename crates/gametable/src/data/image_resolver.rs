@@ -148,6 +148,9 @@ pub fn merge_local_image_paths(remote: &GameDefinition, local: &GameDefinition) 
     merged.scenario_card_back_id = remote.scenario_card_back_id.clone();
     merged.uses_tokens = remote.uses_tokens;
     merged.tokens = remote.tokens.clone();
+    merged.uses_custom_dice = remote.uses_custom_dice;
+    merged.custom_glyphs = remote.custom_glyphs.clone();
+    merged.custom_dice = remote.custom_dice.clone();
     merged.game_boards = remote.game_boards.clone();
     merged.same_orientation_for_all = remote.same_orientation_for_all;
     merged

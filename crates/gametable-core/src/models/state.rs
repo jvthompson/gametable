@@ -148,6 +148,11 @@ pub struct BoardWidgetInstance {
     pub bag_remaining: Vec<String>,
     pub bag_revealed: Vec<RevealedToken>,
     pub text: String,
+    /// For a custom die: which of the game's dice it is. Its shown face is `value` (1-based).
+    pub custom_die_id: Option<String>,
+    /// For a custom die: how many times it has been rolled, so every player can tell a new roll
+    /// happened and show it being thrown.
+    pub roll_count: i64,
 }
 
 impl BoardWidgetInstance {
@@ -176,6 +181,8 @@ impl BoardWidgetInstance {
             bag_remaining: Vec::new(),
             bag_revealed: Vec::new(),
             text: String::new(),
+            custom_die_id: None,
+            roll_count: 0,
         }
     }
 
@@ -211,6 +218,8 @@ impl BoardWidgetInstance {
             bag_remaining: fields.string_list("bagRemaining")?,
             bag_revealed: fields.list_of("bagRevealed", RevealedToken::from_json)?,
             text: fields.optional_string("text")?.unwrap_or_default(),
+            custom_die_id: fields.optional_string("customDieId")?,
+            roll_count: fields.optional_whole_number("rollCount")?.unwrap_or(0),
         })
     }
 
@@ -242,6 +251,8 @@ impl BoardWidgetInstance {
             )
             .non_empty_list("bagRevealed", &self.bag_revealed, RevealedToken::to_json)
             .unless_default("text", self.text.as_str(), "")
+            .optional("customDieId", self.custom_die_id.as_ref())
+            .unless_default("rollCount", self.roll_count, 0)
             .finish_value()
     }
 }

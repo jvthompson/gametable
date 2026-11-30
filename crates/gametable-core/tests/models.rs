@@ -395,3 +395,31 @@ fn placed_zones_keep_their_own_scale_and_leave_it_out_at_the_usual_size() {
     assert_eq!(compact(&scaled.to_json()), r#"{"zoneId":"bag","x":0.5,"y":0.25,"scale":0.5}"#);
     assert_eq!(ScenarioZonePlacement::from_json(&scaled.to_json()).unwrap(), scaled);
 }
+
+#[test]
+fn custom_dice_and_card_dice_round_trip_and_are_omitted_when_unused() {
+    let mut card = CardDefinition::new("c1", "Luke Skywalker");
+    let plain = compact(&card.to_json(false));
+    assert!(!plain.contains("dice"), "no dice written for a card without any: {plain}");
+    card.dice = vec!["luke".into(), "luke".into()];
+    let mut game = GameDefinition::new("g", "Game").with_cards(vec![card]);
+    assert!(!compact(&game.to_json()).contains("Custom"), "nothing written for a game without custom dice");
+    game.uses_custom_dice = true;
+    game.custom_glyphs = vec![CustomGlyph {
+        glyph_id: "S".into(),
+        name: "Sword".into(),
+        image_path: Some("sword.png".into()),
+        colorable: true,
+    }];
+    game.custom_dice = vec![CustomDie {
+        id: "luke".into(),
+        name: "Luke".into(),
+        sides: 6,
+        faces_text: "1S, 2S, 3S, 0, +1S, S".into(),
+        color: CustomDieColor::Fixed(0xFF1976D2),
+    }];
+    let reread = GameDefinition::from_json(&game.to_json()).unwrap();
+    assert_eq!(reread, game);
+    assert_eq!(reread.cards()[0].dice, vec!["luke".to_string(), "luke".to_string()]);
+    assert_eq!(reread.custom_dice[0].faces(&reread.custom_glyphs).unwrap().len(), 6);
+}

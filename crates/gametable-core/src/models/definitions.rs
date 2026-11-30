@@ -5,8 +5,8 @@ use std::sync::OnceLock;
 
 use super::json_fields::{FieldReader, SparseObjectWriter, string_list_to_json};
 use super::{
-    BoardKind, CardOrientation, DEFAULT_BOARD_WIDGET_BACKGROUND_COLOR, DEFAULT_BOARD_WIDGET_TEXT_COLOR, ModelError,
-    STANDARD_DECK_ID_PREFIX, SharedZoneSide, ZoneKind, ZoneWidgetKind,
+    BoardKind, CardOrientation, CustomDie, CustomGlyph, DEFAULT_BOARD_WIDGET_BACKGROUND_COLOR,
+    DEFAULT_BOARD_WIDGET_TEXT_COLOR, ModelError, STANDARD_DECK_ID_PREFIX, SharedZoneSide, ZoneKind, ZoneWidgetKind,
 };
 use crate::color::ArgbColor;
 use crate::json::{JsonObject, JsonValue};
@@ -65,6 +65,8 @@ pub struct CardDefinition {
     pub card_back_id: Option<String>,
     pub unique_back_orientation: CardOrientation,
     pub is_scenario_card: bool,
+    /// Custom dice that come with the card, by die id; a die listed twice comes twice.
+    pub dice: Vec<String>,
 }
 
 impl CardDefinition {
@@ -113,6 +115,7 @@ impl CardDefinition {
                 "CardDefinition.uniqueBackOrientation",
             )?,
             is_scenario_card: fields.flag_is_exactly_true("isScenarioCard"),
+            dice: fields.string_list("dice")?,
         })
     }
 
@@ -120,6 +123,7 @@ impl CardDefinition {
     pub fn to_json(&self, omit_set_id: bool) -> JsonValue {
         let extra_fields = (!self.extra_fields.is_empty()).then(|| self.extra_fields.clone());
         let types = (!self.types.is_empty()).then(|| string_list_to_json(&self.types));
+        let dice = (!self.dice.is_empty()).then(|| string_list_to_json(&self.dice));
         SparseObjectWriter::new()
             .field("id", &self.id)
             .field("cardTitle", &self.card_title)
@@ -136,6 +140,7 @@ impl CardDefinition {
             .optional("cardBackId", self.card_back_id.as_ref())
             .unless_default("uniqueBackOrientation", self.unique_back_orientation.as_json_str(), "portrait")
             .flag_when_true("isScenarioCard", self.is_scenario_card)
+            .optional("dice", dice)
             .finish_value()
     }
 }
@@ -1101,6 +1106,11 @@ pub struct GameDefinition {
     pub scenario_card_back_id: Option<String>,
     pub uses_tokens: bool,
     pub tokens: Vec<TokenDefinition>,
+    /// The game has custom dice (a GameTable addition): turns on the editor's Custom Dice tab and
+    /// the table's dice.
+    pub uses_custom_dice: bool,
+    pub custom_glyphs: Vec<CustomGlyph>,
+    pub custom_dice: Vec<CustomDie>,
     /// True disables mirroring the table for far seats.
     pub same_orientation_for_all: bool,
     /// The folder the game was loaded from. Local only; never written to JSON.
@@ -1229,6 +1239,9 @@ impl GameDefinition {
             scenario_card_back_id: fields.optional_string("scenarioCardBackId")?,
             uses_tokens: fields.flag_is_exactly_true("usesTokens"),
             tokens: fields.list_of("tokens", TokenDefinition::from_json)?,
+            uses_custom_dice: fields.flag_is_exactly_true("usesCustomDice"),
+            custom_glyphs: fields.list_of("customGlyphs", CustomGlyph::from_json)?,
+            custom_dice: fields.list_of("customDice", CustomDie::from_json)?,
             same_orientation_for_all: fields.flag_is_exactly_true("sameOrientationForAll"),
             folder_path: None,
         })
@@ -1271,6 +1284,9 @@ impl GameDefinition {
             .optional("scenarioCardBackId", self.scenario_card_back_id.as_ref())
             .flag_when_true("usesTokens", self.uses_tokens)
             .non_empty_list("tokens", &self.tokens, TokenDefinition::to_json)
+            .flag_when_true("usesCustomDice", self.uses_custom_dice)
+            .non_empty_list("customGlyphs", &self.custom_glyphs, CustomGlyph::to_json)
+            .non_empty_list("customDice", &self.custom_dice, CustomDie::to_json)
             .flag_when_true("sameOrientationForAll", self.same_orientation_for_all)
             .finish_value()
     }
