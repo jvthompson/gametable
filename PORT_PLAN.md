@@ -713,6 +713,34 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     `GAMETABLE_CAPTURE_FRAME` also takes a list (`30,70,110`), saving each as `<name>-<frame>.png` from one run.
   - Tests: `dice.rs` parsing and wording, shape geometry and numbering, every die resting on its result, layout and
     timing (`table/dice/`), the server's `/roll 3d6` line, and a practice quick-chat roll in `tests/table_controls.rs`.
+- [ ] **Custom dice** (branch `custom-dice`, 2026-11-29; `gametable-core/src/models/custom_dice.rs`,
+  `screens/gamedef/custom_dice_tab.rs`, `table/custom_dice.rs`, `table/dice/face_art.rs`). For games like Star Wars
+  Destiny, Dice Masters and Dragon Dice.
+  - **Definition:** General tab "Uses Custom Dice" (`usesCustomDice`) shows a Custom Dice tab after Tokens.
+    - Custom Glyphs (`customGlyphs`): glyph id (1-5 characters, not starting with a digit, `+` or `-`), name, image
+      in `<game>/_glyphs/` (picked with the token image chooser), and Colorable (drawn as a silhouette in the die's
+      number colour).
+    - Dice Editor (`customDice`): name, d4/d6/d8/d10/d12/d20, colour (player colour, or fixed `colorHex`), and
+      faces as text: one face per comma, each face entries separated by spaces, an entry an optional `+`/`-`, an
+      optional number, then a glyph id (`2S`, `+1C`, `-1S`, `Sp`); `0` is blank. Errors are shown as you type;
+      a tile per face previews the 3D die.
+    - Card View: a Dice section with a 0-4 count per die (card `dice`, die ids repeated for the count).
+    - All new fields are omitted when unused, so existing files are unchanged.
+  - **Table:** a `customDie` widget (`customDieId`, face in `value`, `rollCount`). From the Dice Library (table
+    menu) or a card's Spawn Dice (a row just below the card, attached). Moves, attaches and resizes like a token;
+    copy, recolour, relabel, Q/E and F are refused on client and host. Dice can be selected even when attached.
+    Double-click rolls one; R rolls the selected dice (or the one under the pointer); the die menu has Roll, Roll
+    Selected, Turn to Face and Size. Requests `requestCreateCustomDie`, `requestRollCustomDice`,
+    `requestSetCustomDieFace`; the host rolls (same faces for everyone) and logs "Ann rolled Luke: 2 Sword."
+  - **Animation:** a rise in `rollCount` throws the die across every player's screen (lands on its face, then flies
+    back to its table spot and size). Rolls from before a player arrived don't animate.
+  - Dev hooks: `GAMETABLE_GAMEDEF_TAB=Custom Dice,dicelist`; `GAMETABLE_TABLE_SETUP=customdice,rolldice`;
+    `GAMETABLE_GAME` for practice also takes a game folder path.
+  - Tests: face parsing and JSON (`custom_dice.rs`, `tests/models.rs`), editor (`tests/custom_dice_editor.rs`),
+    table (`tests/table_controls.rs`: spawn, double-click roll, Turn to Face, R on a selection, refused copies, the
+    throw).
+  - Not yet checked: peer-hosted and server games with two clients (glyph images should travel with the game's
+    files like token images), d20 faces with several glyphs (small), and a real game's dice.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -815,6 +843,9 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - `/roll` (a deliberate extension requested by the user): CardTable and its Go server took only `/roll dX`.
   GameTable takes `/roll NdX` (up to 20 dice), adds `diceRoll` to room chat lines, and shows 3D dice and a result
   banner. Practice `/roll` now needs at least 2 sides and accepts a bare number, matching the server.
+- Custom dice (a deliberate addition requested by the user, on branch `custom-dice`): CardTable had no dice
+  pieces. The new game fields (`usesCustomDice`, `customGlyphs`, `customDice`, card `dice`) and widget fields
+  (`customDieId`, `rollCount`) are GameTable-only; CardTable ignores them.
 
 ## Build and tooling notes
 
@@ -1261,3 +1292,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-11-29: Dice follow-ups from trying it: dice 50% bigger; they land scattered across the table, then gather into
   a row under the banner; numbers in the inverse of the seat colour with guaranteed contrast. Not yet seen in the
   running app after these changes.
+
+- 2026-11-29: Custom dice, on branch `custom-dice` (see "Beyond the port"): data model and face parser, the Custom
+  Dice editor tab and card dice counts, glyph faces on the 3D dice, dice on the table (Dice Library, Spawn Dice,
+  roll, R, Turn to Face), and the synced throw-and-return animation. Checked with a sample game by capture (editor
+  face previews, dice on the table, a four-dice throw). Not yet played by hand or tried with two clients.
