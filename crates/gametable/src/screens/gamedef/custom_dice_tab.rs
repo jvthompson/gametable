@@ -15,6 +15,11 @@ use crate::data::file_system::join_path;
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::common::{FIELD_HEIGHT, GAP, PAD, StableKeys, column};
 use crate::screens::token_choosers::{ChooserResponse, TokenChooser};
+use crate::table::dice::face_art::{CustomDieArt, FaceArt, GLYPHS_FOLDER};
+use crate::table::dice::render::draw_die;
+use crate::table::dice::shapes::DieShape;
+use crate::table::dice::tray::{DiePose, rotation_showing_face};
+use crate::ui::components::argb_color;
 use crate::ui::components::{Reorder, TAB_BAR_HEIGHT, move_item};
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
@@ -28,8 +33,6 @@ const LIST_WIDTH: f32 = 300.0;
 const ROW_HEIGHT: f32 = 56.0;
 const THUMB: f32 = 40.0;
 const BUTTON_HEIGHT: f32 = 36.0;
-/// The folder under the game that holds glyph images.
-pub const GLYPHS_FOLDER: &str = "_glyphs";
 /// A die's fixed colour when "Fixed colour" is first picked.
 const FIRST_FIXED_DIE_COLOR: u32 = 0xFFD32F2F;
 
@@ -59,6 +62,15 @@ pub struct CustomDiceTab {
 }
 
 impl CustomDiceTab {
+    /// Development hook: the Dice Editor with the first die selected.
+    pub fn show_dice_for_development(&mut self, model: &EditorModel) {
+        self.sub_tab = SubTab::Dice;
+        self.die_keys.sync(model.game.custom_dice.len());
+        if !model.game.custom_dice.is_empty() {
+            self.selected_die = Some(self.die_keys.key(0));
+        }
+    }
+
     pub fn draw(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
         let selected_tab = if self.sub_tab == SubTab::Glyphs { 0 } else { 1 };
         let picked = frame.tab_bar("cd:subtab", x, y, width, &["Custom Glyphs", "Dice Editor"], selected_tab);
@@ -465,7 +477,8 @@ impl CustomDiceTab {
         row_y += help_height + GAP;
 
         if let Ok(faces) = &faces {
-            row_y = draw_face_list(frame, faces, &glyphs, column_x, row_y, column_width);
+            let folder = model.folder_path.clone();
+            row_y = draw_face_previews(frame, die, faces, &glyphs, &folder, column_x, row_y, column_width);
         }
         row_y += PAD;
         frame.end_scroll("cd:diedetail", row_y + offset - y, &ScrollbarStyle::default());
@@ -528,22 +541,60 @@ pub fn draw_card_dice_counts(
     row_y - y
 }
 
-/// Each face in words: "Face 1: 1 Sword".
-fn draw_face_list(
+/// The colour a player-coloured die is previewed in.
+const SAMPLE_PLAYER_COLOR: u32 = 0xFFFB8C00;
+const PREVIEW_TILE: f32 = 120.0;
+
+/// A tile per face: the die turned to show that face, with the face in words under it. Returns
+/// the y below the tiles.
+#[allow(clippy::too_many_arguments)]
+fn draw_face_previews(
     frame: &mut Frame,
+    die: &CustomDie,
     faces: &[DieFaceContent],
     glyphs: &[CustomGlyph],
+    folder: &str,
     x: f32,
-    mut y: f32,
+    y: f32,
     width: f32,
 ) -> f32 {
     let palette = frame.palette();
+    let (Some(shape), Some(art)) = (DieShape::for_sides(die.sides), CustomDieArt::new(die, glyphs, Some(folder)))
+    else {
+        return y;
+    };
+    let color = match die.color {
+        CustomDieColor::Fixed(color) => argb_color(color),
+        CustomDieColor::PlayerColor => argb_color(SAMPLE_PLAYER_COLOR),
+    };
+    let caption_height = 20.0;
+    let columns = ((width + GAP) / (PREVIEW_TILE + GAP)).floor().max(1.0) as usize;
+    let mut bottom = y;
     for (index, face) in faces.iter().enumerate() {
-        let text = format!("Face {}: {}", index + 1, face.describe(glyphs));
-        frame.text(&text, x, y, TextOptions::new().width(width).ellipsis().color(palette.on_surface));
-        y += 24.0;
+        let (column_index, row_index) = (index % columns, index / columns);
+        let tile_x = x + column_index as f32 * (PREVIEW_TILE + GAP);
+        let tile_y = y + row_index as f32 * (PREVIEW_TILE + caption_height + GAP);
+        frame.fill_rect(tile_x, tile_y, PREVIEW_TILE, PREVIEW_TILE, 12.0, palette.surface_container);
+        let face_number = index as u32 + 1;
+        let pose = DiePose {
+            ground_x: tile_x + PREVIEW_TILE / 2.0,
+            ground_y: tile_y + PREVIEW_TILE / 2.0,
+            height: 0.0,
+            rotation: rotation_showing_face(&shape, face_number, 0.0),
+        };
+        draw_die(frame, &shape, &pose, PREVIEW_TILE * 0.38, color, 1.0, FaceArt::Custom(&art));
+        let caption = format!("{face_number}: {}", face.describe(glyphs));
+        let options =
+            TextOptions::new().width(PREVIEW_TILE).ellipsis().size(12.0).centered().color(palette.on_surface_variant);
+        frame.text(&caption, tile_x, tile_y + PREVIEW_TILE + 2.0, options);
+        bottom = tile_y + PREVIEW_TILE + caption_height;
     }
-    y
+    if die.color == CustomDieColor::PlayerColor {
+        let note = "Shown in a sample player colour.";
+        hint(frame, note, x, bottom + 4.0, width);
+        bottom += 24.0;
+    }
+    bottom
 }
 
 /// The first single letter not already used as a glyph id.

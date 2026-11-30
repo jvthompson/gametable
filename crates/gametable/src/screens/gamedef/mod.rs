@@ -340,6 +340,10 @@ impl GameDefinitionEditor {
                 "importall" => self.sets_tab.add_set_with_every_option_for_development(&self.model),
                 "savetozip" => self.save_to_zip = Some(SaveToZipFlow::open(&self.model.folder_path)),
                 "table" => self.game_board_tab.show_table_preview_for_development(),
+                "dicelist" => self
+                    .custom_dice_tab
+                    .get_or_insert_with(CustomDiceTab::default)
+                    .show_dice_for_development(&self.model),
                 "placement" | "deck" => {
                     self.scenario_tab.get_or_insert_with(ScenarioTab::new).set_view_for_development(step)
                 }

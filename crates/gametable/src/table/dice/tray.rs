@@ -339,14 +339,19 @@ fn throw_one_die(
 /// A rotation that puts the face with `result` towards the viewer with its number upright,
 /// give or take a small random turn.
 fn resting_rotation_showing(shape: &DieShape, result: u32, random: &mut dyn RandomIndexSource) -> Rotation {
-    let Some(face) = shape.face_with_number(result) else { return Rotation::IDENTITY };
+    rotation_showing_face(shape, result, random_between(random, -0.35, 0.35))
+}
+
+/// A rotation that puts the face numbered `face_number` towards the viewer (and a little up the
+/// screen) with its contents upright, then turned `twist` radians.
+pub fn rotation_showing_face(shape: &DieShape, face_number: u32, twist: f32) -> Rotation {
+    let Some(face) = shape.face_with_number(face_number) else { return Rotation::IDENTITY };
     let facing = resting_face_direction();
     let turn_towards_viewer = Rotation::between(face.normal, facing);
     let up_now = turn_towards_viewer.rotate(face.text_up);
     let upright = (Vector3::SCREEN_UP - facing * Vector3::SCREEN_UP.dot(facing)).normalized();
     let angle_to_upright = up_now.cross(upright).dot(facing).atan2(up_now.dot(upright));
-    let twist = Rotation::about_axis(facing, angle_to_upright + random_between(random, -0.35, 0.35));
-    twist.after(turn_towards_viewer)
+    Rotation::about_axis(facing, angle_to_upright + twist).after(turn_towards_viewer)
 }
 
 fn random_fraction(random: &mut dyn RandomIndexSource) -> f32 {

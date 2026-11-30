@@ -7,12 +7,11 @@ use crate::graphics::tessellation::DrawMode;
 use crate::ui::draw::TextOptions;
 use crate::ui::theme::fixed;
 
+use super::face_art::{FACE_UNITS, FaceArt, draw_custom_face};
 use super::math::Vector3;
-use super::shapes::DieShape;
+use super::shapes::{DieFace, DieShape};
 use super::tray::{BANNER_HEIGHT, DiceThrow, DiceTray, DiePose};
 
-/// Numbers are laid out at this font size, then scaled onto their faces.
-const FACE_FONT_SIZE: f32 = 32.0;
 const BANNER_WIDTH: f32 = 340.0;
 /// The light comes from the upper left, in front of the dice.
 const TOWARDS_LIGHT: Vector3 = Vector3::new(-0.45, -0.6, -0.65);
@@ -45,7 +44,7 @@ pub fn draw_dice_tray(frame: &mut Frame, tray: &DiceTray) {
                 draw_shadow(frame, pose, throw.die_radius, opacity);
             }
             for pose in &poses {
-                draw_die(frame, shape, pose, throw.die_radius, throw.die_color, opacity);
+                draw_die(frame, shape, pose, throw.die_radius, throw.die_color, opacity, FaceArt::Numbers);
             }
         }
         if throw.has_settled(now) {
@@ -56,7 +55,8 @@ pub fn draw_dice_tray(frame: &mut Frame, tray: &DiceTray) {
     }
 }
 
-fn draw_shadow(frame: &mut Frame, pose: &DiePose, die_radius: f32, opacity: f32) {
+/// The soft shadow under a die, smaller the higher it is.
+pub fn draw_shadow(frame: &mut Frame, pose: &DiePose, die_radius: f32, opacity: f32) {
     let shrink = 1.0 / (1.0 + pose.height / 120.0);
     let list = frame.ui.list();
     list.push();
@@ -67,7 +67,16 @@ fn draw_shadow(frame: &mut Frame, pose: &DiePose, die_radius: f32, opacity: f32)
     list.pop();
 }
 
-fn draw_die(frame: &mut Frame, shape: &DieShape, pose: &DiePose, die_radius: f32, die_color: Color, opacity: f32) {
+/// A die at `pose`, `die_radius` from its middle to its furthest corner, its faces showing `art`.
+pub fn draw_die(
+    frame: &mut Frame,
+    shape: &DieShape,
+    pose: &DiePose,
+    die_radius: f32,
+    die_color: Color,
+    opacity: f32,
+    art: FaceArt,
+) {
     // A die in the air is lifted up the screen and drawn a little bigger, as if nearer.
     let scale = die_radius * (1.0 + pose.height / 500.0);
     let (center_x, center_y) = (pose.ground_x, pose.ground_y - pose.height * 0.6);
@@ -92,49 +101,62 @@ fn draw_die(frame: &mut Frame, shape: &DieShape, pose: &DiePose, die_radius: f32
         list.set_color(edge_color);
         list.set_line_width(1.0);
         list.polygon(DrawMode::Line, &outline);
-        // Numbers on faces seen nearly edge-on fade out rather than squash into a smear.
+        // What is on faces seen nearly edge-on fades out rather than squash into a smear.
         let legibility = ((-normal.z - 0.2) / 0.3).clamp(0.0, 1.0);
         if legibility > 0.0 {
-            draw_face_number(frame, shape, face, pose, scale, (center_x, center_y), number_color, legibility);
+            let placement = FacePlacement { pose, scale, die_center: (center_x, center_y) };
+            draw_face_contents(frame, shape, face, &placement, number_color, legibility, art);
         }
     }
 }
 
-/// The face's number, mapped onto the face so it tilts and turns with it.
-#[allow(clippy::too_many_arguments)]
-fn draw_face_number(
-    frame: &mut Frame,
-    shape: &DieShape,
-    face: &super::shapes::DieFace,
-    pose: &DiePose,
+/// Where a die is drawn on screen.
+struct FacePlacement<'a> {
+    pose: &'a DiePose,
+    /// Screen pixels per unit of the die's shape.
     scale: f32,
     die_center: (f32, f32),
+}
+
+/// What is printed on a face, mapped onto it so it tilts and turns with it.
+fn draw_face_contents(
+    frame: &mut Frame,
+    shape: &DieShape,
+    face: &DieFace,
+    placement: &FacePlacement,
     color: Color,
     legibility: f32,
+    art: FaceArt,
 ) {
+    let FacePlacement { pose, scale, die_center } = *placement;
     let right = pose.rotation.rotate(face.text_up.cross(face.normal));
     let down = pose.rotation.rotate(-face.text_up);
     let center = pose.rotation.rotate(face.center);
-    let units_per_font_pixel = face.text_height / FACE_FONT_SIZE * scale;
+    let units_per_face_unit = face.text_height / FACE_UNITS * scale;
     let onto_face = Transform {
-        a: right.x * units_per_font_pixel,
-        b: right.y * units_per_font_pixel,
-        c: down.x * units_per_font_pixel,
-        d: down.y * units_per_font_pixel,
+        a: right.x * units_per_face_unit,
+        b: right.y * units_per_face_unit,
+        c: down.x * units_per_face_unit,
+        d: down.y * units_per_face_unit,
         tx: die_center.0 + center.x * scale,
         ty: die_center.1 + center.y * scale,
     };
-    let (box_width, box_height) = (FACE_FONT_SIZE * 3.0, FACE_FONT_SIZE * 1.3);
     frame.ui.list().push();
     frame.ui.list().apply_transform(&onto_face);
-    let options = TextOptions::new()
-        .size(FACE_FONT_SIZE)
-        .bold()
-        .color(color.with_alpha_multiplied(legibility))
-        .width(box_width)
-        .centered()
-        .middle_of(box_height);
-    frame.text(&face.label(shape.sides), -box_width / 2.0, -box_height / 2.0, options);
+    match art {
+        FaceArt::Numbers => {
+            let (box_width, box_height) = (FACE_UNITS * 3.0, FACE_UNITS * 1.3);
+            let options = TextOptions::new()
+                .size(FACE_UNITS)
+                .bold()
+                .color(color.with_alpha_multiplied(legibility))
+                .width(box_width)
+                .centered()
+                .middle_of(box_height);
+            frame.text(&face.label(shape.sides), -box_width / 2.0, -box_height / 2.0, options);
+        }
+        FaceArt::Custom(custom) => draw_custom_face(frame, custom, face.number, color, legibility),
+    }
     frame.ui.list().pop();
 }
 
@@ -170,7 +192,7 @@ const MINIMUM_NUMBER_CONTRAST: f32 = 4.5;
 /// The die's inverse colour (blue numbers on orange dice), taken lighter or darker until it stands
 /// out clearly against the die. Mid-grey dice, whose inverse is also mid-grey, end up with white
 /// or black numbers.
-fn number_color_on(die_color: Color) -> Color {
+pub fn number_color_on(die_color: Color) -> Color {
     let inverse = Color::rgba(1.0 - die_color.red, 1.0 - die_color.green, 1.0 - die_color.blue, 1.0);
     let die_luminance = relative_luminance(die_color);
     let towards = if die_luminance > 0.18 { Color::rgba(0.0, 0.0, 0.0, 1.0) } else { Color::rgba(1.0, 1.0, 1.0, 1.0) };
