@@ -307,6 +307,30 @@ impl TagGroup {
 }
 
 // ---------------------------------------------------------------------------
+// GameColor
+// ---------------------------------------------------------------------------
+
+/// A named colour the game's designer sets up once (a GameTable addition), offered beside every
+/// colour field in the game definition editor. Picking one copies its colour into that field.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GameColor {
+    pub name: String,
+    /// `"#RRGGBB"`.
+    pub color_hex: String,
+}
+
+impl GameColor {
+    pub fn from_json(value: &JsonValue) -> Result<Self, ModelError> {
+        let fields = FieldReader::new(value, "GameColor")?;
+        Ok(Self { name: fields.required_string("name")?, color_hex: fields.required_string("colorHex")? })
+    }
+
+    pub fn to_json(&self) -> JsonValue {
+        SparseObjectWriter::new().field("name", &self.name).field("colorHex", &self.color_hex).finish_value()
+    }
+}
+
+// ---------------------------------------------------------------------------
 // DeckEntry / SubDeck / DeckConfig
 // ---------------------------------------------------------------------------
 
@@ -1092,6 +1116,8 @@ pub struct GameDefinition {
     pub zones: Vec<ZoneDefinition>,
     pub tag_groups: Vec<TagGroup>,
     pub sets: Vec<GameSet>,
+    /// Named colours offered by the editor's colour fields.
+    pub game_colors: Vec<GameColor>,
     /// Optional `"#RRGGBB"`; absent defers to the player's or app's default.
     pub table_color: Option<String>,
     /// The original's board border colour. GameTable no longer uses it (player boards are
@@ -1230,6 +1256,7 @@ impl GameDefinition {
             zones: fields.list_of("zones", ZoneDefinition::from_json)?,
             tag_groups: fields.list_of("tagGroups", TagGroup::from_json)?,
             sets,
+            game_colors: fields.list_of("gameColors", GameColor::from_json)?,
             table_color: fields.optional_string("tableColor")?,
             playmat_border_color: fields.optional_string("playmatBorderColor")?,
             current_turn_color: fields.optional_string("currentTurnColor")?,
@@ -1275,6 +1302,7 @@ impl GameDefinition {
             .non_empty_list("cardBacks", &self.card_backs, CardBackDefinition::to_json)
             .non_empty_list("zones", &self.zones, ZoneDefinition::to_json)
             .non_empty_list("tagGroups", &self.tag_groups, TagGroup::to_json)
+            .non_empty_list("gameColors", &self.game_colors, GameColor::to_json)
             .optional("tableColor", self.table_color.as_ref())
             .optional("playmatBorderColor", self.playmat_border_color.as_ref())
             .optional("currentTurnColor", self.current_turn_color.as_ref())

@@ -389,6 +389,7 @@ impl CustomDiceTab {
         let (column_x, column_width) = column(x, width);
         let mut row_y = y + PAD - offset;
         let glyphs = model.game.custom_glyphs.clone();
+        let game_colors = model.game.game_colors.clone();
         let die = &mut model.game.custom_dice[index];
 
         let title = if die.name.is_empty() { "(unnamed die)".to_string() } else { die.name.clone() };
@@ -432,8 +433,16 @@ impl CustomDiceTab {
             (true, CustomDieColor::PlayerColor) => CustomDieColor::Fixed(FIRST_FIXED_DIE_COLOR),
         };
         if let CustomDieColor::Fixed(color) = die.color {
-            let (picked, field_height) =
-                frame.color_field(&format!("{id}:color"), column_x, row_y, half_width, color, Some("Die colour"), None);
+            let (picked, field_height) = frame.color_field_with_game_colors(
+                &format!("{id}:color"),
+                column_x,
+                row_y,
+                half_width,
+                color,
+                Some("Die colour"),
+                None,
+                Some(&game_colors),
+            );
             die.color = CustomDieColor::Fixed(picked);
             row_y += field_height + GAP;
         } else {

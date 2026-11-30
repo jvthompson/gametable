@@ -4,7 +4,9 @@
 //!
 //! The counter and token bag fields are shared with the Scenarios tab's zones.
 
-use gametable_core::models::{DeckEntry, GameDefinition, SharedZoneSide, ZoneDefinition, ZoneKind, ZoneWidgetKind};
+use gametable_core::models::{
+    DeckEntry, GameColor, GameDefinition, SharedZoneSide, ZoneDefinition, ZoneKind, ZoneWidgetKind,
+};
 use gametable_core::util::trim_lua_whitespace;
 use gametable_core::uuid::new_v4_uuid;
 
@@ -157,6 +159,7 @@ fn token_image_slot(
 pub(super) fn draw_counter_fields(
     frame: &mut Frame,
     folder: &str,
+    game_colors: &[GameColor],
     zone: &mut ZoneDefinition,
     id: &str,
     x: f32,
@@ -200,7 +203,7 @@ pub(super) fn draw_counter_fields(
     zone.counter_starting_value = value_of(&text);
     frame.ui.state::<TypedText>(&state_id).0 = Some(text);
     row_y += FIELD_HEIGHT + GAP;
-    let (color, first_height) = frame.color_field(
+    let (color, first_height) = frame.color_field_with_game_colors(
         &format!("{id}:color"),
         x,
         row_y,
@@ -208,9 +211,10 @@ pub(super) fn draw_counter_fields(
         zone.counter_starting_color,
         Some("Starting Color"),
         None,
+        Some(game_colors),
     );
     zone.counter_starting_color = color;
-    let (text_color, second_height) = frame.color_field(
+    let (text_color, second_height) = frame.color_field_with_game_colors(
         &format!("{id}:textcolor"),
         x + half_width + GAP,
         row_y,
@@ -218,6 +222,7 @@ pub(super) fn draw_counter_fields(
         zone.counter_starting_text_color,
         Some("Starting Text Color"),
         None,
+        Some(game_colors),
     );
     zone.counter_starting_text_color = text_color;
     row_y += first_height.max(second_height);
@@ -758,6 +763,7 @@ impl ZonesTab {
         let card_choices: Vec<Choice<String>> =
             model.game.cards().iter().map(|card| Choice::new(card.id.clone(), card.card_title.clone())).collect();
         let bag_images = bag_token_images(&model.game, &model.folder_path);
+        let game_colors = model.game.game_colors.clone();
         let folder = model.folder_path.clone();
         let zone = &mut model.game.zones[index];
 
@@ -871,7 +877,17 @@ impl ZonesTab {
                     &mut pick,
                 );
             } else {
-                row_y += draw_counter_fields(frame, &folder, zone, &id, column_x, row_y, column_width, &mut pick);
+                row_y += draw_counter_fields(
+                    frame,
+                    &folder,
+                    &game_colors,
+                    zone,
+                    &id,
+                    column_x,
+                    row_y,
+                    column_width,
+                    &mut pick,
+                );
             }
             if let Some(pick) = pick {
                 self.chooser = Some((pick.chooser(&model.game, &folder), key, pick));

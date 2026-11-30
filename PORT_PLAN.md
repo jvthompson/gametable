@@ -758,6 +758,14 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     throw).
   - Not yet checked: peer-hosted and server games with two clients (glyph images should travel with the game's
     files like token images), d20 faces with several glyphs (small), and a real game's dice.
+- [x] **Game colors** (2026-11-30): the editor's General tab has a "Game Colors" section above Table Colors: named
+  colours (drag to reorder, hex/picker, name, delete, Add Color), saved as `gameColors: [{name, colorHex}]` and left
+  out when empty (older clients ignore the key). Every colour field in the game definition editor (Tabletop and
+  Current Turn colours, counter zone Starting Color and Starting Text Color on the Zones and Scenario tabs, a fixed
+  die colour) gets a palette button beside its picker (`Frame::color_field_with_game_colors`) that lists the game
+  colours; picking one copies its hex into the field (not a live link: editing a game colour later doesn't change
+  fields that used it). Colour fields elsewhere in the app are unchanged. Tests: `tests/game_colors_editor.rs`.
+  Checked by capture of the General tab; the list dialog was only checked by tests.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1341,3 +1349,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   or tried with two clients.
 - 2026-11-30: Released `v0.5.0+53` (custom dice ownership). The live server was redeployed with it (dry run: all
   13 games loaded, no errors; backup `~/backups/20261130-054436`).
+- 2026-11-30: Game colors in the game definition editor (see "Beyond the port"): a Game Colors section on the
+  General tab and a game colour list button beside every editor colour field. Tests: `tests/game_colors_editor.rs`;
+  the library resave check shows only the known `gameBoards` and custom dice differences. Checked by capture of the
+  General tab. Not yet committed or tried by hand.

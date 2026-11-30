@@ -1,9 +1,11 @@
 //! Port of `src/ui/kit/colorpicker.lua` (`color_picker_field.dart`): a hex field and a preview
-//! button that opens a saturation/value square + hue bar dialog.
+//! button that opens a saturation/value square + hue bar dialog. In the game definition editor a
+//! second button picks one of the game's own named colours.
 
 use gametable_core::color::{
     ArgbColor, color_from_hex, from_rgba_channels, hex_from_color, hsv_to_rgb, rgb_to_hsv, to_rgba_channels,
 };
+use gametable_core::models::GameColor;
 
 use crate::app::Frame;
 use crate::graphics::draw_list::Color;
@@ -13,7 +15,12 @@ use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::text_field::TextFieldOptions;
-use crate::ui::theme::{fixed, is_light};
+use crate::ui::theme::{fixed, is_light, with_alpha};
+use crate::ui::widgets::ScrollbarStyle;
+
+const COLOR_BUTTON_SIZE: f32 = 40.0;
+const GAME_COLOR_ROW_HEIGHT: f32 = 44.0;
+const GAME_COLOR_LIST_HEIGHT: f32 = 360.0;
 
 /// Hue, saturation and value, each 0..1.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,6 +63,16 @@ struct ColorFieldState {
     last_color: Option<ArgbColor>,
     /// The picker dialog is open with this colour.
     picker: Option<Hsv>,
+    /// The game colour list is open.
+    choosing_game_color: bool,
+}
+
+/// What the game colour list reports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GameColorChoice {
+    Open,
+    Picked(ArgbColor),
+    Cancelled,
 }
 
 impl Frame<'_> {
@@ -128,6 +145,77 @@ impl Frame<'_> {
         }
     }
 
+    /// The region id of the button that opens a colour field's game colour list (for scripted UI
+    /// checks).
+    pub fn game_color_button_id(field_id: &str) -> String {
+        format!("{field_id}:gamecolors")
+    }
+
+    /// The region id of one row of a colour field's game colour list.
+    pub fn game_color_row_id(field_id: &str, index: usize) -> String {
+        format!("{}:list:row:{index}", Frame::game_color_button_id(field_id))
+    }
+
+    /// The list of the game's named colours; clicking one picks it.
+    pub fn game_color_list_dialog(&mut self, id: &str, game_colors: &[GameColor]) -> GameColorChoice {
+        let actions = [DialogAction::text("Cancel")];
+        let spec = DialogSpec { title: Some("Game Colors"), width: 400.0, actions: &actions, ..DialogSpec::default() };
+        let mut picked = None;
+        let response = self.dialog(id, &spec, |frame, x, y, width| {
+            let palette = frame.palette();
+            if game_colors.is_empty() {
+                let options = TextOptions::new().size(14.0).width(width).color(palette.on_surface_variant);
+                let message = "This game has no colors yet. Add them under Game Colors on the General tab.";
+                frame.text(message, x, y + 8.0, options);
+                return 48.0;
+            }
+            let scroll_id = format!("{id}:scroll");
+            let content_height = game_colors.len() as f32 * GAME_COLOR_ROW_HEIGHT;
+            let list_height = GAME_COLOR_LIST_HEIGHT.min(content_height);
+            let offset = frame.begin_scroll(&scroll_id, x, y, width, list_height);
+            let mut row_y = y - offset;
+            for (index, game_color) in game_colors.iter().enumerate() {
+                let row_id = format!("{id}:row:{index}");
+                let region = frame.ui.region(&row_id, x, row_y, width, GAME_COLOR_ROW_HEIGHT, RegionOptions::hand());
+                if region.hovered {
+                    let hover = with_alpha(palette.on_surface, 0.08);
+                    frame.fill_rect(x, row_y, width, GAME_COLOR_ROW_HEIGHT, 8.0, hover);
+                }
+                let color = color_from_hex(&game_color.color_hex);
+                let swatch_y = row_y + (GAME_COLOR_ROW_HEIGHT - 28.0) / 2.0;
+                if let Some(argb) = color {
+                    frame.fill_rect(x + 8.0, swatch_y, 28.0, 28.0, 4.0, argb_color(argb));
+                }
+                frame.outline_rect(x + 8.5, swatch_y + 0.5, 27.0, 27.0, 4.0, palette.outline, 1.0);
+                let hex_width = 72.0;
+                let hex = color.map(|argb| format!("#{}", hex_from_color(argb))).unwrap_or_default();
+                let hex_options =
+                    TextOptions::new().size(12.0).middle_of(GAME_COLOR_ROW_HEIGHT).color(palette.on_surface_variant);
+                frame.text(&hex, x + width - hex_width, row_y, hex_options);
+                let name = if game_color.name.trim().is_empty() { "(Unnamed)" } else { game_color.name.as_str() };
+                let name_options = TextOptions::new()
+                    .width(width - 48.0 - hex_width - 8.0)
+                    .ellipsis()
+                    .middle_of(GAME_COLOR_ROW_HEIGHT)
+                    .color(palette.on_surface);
+                frame.text(name, x + 48.0, row_y, name_options);
+                if region.clicked {
+                    picked = color;
+                }
+                row_y += GAME_COLOR_ROW_HEIGHT;
+            }
+            frame.end_scroll(&scroll_id, content_height, &ScrollbarStyle::default());
+            list_height
+        });
+        if let Some(argb) = picked {
+            return GameColorChoice::Picked(argb);
+        }
+        match response {
+            DialogResponse::Open | DialogResponse::Enter => GameColorChoice::Open,
+            DialogResponse::Action(_) | DialogResponse::Dismissed => GameColorChoice::Cancelled,
+        }
+    }
+
     /// `colorpicker.field(id, x, y, w, selected, opts)`: returns the colour and the height used
     /// (48). `label` defaults to "Hex".
     pub fn color_field(
@@ -139,6 +227,23 @@ impl Frame<'_> {
         selected: ArgbColor,
         label: Option<&str>,
         label_background: Option<Color>,
+    ) -> (ArgbColor, f32) {
+        self.color_field_with_game_colors(id, x, y, width, selected, label, label_background, None)
+    }
+
+    /// [`color_field`](Self::color_field) with, when `game_colors` is given, a second button
+    /// that opens a list of the game's named colours to pick from.
+    #[allow(clippy::too_many_arguments)]
+    pub fn color_field_with_game_colors(
+        &mut self,
+        id: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+        selected: ArgbColor,
+        label: Option<&str>,
+        label_background: Option<Color>,
+        game_colors: Option<&[GameColor]>,
     ) -> (ArgbColor, f32) {
         let mut selected = selected;
         let state = self.ui.state::<ColorFieldState>(id);
@@ -155,7 +260,8 @@ impl Frame<'_> {
             label_background,
             ..TextFieldOptions::default()
         };
-        let response = self.text_field(&format!("{id}:hex"), x, y, width - 48.0, &mut hex, &options);
+        let buttons_width = if game_colors.is_some() { 48.0 + COLOR_BUTTON_SIZE + 4.0 } else { 48.0 };
+        let response = self.text_field(&format!("{id}:hex"), x, y, width - buttons_width, &mut hex, &options);
         if response.changed {
             selected = color_from_hex(&hex).unwrap_or(selected);
         }
@@ -165,15 +271,45 @@ impl Frame<'_> {
             state.last_color = Some(selected);
         }
 
-        let (button_x, button_y) = (x + width - 40.0, y + 4.0);
+        let (button_x, button_y) = (x + width - COLOR_BUTTON_SIZE, y + 4.0);
+        let palette = self.palette();
+        if game_colors.is_some() {
+            let list_button_x = button_x - COLOR_BUTTON_SIZE - 4.0;
+            let options = RegionOptions::hand().with_tooltip(Some("Game colors"));
+            let region = self.ui.region(
+                &Frame::game_color_button_id(id),
+                list_button_x,
+                button_y,
+                COLOR_BUTTON_SIZE,
+                COLOR_BUTTON_SIZE,
+                options,
+            );
+            let background = if region.hovered { with_alpha(palette.on_surface, 0.08) } else { palette.surface };
+            self.fill_rect(list_button_x, button_y, COLOR_BUTTON_SIZE, COLOR_BUTTON_SIZE, 4.0, background);
+            self.outline_rect(list_button_x + 0.5, button_y + 0.5, 39.0, 39.0, 4.0, palette.outline, 1.0);
+            let icon_color = palette.on_surface_variant;
+            self.icon_centered(
+                "palette",
+                list_button_x,
+                button_y,
+                COLOR_BUTTON_SIZE,
+                COLOR_BUTTON_SIZE,
+                18.0,
+                icon_color,
+            );
+            if region.clicked {
+                self.ui.state::<ColorFieldState>(id).choosing_game_color = true;
+            }
+        }
+
         let options = RegionOptions::hand().with_tooltip(Some("More colors"));
-        let region = self.ui.region(&format!("{id}:full"), button_x, button_y, 40.0, 40.0, options);
+        let region =
+            self.ui.region(&format!("{id}:full"), button_x, button_y, COLOR_BUTTON_SIZE, COLOR_BUTTON_SIZE, options);
         let color = argb_color(selected);
-        self.fill_rect(button_x, button_y, 40.0, 40.0, 4.0, color);
-        let outline = self.palette().outline;
-        self.outline_rect(button_x + 0.5, button_y + 0.5, 39.0, 39.0, 4.0, outline, 1.0);
+        self.fill_rect(button_x, button_y, COLOR_BUTTON_SIZE, COLOR_BUTTON_SIZE, 4.0, color);
+        self.outline_rect(button_x + 0.5, button_y + 0.5, 39.0, 39.0, 4.0, palette.outline, 1.0);
         let icon_color = if is_light(color) { fixed::BLACK } else { fixed::WHITE };
-        self.icon_centered("colorize", button_x, button_y, 40.0, 40.0, 18.0, icon_color);
+        self.icon_centered("colorize", button_x, button_y, COLOR_BUTTON_SIZE, COLOR_BUTTON_SIZE, 18.0, icon_color);
         if region.clicked {
             self.ui.state::<ColorFieldState>(id).picker = Some(Hsv::from_argb(selected));
         }
@@ -188,6 +324,22 @@ impl Frame<'_> {
                     selected = argb;
                 }
                 PickerResponse::Cancelled => state.picker = None,
+            }
+        }
+
+        if let Some(game_colors) = game_colors
+            && self.ui.state::<ColorFieldState>(id).choosing_game_color
+        {
+            let list_id = format!("{}:list", Frame::game_color_button_id(id));
+            let choice = self.game_color_list_dialog(&list_id, game_colors);
+            let state = self.ui.state::<ColorFieldState>(id);
+            match choice {
+                GameColorChoice::Open => {}
+                GameColorChoice::Picked(argb) => {
+                    state.choosing_game_color = false;
+                    selected = argb;
+                }
+                GameColorChoice::Cancelled => state.choosing_game_color = false,
             }
         }
         (selected, 48.0)

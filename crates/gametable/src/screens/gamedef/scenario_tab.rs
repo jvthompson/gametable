@@ -704,6 +704,7 @@ impl ScenarioTab {
         let card_choices: Vec<Choice<String>> =
             model.game.cards().iter().map(|card| Choice::new(card.id.clone(), card.card_title.clone())).collect();
         let bag_images = bag_token_images(&model.game, &model.folder_path);
+        let game_colors = model.game.game_colors.clone();
         let folder = model.folder_path.clone();
         let zone = &mut model.game.scenarios[index].zones[zone_index];
         // Scenario zones are always shared.
@@ -799,7 +800,17 @@ impl ScenarioTab {
                     &mut pick,
                 );
             } else {
-                row_y += draw_counter_fields(frame, &folder, zone, &id, column_x, row_y, column_width, &mut pick);
+                row_y += draw_counter_fields(
+                    frame,
+                    &folder,
+                    &game_colors,
+                    zone,
+                    &id,
+                    column_x,
+                    row_y,
+                    column_width,
+                    &mut pick,
+                );
             }
             if let Some(pick) = pick {
                 let chooser = pick.chooser(&model.game, &folder);

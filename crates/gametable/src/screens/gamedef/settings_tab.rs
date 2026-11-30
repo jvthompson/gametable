@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use gametable_core::color::{color_from_hex, hex_from_color};
-use gametable_core::models::{CardBackDefinition, TagGroup};
+use gametable_core::models::{CardBackDefinition, GameColor, TagGroup};
 use gametable_core::util::trim_lua_whitespace;
 use gametable_core::uuid::new_v4_uuid;
 
@@ -32,6 +32,9 @@ const THUMB_WIDTH: f32 = (CARD_WIDTH * 0.7) as i32 as f32;
 const THUMB_HEIGHT: f32 = (CARD_HEIGHT * 0.7) as i32 as f32;
 const ORIENTATION_WIDTH: f32 = 150.0;
 const CHIP_GAP: f32 = 8.0;
+const GAME_COLOR_FIELD_WIDTH: f32 = 220.0;
+/// The colour a newly added game colour starts as.
+const NEW_GAME_COLOR_HEX: &str = "#808080";
 
 /// What a running image import is for.
 enum ImportTarget {
@@ -53,6 +56,7 @@ struct BodyHeight(f32);
 #[derive(Default)]
 pub struct SettingsTab {
     back_keys: StableKeys,
+    game_color_keys: StableKeys,
     group_keys: StableKeys,
     new_group_name: String,
     expanded: HashMap<u64, bool>,
@@ -402,6 +406,79 @@ impl SettingsTab {
         self.new_group_name.clear();
     }
 
+    /// The "Game Colors" section: the game's named colours (drag to reorder, colour, name, delete)
+    /// and an Add button. Every colour field in the editor can pick from them. Returns the height
+    /// used.
+    fn draw_game_colors(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32) -> f32 {
+        let palette = frame.palette();
+        let action = SectionAction { label: "Add Color", icon: Some("add"), id: "gs:addgamecolor", disabled: false };
+        let (header_height, add) = frame.section_header(
+            "gs:gamecolors",
+            "Game Colors",
+            x,
+            y,
+            width,
+            Some(model.game.game_colors.len()),
+            Some(
+                "Name the colors this game uses (factions, resources, ...). Every color field in the editor has a                  Game Colors button that picks one of these.",
+            ),
+            Some(action),
+        );
+        let mut row_y = y + header_height + 4.0;
+        let reorder = Reorder::begin(frame, "gs:gamecolors");
+        let mut remove_color = None;
+        let row_height = FIELD_HEIGHT + 8.0;
+        for index in 0..model.game.game_colors.len() {
+            let key = self.game_color_keys.key(index);
+            let id = format!("gs:gamecolor:{key}");
+            reorder.handle(frame, index, x - 4.0, row_y + (row_height - 40.0) / 2.0, row_y, row_height);
+            let game_color = &mut model.game.game_colors[index];
+            let field_y = row_y + 4.0;
+            let color_x = x + 40.0;
+            let color_width = GAME_COLOR_FIELD_WIDTH.min(width / 3.0);
+            let current = color_from_hex(&game_color.color_hex).unwrap_or(0xFF80_8080);
+            let (picked, _) =
+                frame.color_field(&format!("{id}:color"), color_x, field_y, color_width, current, None, None);
+            if picked != current {
+                game_color.color_hex = format!("#{}", hex_from_color(picked));
+            }
+            let name_x = color_x + color_width + GAP;
+            let name_width = x + width - 44.0 - name_x - GAP;
+            frame.text_field(
+                &format!("{id}:name"),
+                name_x,
+                field_y,
+                name_width,
+                &mut game_color.name,
+                &TextFieldOptions::label("Name"),
+            );
+            let delete_id = format!("{id}:del");
+            let delete_options = IconButtonOptions::tooltip("Delete Color").id(&delete_id);
+            if frame.icon_button("delete_outline", x + width - 40.0, field_y + 4.0, &delete_options) {
+                remove_color = Some(index);
+            }
+            row_y += row_height;
+        }
+        if let Some((from, to)) = reorder.finish(frame, x, width) {
+            move_item(&mut model.game.game_colors, from, to);
+            self.game_color_keys.moved(from, to);
+        }
+        if let Some(index) = remove_color {
+            model.game.game_colors.remove(index);
+            self.game_color_keys.removed(index);
+        }
+        if add {
+            model.game.game_colors.push(GameColor { name: String::new(), color_hex: NEW_GAME_COLOR_HEX.to_string() });
+            self.game_color_keys.sync(model.game.game_colors.len());
+        }
+        if model.game.game_colors.is_empty() {
+            let options = TextOptions::new().middle_of(32.0).color(palette.on_surface_variant);
+            frame.text("No game colors yet.", x, row_y, options);
+            row_y += 32.0;
+        }
+        row_y - y
+    }
+
     /// A colour field for an optional `"#RRGGBB"` game colour plus its Clear button. Returns the
     /// height used.
     #[allow(clippy::too_many_arguments)]
@@ -412,12 +489,14 @@ impl SettingsTab {
         clear_label: &str,
         value: &mut Option<String>,
         default: u32,
+        game_colors: &[GameColor],
         x: f32,
         y: f32,
         width: f32,
     ) -> f32 {
         let current = value.as_deref().and_then(color_from_hex).unwrap_or(default);
-        let (picked, field_height) = frame.color_field(id, x, y, width, current, Some(label), None);
+        let (picked, field_height) =
+            frame.color_field_with_game_colors(id, x, y, width, current, Some(label), None, Some(game_colors));
         if picked != current {
             *value = Some(format!("#{}", hex_from_color(picked)));
         }
@@ -463,6 +542,7 @@ impl SettingsTab {
     pub fn draw(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
         let palette = frame.palette();
         self.back_keys.sync(model.game.card_backs.len());
+        self.game_color_keys.sync(model.game.game_colors.len());
         self.group_keys.sync(model.game.tag_groups.len());
         let offset = frame.begin_scroll("gs:scroll", x, y, width, height);
         let (column_x, column_width) = column(x, width);
@@ -616,6 +696,8 @@ impl SettingsTab {
         }
         row_y += SECTION_GAP;
 
+        row_y += self.draw_game_colors(frame, model, column_x, row_y, column_width) + SECTION_GAP;
+
         // Table colours: optional per-game defaults; cleared, a player's own Settings choice (or
         // the app's default) applies.
         let (header_height, _) = frame.section_header(
@@ -637,6 +719,7 @@ impl SettingsTab {
             "Clear table color",
             &mut game.table_color,
             DEFAULT_FELT_COLOR,
+            &game.game_colors,
             column_x,
             row_y,
             column_width,
@@ -648,6 +731,7 @@ impl SettingsTab {
             "Clear current turn color",
             &mut game.current_turn_color,
             DEFAULT_CURRENT_TURN_COLOR,
+            &game.game_colors,
             column_x,
             row_y,
             column_width,
