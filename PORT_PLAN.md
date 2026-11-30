@@ -1299,3 +1299,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   Dice editor tab and card dice counts, glyph faces on the 3D dice, dice on the table (Dice Library, Spawn Dice,
   roll, R, Turn to Face), and the synced throw-and-return animation. Checked with a sample game by capture (editor
   face previews, dice on the table, a four-dice throw). Not yet played by hand or tried with two clients.
+- 2026-11-29: Merged `custom-dice` into `main` (fast-forward). Full release build and tests passed; the library
+  resave check showed only the known `gameBoards` difference. The live server was redeployed (dry run first: all
+  13 games loaded, no errors; backup `~/backups/20261130-030529`) and released as `v0.5.0+51`, which also carries
+  quick chat and `/roll NdX` dice.
