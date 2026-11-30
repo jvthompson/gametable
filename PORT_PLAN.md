@@ -1339,3 +1339,5 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `gametable-core/tests/custom_dice_ownership.rs` (host requests) and
   `another_players_dice_cannot_be_used_until_given_to_them` (table UI). Needs a server redeploy; not yet released
   or tried with two clients.
+- 2026-11-30: Released `v0.5.0+53` (custom dice ownership). The live server was redeployed with it (dry run: all
+  13 games loaded, no errors; backup `~/backups/20261130-054436`).
