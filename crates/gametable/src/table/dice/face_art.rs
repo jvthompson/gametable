@@ -1,10 +1,11 @@
 //! What is printed on a die's faces: plain numbers (the `/roll` dice) or a custom die's glyph
-//! entries, each an amount followed by a glyph image, stacked one above the other.
+//! entries, each an amount followed by a glyph image, stacked one above the other, with any cost
+//! drawn small in the face's bottom-right corner.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use gametable_core::models::{CustomDie, CustomGlyph, DieFaceContent};
+use gametable_core::models::{CustomDie, CustomGlyph, DieFaceContent, FaceEntry};
 
 use crate::app::Frame;
 use crate::data::file_system::join_path;
@@ -70,19 +71,65 @@ const CONTENT_BOX: f32 = 38.0;
 const LINE_HEIGHT: f32 = 32.0;
 const GAP_BEFORE_GLYPH: f32 = 3.0;
 
-/// Draws a custom face's entries centred at the origin of the current transform, in face units.
+/// Of the content box, how much a face's entries get when the face also has a cost, and how
+/// far up and left of the middle they move to make room for it.
+const ENTRIES_SHARE_WITH_COST: f32 = 0.72;
+const ENTRIES_OFFSET_WITH_COST: f32 = -0.12;
+/// Of the content box, how big the cost badge is, and where its middle sits (right and down).
+const COST_SHARE: f32 = 0.36;
+const COST_OFFSET: f32 = 0.32;
+
+/// Draws a custom face's entries centred at the origin of the current transform, in face units,
+/// with its cost (if any) small in the bottom-right corner.
 pub fn draw_custom_face(frame: &mut Frame, art: &CustomDieArt, face_number: u32, number_color: Color, opacity: f32) {
     let Some(face) = art.faces.get(face_number as usize - 1) else { return };
     if face.is_blank() {
         return;
     }
+    if face.costs.is_empty() {
+        draw_entry_lines(frame, art, &face.entries, 0.0, CONTENT_BOX, number_color, opacity);
+        return;
+    }
+    draw_entry_lines(
+        frame,
+        art,
+        &face.entries,
+        CONTENT_BOX * ENTRIES_OFFSET_WITH_COST,
+        CONTENT_BOX * ENTRIES_SHARE_WITH_COST,
+        number_color,
+        opacity,
+    );
+    draw_entry_lines(
+        frame,
+        art,
+        &face.costs,
+        CONTENT_BOX * COST_OFFSET,
+        CONTENT_BOX * COST_SHARE,
+        number_color,
+        opacity,
+    );
+}
+
+/// Entries stacked one per line and shrunk to fit a `box_size` square whose middle is
+/// `box_offset` right of and below the origin (face units).
+fn draw_entry_lines(
+    frame: &mut Frame,
+    art: &CustomDieArt,
+    entries: &[FaceEntry],
+    box_offset: f32,
+    box_size: f32,
+    number_color: Color,
+    opacity: f32,
+) {
+    if entries.is_empty() {
+        return;
+    }
     // Laid out `detail` times bigger and shrunk back, so text drawn large stays sharp.
     let detail = text_detail(frame);
     let (line_height, gap_before_glyph, content_box) =
-        (LINE_HEIGHT * detail, GAP_BEFORE_GLYPH * detail, CONTENT_BOX * detail);
-    // Lay every line out at full size, then shrink the lot to fit the face.
-    let lines: Vec<(String, f32)> = face
-        .entries
+        (LINE_HEIGHT * detail, GAP_BEFORE_GLYPH * detail, box_size * detail);
+    // Lay every line out at full size, then shrink the lot to fit the box.
+    let lines: Vec<(String, f32)> = entries
         .iter()
         .map(|entry| {
             let label = entry.amount_label();
@@ -103,9 +150,10 @@ pub fn draw_custom_face(frame: &mut Frame, art: &CustomDieArt, face_number: u32,
     let fit = (content_box / widest).min(content_box / total_height).min(1.0);
     let list = frame.ui.list();
     list.push();
+    list.translate(box_offset, box_offset);
     list.scale(fit / detail, fit / detail);
     let mut line_y = -total_height / 2.0;
-    for ((entry, (label, label_width)), line_width) in face.entries.iter().zip(&lines).zip(&line_widths) {
+    for ((entry, (label, label_width)), line_width) in entries.iter().zip(&lines).zip(&line_widths) {
         let mut x = -line_width / 2.0;
         if !label.is_empty() {
             let options =

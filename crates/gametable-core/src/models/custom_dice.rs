@@ -4,7 +4,12 @@
 //!
 //! A die's faces are written as text, one face per comma: `1S, 1C, 1S 1C, 2S 1C, 0, +2S`. Each
 //! face lists entries separated by spaces; an entry is an optional `+` or `-`, an optional
-//! number, then a glyph id (`2S`, `+1C`, `-1S`, or just `S`). A face of `0` is blank.
+//! amount, then a glyph id (`2S`, `+1C`, `-1S`, or just `S`). A face of `0` is blank.
+//!
+//! The amount may be `X` for a value the card's text decides (`XS`, `+XS`); an entry that is
+//! itself a glyph id is always read as that glyph, so ids starting with `X` still work. An entry
+//! starting with `^` is a cost to resolve the face, drawn small in its corner: `2S ^1C` is two
+//! swords that cost one coin. A cost needs an amount (`^1C` or `^XC`).
 
 use std::fmt;
 
@@ -65,8 +70,10 @@ pub fn glyph_id_problem(glyph_id: &str) -> Option<&'static str> {
     if glyph_id.chars().any(|character| character.is_whitespace() || character == ',') {
         return Some("No spaces or commas");
     }
-    if glyph_id.starts_with(|character: char| character.is_ascii_digit() || character == '+' || character == '-') {
-        return Some("Can't start with a digit, + or -");
+    if glyph_id.starts_with(|character: char| {
+        character.is_ascii_digit() || character == '+' || character == '-' || character == COST_MARKER
+    }) {
+        return Some("Can't start with a digit, +, - or ^");
     }
     None
 }
@@ -141,31 +148,63 @@ impl CustomDie {
     }
 }
 
+/// Starts a face entry that is a cost (`^1C`).
+pub const COST_MARKER: char = '^';
+/// The amount that means "a value the card decides".
+const VARIABLE_AMOUNT_LETTER: char = 'X';
+
+/// How many of a glyph an entry shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceAmount {
+    Number(i32),
+    /// `X`: the card's text says what it is. `negative` for `-X`.
+    Variable {
+        negative: bool,
+    },
+}
+
 /// One entry on a face: an amount of a glyph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FaceEntry {
     /// `None` when the face shows the glyph alone (`S`).
-    pub amount: Option<i32>,
-    /// Written with `+` or `-` (`+2`, `-1`), so drawn with its sign.
+    pub amount: Option<FaceAmount>,
+    /// Written with `+` or `-` (`+2`, `-1`, `+X`), so drawn with its sign.
     pub signed: bool,
     pub glyph_id: String,
 }
 
 impl FaceEntry {
-    /// The number as drawn: `2`, `+2`, `-1`, or nothing.
+    /// The amount as drawn: `2`, `+2`, `-1`, `X`, `+X`, `-X`, or nothing.
     pub fn amount_label(&self) -> String {
         match self.amount {
             None => String::new(),
-            Some(amount) if self.signed && amount >= 0 => format!("+{amount}"),
-            Some(amount) => amount.to_string(),
+            Some(FaceAmount::Number(amount)) if self.signed && amount >= 0 => format!("+{amount}"),
+            Some(FaceAmount::Number(amount)) => amount.to_string(),
+            Some(FaceAmount::Variable { negative: true }) => "-X".to_string(),
+            Some(FaceAmount::Variable { negative: false }) if self.signed => "+X".to_string(),
+            Some(FaceAmount::Variable { negative: false }) => "X".to_string(),
         }
+    }
+
+    /// `2 Sword`, `X Sword` or just `Sword`.
+    fn describe(&self, glyphs: &[CustomGlyph]) -> String {
+        let glyph_name = glyphs
+            .iter()
+            .find(|glyph| glyph.glyph_id == self.glyph_id)
+            .map(|glyph| if glyph.name.is_empty() { glyph.glyph_id.as_str() } else { glyph.name.as_str() })
+            .unwrap_or(self.glyph_id.as_str());
+        let amount = self.amount_label();
+        if amount.is_empty() { glyph_name.to_string() } else { format!("{amount} {glyph_name}") }
     }
 }
 
-/// What one face shows: its entries top to bottom, or nothing for a blank face.
+/// What one face shows: its entries top to bottom (nothing for a blank face) and what it costs
+/// to resolve.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DieFaceContent {
     pub entries: Vec<FaceEntry>,
+    /// Written `^1C`; drawn small in the face's corner.
+    pub costs: Vec<FaceEntry>,
 }
 
 impl DieFaceContent {
@@ -173,25 +212,19 @@ impl DieFaceContent {
         self.entries.is_empty()
     }
 
-    /// Words for the game log and menus: `2 Sword + 1 Coin`, `Special`, `Blank`.
+    /// Words for the game log and menus: `2 Sword + 1 Coin`, `Special`, `Blank`,
+    /// `2 Sword (cost 1 Coin)`.
     pub fn describe(&self, glyphs: &[CustomGlyph]) -> String {
-        if self.is_blank() {
-            return "Blank".to_string();
+        let shown = if self.is_blank() {
+            "Blank".to_string()
+        } else {
+            self.entries.iter().map(|entry| entry.describe(glyphs)).collect::<Vec<_>>().join(" + ")
+        };
+        if self.costs.is_empty() {
+            return shown;
         }
-        let words: Vec<String> = self
-            .entries
-            .iter()
-            .map(|entry| {
-                let glyph_name = glyphs
-                    .iter()
-                    .find(|glyph| glyph.glyph_id == entry.glyph_id)
-                    .map(|glyph| if glyph.name.is_empty() { glyph.glyph_id.as_str() } else { glyph.name.as_str() })
-                    .unwrap_or(entry.glyph_id.as_str());
-                let amount = entry.amount_label();
-                if amount.is_empty() { glyph_name.to_string() } else { format!("{amount} {glyph_name}") }
-            })
-            .collect();
-        words.join(" + ")
+        let costs: Vec<String> = self.costs.iter().map(|cost| cost.describe(glyphs)).collect();
+        format!("{shown} (cost {})", costs.join(" + "))
     }
 }
 
@@ -257,34 +290,66 @@ fn parse_face(face_number: usize, face_text: &str, glyphs: &[CustomGlyph]) -> Re
     if face_text.is_empty() {
         return Err(FaceError::EmptyFace { face_number });
     }
+    let mut face = DieFaceContent::default();
     if face_text == "0" {
-        return Ok(DieFaceContent::default());
+        return Ok(face);
     }
-    let mut entries = Vec::new();
     for entry_text in face_text.split_whitespace() {
         let bad_entry = || FaceError::BadEntry { face_number, entry: entry_text.to_string() };
-        let (signed, negative, after_sign) = match entry_text.chars().next() {
-            Some('+') => (true, false, &entry_text[1..]),
-            Some('-') => (true, true, &entry_text[1..]),
-            _ => (false, false, entry_text),
+        let (is_cost, without_cost_marker) = match entry_text.strip_prefix(COST_MARKER) {
+            Some(rest) => (true, rest),
+            None => (false, entry_text),
         };
-        let digit_count = after_sign.bytes().take_while(u8::is_ascii_digit).count();
-        let (digits, glyph_id) = after_sign.split_at(digit_count);
-        if glyph_id.is_empty() || (signed && digits.is_empty()) {
-            return Err(bad_entry());
-        }
-        let amount = if digits.is_empty() {
-            None
+        let entry = parse_face_entry(face_number, without_cost_marker, glyphs).map_err(|error| match error {
+            FaceError::BadEntry { .. } => bad_entry(),
+            other => other,
+        })?;
+        if is_cost {
+            if entry.amount.is_none() {
+                return Err(bad_entry());
+            }
+            face.costs.push(entry);
         } else {
-            let magnitude: i32 = digits.parse().map_err(|_| bad_entry())?;
-            Some(if negative { -magnitude } else { magnitude })
-        };
-        if !glyphs.iter().any(|glyph| glyph.glyph_id == glyph_id) {
-            return Err(FaceError::UnknownGlyph { face_number, glyph_id: glyph_id.to_string() });
+            face.entries.push(entry);
         }
-        entries.push(FaceEntry { amount, signed, glyph_id: glyph_id.to_string() });
     }
-    Ok(DieFaceContent { entries })
+    // A face that is only a cost has nothing to pay for.
+    if face.entries.is_empty() {
+        return Err(FaceError::BadEntry { face_number, entry: face_text.to_string() });
+    }
+    Ok(face)
+}
+
+/// One entry without its cost marker: `[+|-][digits|X]glyph`, or a glyph id alone.
+fn parse_face_entry(face_number: usize, entry_text: &str, glyphs: &[CustomGlyph]) -> Result<FaceEntry, FaceError> {
+    let bad_entry = || FaceError::BadEntry { face_number, entry: entry_text.to_string() };
+    let is_known_glyph = |glyph_id: &str| glyphs.iter().any(|glyph| glyph.glyph_id == glyph_id);
+    let (signed, negative, after_sign) = match entry_text.chars().next() {
+        Some('+') => (true, false, &entry_text[1..]),
+        Some('-') => (true, true, &entry_text[1..]),
+        _ => (false, false, entry_text),
+    };
+    let digit_count = after_sign.bytes().take_while(u8::is_ascii_digit).count();
+    let (digits, after_digits) = after_sign.split_at(digit_count);
+    let (amount, glyph_id) = if !digits.is_empty() {
+        let magnitude: i32 = digits.parse().map_err(|_| bad_entry())?;
+        (Some(FaceAmount::Number(if negative { -magnitude } else { magnitude })), after_digits)
+    } else if is_known_glyph(after_sign) {
+        (None, after_sign)
+    } else if let Some(after_variable) =
+        after_sign.strip_prefix(VARIABLE_AMOUNT_LETTER).filter(|rest| is_known_glyph(rest))
+    {
+        (Some(FaceAmount::Variable { negative }), after_variable)
+    } else {
+        (None, after_sign)
+    };
+    if glyph_id.is_empty() || (signed && amount.is_none()) {
+        return Err(bad_entry());
+    }
+    if !is_known_glyph(glyph_id) {
+        return Err(FaceError::UnknownGlyph { face_number, glyph_id: glyph_id.to_string() });
+    }
+    Ok(FaceEntry { amount, signed, glyph_id: glyph_id.to_string() })
 }
 
 #[cfg(test)]
@@ -305,7 +370,63 @@ mod tests {
     }
 
     fn entry(amount: Option<i32>, signed: bool, glyph_id: &str) -> FaceEntry {
-        FaceEntry { amount, signed, glyph_id: glyph_id.to_string() }
+        FaceEntry { amount: amount.map(FaceAmount::Number), signed, glyph_id: glyph_id.to_string() }
+    }
+
+    fn variable_entry(negative: bool, signed: bool, glyph_id: &str) -> FaceEntry {
+        FaceEntry { amount: Some(FaceAmount::Variable { negative }), signed, glyph_id: glyph_id.to_string() }
+    }
+
+    #[test]
+    fn reads_variable_amounts_and_keeps_glyphs_that_start_with_x() {
+        let mut glyphs = glyphs();
+        glyphs.push(CustomGlyph {
+            glyph_id: "Xp".into(),
+            name: "Experience".into(),
+            image_path: None,
+            colorable: false,
+        });
+        let faces = parse_die_faces("XS, +XC, -XS, Xp, 2Xp, XXp", 6, &glyphs).expect("faces");
+        assert_eq!(faces[0].entries, vec![variable_entry(false, false, "S")]);
+        assert_eq!(faces[1].entries, vec![variable_entry(false, true, "C")]);
+        assert_eq!(faces[2].entries, vec![variable_entry(true, true, "S")]);
+        assert_eq!(faces[3].entries, vec![entry(None, false, "Xp")]);
+        assert_eq!(faces[4].entries, vec![entry(Some(2), false, "Xp")]);
+        assert_eq!(faces[5].entries, vec![variable_entry(false, false, "Xp")]);
+        assert_eq!(faces[0].entries[0].amount_label(), "X");
+        assert_eq!(faces[1].entries[0].amount_label(), "+X");
+        assert_eq!(faces[2].entries[0].amount_label(), "-X");
+        assert_eq!(faces[0].describe(&glyphs), "X Sword");
+        assert_eq!(
+            parse_die_faces("XQ, 1S, 1S, 1S", 4, &glyphs),
+            Err(FaceError::UnknownGlyph { face_number: 1, glyph_id: "XQ".into() })
+        );
+    }
+
+    #[test]
+    fn reads_costs() {
+        let faces = parse_die_faces("2S ^1C, +1S ^XC, 1S 1C ^2S, 0", 4, &glyphs()).expect("faces");
+        assert_eq!(faces[0].entries, vec![entry(Some(2), false, "S")]);
+        assert_eq!(faces[0].costs, vec![entry(Some(1), false, "C")]);
+        assert_eq!(faces[1].costs, vec![variable_entry(false, false, "C")]);
+        assert_eq!(faces[2].entries.len(), 2);
+        assert!(faces[3].costs.is_empty() && faces[3].is_blank());
+        assert_eq!(faces[0].describe(&glyphs()), "2 Sword (cost 1 Coin)");
+        assert_eq!(faces[2].describe(&glyphs()), "1 Sword + 1 Coin (cost 2 Sword)");
+        for bad in ["^", "^C", "^1C", "1S ^+"] {
+            assert!(
+                matches!(
+                    parse_die_faces(&format!("1S, {bad}, 1C, 1C"), 4, &glyphs()),
+                    Err(FaceError::BadEntry { face_number: 2, .. })
+                ),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            parse_die_faces("1S, 1S ^1Q, 1C, 1C", 4, &glyphs()),
+            Err(FaceError::UnknownGlyph { face_number: 2, glyph_id: "Q".into() })
+        );
+        assert!(glyph_id_problem("^A").is_some());
     }
 
     #[test]
