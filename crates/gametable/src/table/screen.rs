@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gametable_core::color::ArgbColor;
+use gametable_core::dice::{DiceRoll, parse_roll_argument};
 use gametable_core::models::{
     BoardKind, BoardWidgetInstance, BoardWidgetKind, BoardZonePosition, CardDefinition, CardInstance, CardZone,
     GameDefinition, PlayerInfo, Scenario, SearchTargetType, TableState, ZoneDefinition,
@@ -15,6 +16,7 @@ use gametable_core::models::{
 use gametable_core::seat_utils::{compute_hand_row_layout, is_far_mirror_seat};
 use gametable_core::session::{ArrowDragPreview, CardDragPreview};
 use gametable_core::stack_utils::{group_by_stack, root_id_of};
+use gametable_core::util::SystemRandom;
 
 use crate::app::Frame;
 use crate::data::deck_store::DeckStore;
@@ -30,6 +32,7 @@ use crate::table::board_zones::{
     PlacedZone, ZoneOnTable, placed_zone_fraction, placed_zones_by_owner, scenario_zones_on_table,
 };
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH};
+use crate::table::dice::DiceTray;
 use crate::table::menus::{TableDialog, TableMenu};
 use crate::table::selection::half_extents;
 use crate::table::view::{DropZone, HitItem, ItemKind};
@@ -204,6 +207,8 @@ pub struct ChatLine {
 pub trait RoomChat {
     fn lines(&self) -> Vec<ChatLine>;
     fn send(&mut self, text: &str);
+    /// Rolls that arrived since the last call, with the roller's name, to show as dice.
+    fn take_new_dice_rolls(&mut self) -> Vec<(String, DiceRoll)>;
 }
 
 /// Box-selected cards (whole piles) and tokens.
@@ -298,6 +303,11 @@ pub struct TableScreen {
     /// The quick chat field has taken focus at least once since it opened, so losing focus
     /// afterwards (Escape, or a click elsewhere) means it should close.
     pub(super) quick_chat_has_focus: bool,
+    /// `/roll` dice on screen.
+    pub(super) dice_tray: DiceTray,
+    /// Rolls made here (practice chat, the development hook), with the roller's name, waiting
+    /// for the next update to be thrown.
+    pub(super) pending_dice_rolls: Vec<(String, DiceRoll)>,
     pub(super) rulebook: RulebookViewer,
 
     // Selection.
@@ -406,6 +416,8 @@ impl TableScreen {
             quick_chat_open: false,
             quick_chat_text: String::new(),
             quick_chat_has_focus: false,
+            dice_tray: DiceTray::default(),
+            pending_dice_rolls: Vec::new(),
             rulebook,
             selection: TableSelection::default(),
             selected_roots: HashSet::new(),
@@ -454,7 +466,7 @@ impl TableScreen {
         &self.game
     }
 
-    /// Development hook (`GAMETABLE_TABLE_SETUP=draw,play,menu,library,log,tokens,chat`): draws
+    /// Development hook (`GAMETABLE_TABLE_SETUP=draw,play,menu,library,log,tokens,chat,dice`): draws
     /// five cards from the first built-deck zone, plays three to the table, and opens panels.
     pub fn apply_development_setup(&mut self, steps: &str) {
         self.snapshot_session();
@@ -506,6 +518,17 @@ impl TableScreen {
                     self.chat_open = true;
                     self.chat_animation = 1.0;
                 }
+                // `dice` throws 1, 3 and 5 on three d6; `dice:4d20` throws that roll.
+                "dice" => {
+                    let roller_name = self.development_roller_name();
+                    self.pending_dice_rolls.push((roller_name, DiceRoll { sides: 6, results: vec![1, 3, 5] }))
+                }
+                dice_step if dice_step.starts_with("dice:") => {
+                    if let Some(request) = parse_roll_argument(&dice_step["dice:".len()..]) {
+                        let roller_name = self.development_roller_name();
+                        self.pending_dice_rolls.push((roller_name, DiceRoll::roll(request, &mut SystemRandom)));
+                    }
+                }
                 _ => {}
             }
         }
@@ -553,6 +576,11 @@ impl TableScreen {
     /// Whether the chat panel is open (or opening).
     pub fn is_chat_open(&self) -> bool {
         self.chat_open
+    }
+
+    /// The results of each roll whose dice or banner are showing, oldest first.
+    pub fn shown_dice_rolls(&self) -> Vec<DiceRoll> {
+        self.dice_tray.throws.iter().map(|throw| throw.roll.clone()).collect()
     }
 
     /// The practice game's chat lines (server games keep theirs in the room).
@@ -1478,6 +1506,34 @@ impl TableScreen {
         self.room_chat.is_some() || self.is_local_practice
     }
 
+    /// Throws rolls that arrived since the last frame and moves the dice on.
+    fn throw_new_dice(&mut self, frame: &mut Frame, dt: f32) {
+        let mut new_rolls = std::mem::take(&mut self.pending_dice_rolls);
+        if let Some(room_chat) = &mut self.room_chat {
+            new_rolls.extend(room_chat.take_new_dice_rolls());
+        }
+        let screen_size = frame.ui.screen_size();
+        for (roller_name, roll) in new_rolls {
+            let die_color = self.die_color_for(&roller_name);
+            self.dice_tray.throw(&roller_name, roll, die_color, screen_size, &mut SystemRandom);
+        }
+        self.dice_tray.advance(dt);
+    }
+
+    /// The local player's name, so development rolls take their seat colour.
+    fn development_roller_name(&self) -> String {
+        self.player_by_id(&self.acting_player_id).map_or_else(|| "You".to_string(), |player| player.name.clone())
+    }
+
+    /// Dice take the roller's seat colour; a roller not seated here (a spectator) gets ivory.
+    fn die_color_for(&self, roller_name: &str) -> Color {
+        self.state
+            .players
+            .iter()
+            .find(|player| player.name == roller_name)
+            .map_or(Color::rgba(0.95, 0.93, 0.86, 1.0), |player| argb_color(player.color))
+    }
+
     /// Shows the centred quick chat box and gives its field the keyboard.
     pub(super) fn open_quick_chat(&mut self, frame: &mut Frame) {
         self.quick_chat_open = true;
@@ -1589,6 +1645,7 @@ impl TableScreen {
     pub fn update(&mut self, frame: &mut Frame, dt: f32) {
         self.last_dt = dt;
         self.backend.update(frame.ui.frame_index());
+        self.throw_new_dice(frame, dt);
         let chat_target = if self.chat_open { 1.0 } else { 0.0 };
         self.chat_animation += (chat_target - self.chat_animation) * (1.0 - (-CHAT_ANIMATION_RATE * dt).exp());
         let log_target = if self.log_open { 1.0 } else { 0.0 };

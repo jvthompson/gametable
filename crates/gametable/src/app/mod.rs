@@ -911,14 +911,28 @@ impl App {
         self.fonts.flush(&mut self.renderer)?;
         let clear = self.theme.palette().surface;
         self.frame_count += 1;
-        let capture_frame =
-            std::env::var("GAMETABLE_CAPTURE_FRAME").ok().and_then(|frame| frame.parse().ok()).unwrap_or(30);
-        let capture_now = self.capture_path.is_some() && self.frame_count == capture_frame;
+        // `GAMETABLE_CAPTURE_FRAME=30` saves that frame; a list (`110,130,150`) saves each one as
+        // `<name>-<frame>.png` from the same run, then exits after the last.
+        let capture_frames: Vec<u64> = std::env::var("GAMETABLE_CAPTURE_FRAME")
+            .ok()
+            .map(|frames| frames.split(',').filter_map(|frame| frame.trim().parse().ok()).collect())
+            .filter(|frames: &Vec<u64>| !frames.is_empty())
+            .unwrap_or_else(|| vec![30]);
+        let capture_now = self.capture_path.is_some() && capture_frames.contains(&self.frame_count);
         if let Some(captured) = self.renderer.render(&self.window, &list, clear, capture_now)?
             && let Some(path) = &self.capture_path
         {
-            RgbaImage { width: captured.width, height: captured.height, pixels: captured.rgba }.save_png(path)?;
-            return Ok(false);
+            let image = RgbaImage { width: captured.width, height: captured.height, pixels: captured.rgba };
+            if capture_frames.len() == 1 {
+                image.save_png(path)?;
+            } else {
+                let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+                image.save_png(&path.with_file_name(format!("{stem}-{}.png", self.frame_count)))?;
+            }
+            let last_frame = capture_frames.iter().copied().max().unwrap_or(30);
+            if self.frame_count >= last_frame {
+                return Ok(false);
+            }
         }
         Ok(keep_running)
     }

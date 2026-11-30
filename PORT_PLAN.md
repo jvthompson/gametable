@@ -691,6 +691,28 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   practice), Enter opens a small message box in the centre of the screen. Enter sends it through the same path as
   the chat panel (`send_chat_message`, so `/flip` and `/roll dN` work) and opens the chat panel; Escape, or clicking
   away, closes it and throws the text away. An empty Enter just closes it. Tests in `tests/table_controls.rs`.
+- [x] **`/roll NdX` with 3D dice** (2026-11-29; `gametable-core/src/dice.rs`, `table/dice/`). `/roll 3d6` (1-20 dice
+  of 2-100000 sides; `d6` and a bare `6` still mean one die) posts `rolled 3d6: 9 [1, 3, 5]`; one die still reads
+  `rolled d6: 4`. Server and practice share the parsing and wording (`parse_roll_argument`, `DiceRoll::chat_text`).
+  - **Sync:** the server rolls and puts the results on the chat line as `diceRoll` (`{sides, results}`); every
+    client in the room throws those results. Only lines that arrive live are thrown (`ServerClient::room_dice_rolls`,
+    drained through `RoomChat::take_new_dice_rolls`), never room history, and rolls from the waiting room are
+    dropped when the table opens. Older clients ignore the field; with the Go server there is no `diceRoll`, so no
+    dice. Practice games roll locally and throw straight away.
+  - **Dice** (d4, d6, d8, d10, d12, d20): drawn on the CPU as shaded flat polygons through the 2D draw list, with
+    numbers mapped onto each face (`DrawList::apply_transform`). No new crates or shaders. Each client picks its own
+    throw (edge, path, bounces, spin); each die lands at its own random spot on the table, turned over the last
+    0.6 s so its result faces the viewer, then after a short pause the dice slide together into a row under the
+    banner. Dice take the roller's seat colour (ivory for spectators); the numbers are the inverse colour, taken
+    lighter or darker until they reach a 4.5:1 contrast with the die. Positions are kept from the middle of the
+    screen, and a slow frame moves the dice at most 1/30 s so a hitch slows the throw instead of skipping it.
+  - **Banner:** once the dice have gathered (at once for other sizes such as d100), the roller's name, the total and `3d6`
+    show in the centre for 3 s on every screen, then fade. A newer roll fades the older one out. Quick chat no longer
+    opens the chat panel for a `/roll`.
+  - Dev hooks: `GAMETABLE_TABLE_SETUP=dice` (1, 3, 5 on three d6) or `dice:5d20`, rolled as the local seat.
+    `GAMETABLE_CAPTURE_FRAME` also takes a list (`30,70,110`), saving each as `<name>-<frame>.png` from one run.
+  - Tests: `dice.rs` parsing and wording, shape geometry and numbering, every die resting on its result, layout and
+    timing (`table/dice/`), the server's `/roll 3d6` line, and a practice quick-chat roll in `tests/table_controls.rs`.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -790,6 +812,9 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   Load a Saved Game, which lists the active game's saves).
 - Quick chat (a deliberate addition requested by the user): Enter on the table opens a centred chat / command box;
   CardTable had no binding for Enter there. Peer-hosted games have no chat, so Enter does nothing in them.
+- `/roll` (a deliberate extension requested by the user): CardTable and its Go server took only `/roll dX`.
+  GameTable takes `/roll NdX` (up to 20 dice), adds `diceRoll` to room chat lines, and shows 3D dice and a result
+  banner. Practice `/roll` now needs at least 2 sides and accepts a bare number, matching the server.
 
 ## Build and tooling notes
 
@@ -1230,3 +1255,9 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   "Message or /command" box; Enter sends through `send_chat_message` (now shared with the chat panel) and opens the
   panel; Escape or a click away closes it and clears the text. Tests: three `quick_chat` tests in
   `tests/table_controls.rs`. Not yet tried in the running app.
+- 2026-11-29: `/roll NdX` with synced 3D dice and a result banner (see "Beyond the port"). Checked by capture with
+  the `dice` dev hook: every die type comes to rest on its result and the banner totals match. Not yet tried with
+  two clients in a server room.
+- 2026-11-29: Dice follow-ups from trying it: dice 50% bigger; they land scattered across the table, then gather into
+  a row under the banner; numbers in the inverse of the seat colour with guaranteed contrast. Not yet seen in the
+  running app after these changes.

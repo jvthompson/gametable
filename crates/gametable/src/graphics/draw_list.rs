@@ -294,6 +294,11 @@ impl DrawList {
         self.state.transform = self.state.transform.then(&Transform::rotation(angle));
     }
 
+    /// Applies `transform` on top of the current one (LÖVE's `applyTransform`).
+    pub fn apply_transform(&mut self, transform: &Transform) {
+        self.state.transform = self.state.transform.then(transform);
+    }
+
     pub fn transform(&self) -> Transform {
         self.state.transform
     }

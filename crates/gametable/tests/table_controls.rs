@@ -359,3 +359,28 @@ fn escape_dismisses_quick_chat_and_clears_its_text() {
     assert!(table.local_chat_lines().is_empty(), "the old text was thrown away");
     assert!(!table.is_chat_open(), "an empty Enter doesn't open the panel");
 }
+
+#[test]
+fn rolling_several_dice_throws_them_posts_each_result_and_leaves_the_chat_shut() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    open_quick_chat_and_type(&mut harness, &mut table, "/roll 3d6");
+    harness.key("return");
+    frame(&mut harness, &mut table);
+    frame(&mut harness, &mut table);
+    assert!(!table.is_chat_open(), "the banner shows the result, so the chat stays shut");
+    let shown = table.shown_dice_rolls();
+    assert_eq!(shown.len(), 1, "the dice are thrown");
+    let dice_roll = &shown[0];
+    assert_eq!((dice_roll.sides, dice_roll.count()), (6, 3));
+    let lines = table.local_chat_lines();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, dice_roll.chat_text(), "the chat has the same results as the dice");
+    assert!(lines[0].text.starts_with(&format!("rolled 3d6: {} [", dice_roll.total())));
+    // Rolling and gathering (2.5 s), the result (3 s) and the fade (0.3 s), at 60 frames a second.
+    for _ in 0..(60 * 7) {
+        frame(&mut harness, &mut table);
+    }
+    assert!(table.shown_dice_rolls().is_empty(), "the dice and banner go away by themselves");
+}

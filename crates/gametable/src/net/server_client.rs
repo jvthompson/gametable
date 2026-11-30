@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use gametable_core::dice::DiceRoll;
 use gametable_core::json::{JsonObject, JsonValue};
 use gametable_core::models::GameDefinition;
 use gametable_core::protocol::WireMessage;
@@ -186,6 +187,9 @@ pub struct ServerClient {
     pub games: Vec<ServerGameInfo>,
     pub chat: Vec<ServerChatLine>,
     pub room_chat: Vec<ServerChatLine>,
+    /// Rolls that arrived live in room chat (never from history), with the roller's name, for
+    /// the table to show as dice.
+    pub room_dice_rolls: Vec<(String, DiceRoll)>,
     pub trade_chat: Vec<ServerChatLine>,
     /// The room this client is in.
     pub room_id: Option<String>,
@@ -238,6 +242,7 @@ impl ServerClient {
             games: Vec::new(),
             chat: Vec::new(),
             room_chat: Vec::new(),
+            room_dice_rolls: Vec::new(),
             trade_chat: Vec::new(),
             room_id: None,
             spectating: false,
@@ -511,6 +516,9 @@ impl ServerClient {
             "chat" => {
                 let line = payload.get("line").map(ServerChatLine::parse).unwrap_or_default();
                 let list = if payload.get("roomId").and_then(JsonValue::as_str).is_some() {
+                    if let Some(dice_roll) = &line.dice_roll {
+                        self.room_dice_rolls.push((line.name.clone(), dice_roll.clone()));
+                    }
                     &mut self.room_chat
                 } else if payload.get("tradeId").and_then(JsonValue::as_str).is_some() {
                     &mut self.trade_chat
@@ -564,6 +572,7 @@ impl ServerClient {
                     self.room_id = None;
                     self.spectating = false;
                     self.room_chat.clear();
+                    self.room_dice_rolls.clear();
                 }
                 let reason = payload.get("reason").and_then(JsonValue::as_str).unwrap_or("").to_string();
                 self.events.push(ServerEvent::RoomClosed { room_id, reason, mine });

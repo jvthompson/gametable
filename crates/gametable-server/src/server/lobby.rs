@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use rand::RngExt;
 
+use gametable_core::dice::{DiceRoll, ROLL_USAGE, parse_roll_argument};
 use gametable_core::json::{JsonObject, JsonValue};
+use gametable_core::util::SystemRandom;
 
 use super::auth::public_self;
 use super::{Request, Server};
@@ -151,12 +153,11 @@ pub(super) async fn run_allowance_loop(server: Arc<Server>) {
     }
 }
 
-/// Accepts "d6", "D20" or a bare "6"; refuses anything below 2 or above 100000.
-fn parse_die_size(argument: &str) -> Option<i64> {
-    let lowered = argument.trim().to_lowercase();
-    let digits = lowered.strip_prefix('d').unwrap_or(&lowered);
-    let sides: i64 = digits.parse().ok()?;
-    (2..=100_000).contains(&sides).then_some(sides)
+/// The chat line a slash command produces.
+struct ChatCommandResult {
+    text: String,
+    /// Set for `/roll`, so every client can show the same dice.
+    dice_roll: Option<DiceRoll>,
 }
 
 impl Request<'_> {
@@ -205,13 +206,17 @@ impl Request<'_> {
             text = text.chars().take(MAX_CHAT_CHARACTERS).collect();
         }
         let server = self.server;
+        let mut dice_roll = None;
         if let Some(command) = text.strip_prefix('/') {
             match self.handle_chat_command(command, user, &room_id) {
-                Some(result) => text = result,
+                Some(result) => {
+                    text = result.text;
+                    dice_roll = result.dice_roll;
+                }
                 None => return,
             }
         }
-        let line = ChatLine { user_id: user.id.clone(), name: user.name.clone(), text, at: unix_now() };
+        let line = ChatLine { user_id: user.id.clone(), name: user.name.clone(), text, at: unix_now(), dice_roll };
         if room_id.is_empty() {
             log!(server, "[lobby chat] {}: {}", user.name, line.text);
             let chat_history = server.settings().chat_history;
@@ -247,7 +252,7 @@ impl Request<'_> {
 
     /// Turns a slash command into the text broadcast as the sender's chat line. `None` when nothing
     /// should be broadcast (an error was toasted to the sender, or the command cleared the chat).
-    fn handle_chat_command(&self, command_text: &str, user: &User, room_id: &str) -> Option<String> {
+    fn handle_chat_command(&self, command_text: &str, user: &User, room_id: &str) -> Option<ChatCommandResult> {
         let (command, argument) = match command_text.split_once(' ') {
             Some((command, argument)) => (command.to_lowercase(), argument.trim()),
             None => (command_text.to_lowercase(), ""),
@@ -267,12 +272,15 @@ impl Request<'_> {
             }
             "flip" => {
                 let result = if rand::rng().random_range(0..2) == 1 { "Tails" } else { "Heads" };
-                Some(format!("flipped: {result}"))
+                Some(ChatCommandResult { text: format!("flipped: {result}"), dice_roll: None })
             }
-            "roll" => match parse_die_size(argument) {
-                Some(sides) => Some(format!("rolled d{sides}: {}", rand::rng().random_range(1..=sides))),
+            "roll" => match parse_roll_argument(argument) {
+                Some(request) => {
+                    let dice_roll = DiceRoll::roll(request, &mut SystemRandom);
+                    Some(ChatCommandResult { text: dice_roll.chat_text(), dice_roll: Some(dice_roll) })
+                }
                 None => {
-                    self.toast("Usage: /roll d6 (try d4, d6, d8, d10, d12, d20, d100, ...)");
+                    self.toast(ROLL_USAGE);
                     None
                 }
             },
@@ -281,23 +289,5 @@ impl Request<'_> {
                 None
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_die_size;
-
-    #[test]
-    fn die_sizes() {
-        assert_eq!(parse_die_size("d6"), Some(6));
-        assert_eq!(parse_die_size(" D20 "), Some(20));
-        assert_eq!(parse_die_size("100"), Some(100));
-        assert_eq!(parse_die_size("+8"), Some(8));
-        assert_eq!(parse_die_size("d1"), None);
-        assert_eq!(parse_die_size("d100001"), None);
-        assert_eq!(parse_die_size("dabc"), None);
-        assert_eq!(parse_die_size("dd6"), None);
-        assert_eq!(parse_die_size(""), None);
     }
 }

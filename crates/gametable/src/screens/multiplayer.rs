@@ -20,6 +20,7 @@ use std::rc::Rc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use gametable_core::dice::DiceRoll;
 use gametable_core::host_engine::HostEngine;
 use gametable_core::json::{JsonObject, JsonValue};
 use gametable_core::models::{DeckConfig, GameDefinition, PlayerInfo, PlayerRole, TableState};
@@ -1054,6 +1055,10 @@ impl RoomChat for ServerRoomChat {
         }
         server.send("chatSend", payload.into());
     }
+
+    fn take_new_dice_rolls(&mut self) -> Vec<(String, DiceRoll)> {
+        std::mem::take(&mut self.server.borrow_mut().room_dice_rolls)
+    }
 }
 
 pub struct ClientGame {
@@ -1277,6 +1282,8 @@ impl ClientGame {
                         };
                         let mut table = TableScreen::new(options);
                         if let Some(context) = server {
+                            // Rolls made in the waiting room were seen there; the table shows new ones.
+                            context.server.borrow_mut().room_dice_rolls.clear();
                             table.set_room_chat(Box::new(ServerRoomChat { server: context.server.clone() }));
                         }
                         self.table = Some(table);

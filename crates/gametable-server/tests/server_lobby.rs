@@ -6,6 +6,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
+use gametable_core::dice::DiceRoll;
 use gametable_core::json::JsonValue;
 use gametable_server::PROTOCOL_VERSION;
 
@@ -189,6 +190,16 @@ async fn chat_commands() {
     b.send("chatSend", object([("text", "/roll d6".into())])).await;
     let message = a.expect("chat").await;
     assert!(message.contains("\"text\":\"rolled d6: "), "roll: {}", message.line);
+
+    // Several dice: each result is in the text and carried on the line so clients show the same dice.
+    b.send("chatSend", object([("text", "/roll 3d6".into())])).await;
+    let message = a.expect("chat").await;
+    let line = message.payload.get("line").expect("line");
+    let text = line.get("text").and_then(JsonValue::as_str).expect("text");
+    let dice_roll = DiceRoll::from_json(line.get("diceRoll").expect("diceRoll")).expect("a valid roll");
+    assert_eq!((dice_roll.sides, dice_roll.count()), (6, 3));
+    assert_eq!(text, dice_roll.chat_text());
+    assert!(text.starts_with(&format!("rolled 3d6: {} [", dice_roll.total())), "roll: {text}");
 
     // An invalid roll or unknown command toasts the sender only and broadcasts nothing.
     b.send("chatSend", object([("text", "/roll dabc".into())])).await;

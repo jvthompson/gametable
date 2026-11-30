@@ -10,6 +10,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use sha2::{Digest, Sha256};
 
+use gametable_core::dice::DiceRoll;
 use gametable_core::json::{self, JsonObject, JsonValue};
 
 const SCHEMA: &str = "
@@ -217,17 +218,23 @@ pub struct ChatLine {
     pub name: String,
     pub text: String,
     pub at: i64,
+    /// The dice behind a `/roll` line, so clients can show the same dice (a GameTable addition).
+    /// Not stored: lobby lines reloaded from the database have only their text.
+    pub dice_roll: Option<DiceRoll>,
 }
 
 impl ChatLine {
-    /// `{userId, name, text, at}` as sent on the wire.
+    /// `{userId, name, text, at}` as sent on the wire, plus `diceRoll` on a `/roll` line.
     pub fn to_json(&self) -> JsonValue {
-        JsonObject::new()
+        let mut line = JsonObject::new()
             .with("userId", &self.user_id)
             .with("name", &self.name)
             .with("text", &self.text)
-            .with("at", self.at)
-            .into()
+            .with("at", self.at);
+        if let Some(dice_roll) = &self.dice_roll {
+            line.insert("diceRoll", dice_roll.to_json());
+        }
+        line.into()
     }
 }
 
@@ -921,7 +928,13 @@ impl Store {
             .prepare("SELECT user_id, name, text, at FROM (SELECT * FROM chat ORDER BY id DESC LIMIT ?) ORDER BY id")?;
         let lines = statement
             .query_map([limit], |row| {
-                Ok(ChatLine { user_id: row.get(0)?, name: row.get(1)?, text: row.get(2)?, at: row.get(3)? })
+                Ok(ChatLine {
+                    user_id: row.get(0)?,
+                    name: row.get(1)?,
+                    text: row.get(2)?,
+                    at: row.get(3)?,
+                    dice_roll: None,
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(lines)
@@ -1032,7 +1045,13 @@ mod tests {
     fn chat_keeps_only_the_newest_lines() {
         let mut store = Store::open_in_memory().unwrap();
         for index in 0..5 {
-            let line = ChatLine { user_id: "u".into(), name: "U".into(), text: format!("line {index}"), at: index };
+            let line = ChatLine {
+                user_id: "u".into(),
+                name: "U".into(),
+                text: format!("line {index}"),
+                at: index,
+                dice_roll: None,
+            };
             store.add_chat(&line, 3).unwrap();
         }
         let texts: Vec<String> = store.recent_chat(10).unwrap().into_iter().map(|line| line.text).collect();

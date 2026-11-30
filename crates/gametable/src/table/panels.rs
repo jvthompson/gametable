@@ -5,6 +5,7 @@
 use std::f32::consts::PI;
 
 use gametable_core::deck_widget_zones::parse_deck_widget_zone_id;
+use gametable_core::dice::{DiceRoll, parse_roll_command};
 use gametable_core::models::{
     BoardWidgetInstance, BoardWidgetKind, CardDefinition, CardInstance, CardOrientation, CardZone, LogEntry,
     PlayerRole, SearchTargetType, WidgetSizeOverride, format_elapsed_time,
@@ -17,6 +18,7 @@ use crate::data::save_files::local_now;
 use crate::graphics::draw_list::Color;
 use crate::table::card_pool_grid::{TILE_CARD_HEIGHT, TILE_CARD_WIDTH, TILE_SCALE};
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, PreviewFace, orientation_turns, shown_orientation};
+use crate::table::dice::draw_dice_tray;
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::menus::TableDialog;
 use crate::table::screen::{ChatLine, PickupItem, QUICK_CHAT_FIELD_ID, TableEvent, TableScreen};
@@ -37,26 +39,22 @@ pub fn lua_number_text(number: f64) -> String {
     gametable_core::json::format_like_c_percent_g(number, 14)
 }
 
-/// Practice games run /flip and /roll dX locally; anything else is posted as typed.
-fn local_chat_reply(text: &str, random: &mut dyn RandomIndexSource) -> Option<String> {
-    let trimmed_end = text.trim_end();
-    if trimmed_end == "/flip" {
-        return Some(format!("flipped: {}", if random.random_from_one_to(2) == 1 { "Heads" } else { "Tails" }));
+/// What a practice chat message posts: a command's result, or nothing (post it as typed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LocalChatReply {
+    text: String,
+    /// Set for `/roll`, so the dice are thrown.
+    dice_roll: Option<DiceRoll>,
+}
+
+/// Practice games run /flip and /roll locally; anything else is posted as typed.
+fn local_chat_reply(text: &str, random: &mut dyn RandomIndexSource) -> Option<LocalChatReply> {
+    if text.trim_end() == "/flip" {
+        let side = if random.random_from_one_to(2) == 1 { "Heads" } else { "Tails" };
+        return Some(LocalChatReply { text: format!("flipped: {side}"), dice_roll: None });
     }
-    let rest = text.strip_prefix("/roll")?;
-    let after_space = rest.trim_start();
-    if after_space.len() == rest.len() {
-        return None;
-    }
-    let digits = after_space.strip_prefix(['d', 'D'])?.trim_end();
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let sides: usize = digits.parse().ok()?;
-    if sides < 1 {
-        return None;
-    }
-    Some(format!("rolled d{sides}: {}", random.random_from_one_to(sides)))
+    let dice_roll = DiceRoll::roll(parse_roll_command(text)?, random);
+    Some(LocalChatReply { text: dice_roll.chat_text(), dice_roll: Some(dice_roll) })
 }
 
 const WHITE: Color = fixed::WHITE;
@@ -460,8 +458,12 @@ impl TableScreen {
             self.player_by_id(&self.acting_player_id).map_or_else(|| "You".to_string(), |player| player.name.clone());
         let now = local_now();
         let time_label = format!("{:02}:{:02}", now.hour, now.minute);
-        let text = local_chat_reply(text, &mut SystemRandom).unwrap_or_else(|| text.to_string());
-        self.local_chat.push(ChatLine { time_label, name, text });
+        let reply = local_chat_reply(text, &mut SystemRandom);
+        let posted = reply.as_ref().map_or_else(|| text.to_string(), |reply| reply.text.clone());
+        if let Some(dice_roll) = reply.and_then(|reply| reply.dice_roll) {
+            self.pending_dice_rolls.push((name.clone(), dice_roll));
+        }
+        self.local_chat.push(ChatLine { time_label, name, text: posted });
     }
 
     /// Sends a chat message (or / command): through the room in server games, where the server
@@ -505,7 +507,10 @@ impl TableScreen {
             let message = std::mem::take(&mut self.quick_chat_text);
             if !message.trim().is_empty() {
                 self.send_chat_message(&message);
-                self.chat_open = true;
+                // A roll's result shows on the dice banner, so only other messages open the chat.
+                if parse_roll_command(&message).is_none() {
+                    self.chat_open = true;
+                }
             }
             self.close_quick_chat();
             frame.ui.blur();
@@ -562,7 +567,7 @@ impl TableScreen {
                 .middle_of(list_height)
                 .centered()
                 .color(Color::rgba(1.0, 1.0, 1.0, 0.54));
-            let placeholder = if self.room_chat.is_some() { "Say hello!" } else { "Try /flip or /roll d6" };
+            let placeholder = if self.room_chat.is_some() { "Say hello!" } else { "Try /flip or /roll 2d6" };
             frame.text(placeholder, x, list_y, options);
         }
         // The field draws with the dark palette so typed text reads on this dark panel.
@@ -1042,6 +1047,9 @@ impl TableScreen {
         if self.quick_chat_open {
             frame.overlay(|frame| self.draw_quick_chat(frame));
         }
+        if !self.dice_tray.is_empty() {
+            frame.overlay(|frame| draw_dice_tray(frame, &self.dice_tray));
+        }
         frame.overlay(|frame| self.draw_drag_feedback(frame));
         // The card preview renders above everything, chat included.
         frame.overlay(|frame| self.draw_preview(frame));
@@ -1075,9 +1083,15 @@ mod tests {
     #[test]
     fn practice_chat_commands() {
         let mut random = ParkMillerRandom::with_seed(1);
-        assert!(local_chat_reply("/flip", &mut random).is_some_and(|reply| reply.starts_with("flipped: ")));
-        assert!(local_chat_reply("/roll d6", &mut random).is_some_and(|reply| reply.starts_with("rolled d6: ")));
-        assert!(local_chat_reply("/roll D20  ", &mut random).is_some_and(|reply| reply.starts_with("rolled d20: ")));
+        let reply_text =
+            |text: &str, random: &mut ParkMillerRandom| local_chat_reply(text, random).map(|reply| reply.text);
+        assert!(reply_text("/flip", &mut random).is_some_and(|reply| reply.starts_with("flipped: ")));
+        assert!(reply_text("/roll d6", &mut random).is_some_and(|reply| reply.starts_with("rolled d6: ")));
+        assert!(reply_text("/roll D20  ", &mut random).is_some_and(|reply| reply.starts_with("rolled d20: ")));
+        let several = local_chat_reply("/roll 3d6", &mut random).expect("a roll");
+        let dice_roll = several.dice_roll.expect("the dice");
+        assert_eq!((dice_roll.sides, dice_roll.count()), (6, 3));
+        assert_eq!(several.text, dice_roll.chat_text());
         assert_eq!(local_chat_reply("/rolld6", &mut random), None);
         assert_eq!(local_chat_reply("/roll d0", &mut random), None);
         assert_eq!(local_chat_reply("hello", &mut random), None);

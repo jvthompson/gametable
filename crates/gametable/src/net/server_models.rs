@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use gametable_core::dice::DiceRoll;
 use gametable_core::json::JsonValue;
 
 fn text(value: &JsonValue, key: &str) -> String {
@@ -205,11 +206,18 @@ pub struct ServerChatLine {
     pub at: f64,
     pub name: String,
     pub text: String,
+    /// The dice behind a `/roll` line (GameTable servers only).
+    pub dice_roll: Option<DiceRoll>,
 }
 
 impl ServerChatLine {
     pub fn parse(value: &JsonValue) -> ServerChatLine {
-        ServerChatLine { at: number(value, "at"), name: text(value, "name"), text: text(value, "text") }
+        ServerChatLine {
+            at: number(value, "at"),
+            name: text(value, "name"),
+            text: text(value, "text"),
+            dice_roll: value.get("diceRoll").and_then(DiceRoll::from_json),
+        }
     }
 }
 
