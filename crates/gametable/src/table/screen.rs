@@ -33,7 +33,7 @@ use crate::table::board_zones::{
     PlacedZone, ZoneOnTable, placed_zone_fraction, placed_zones_by_owner, scenario_zones_on_table,
 };
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH};
-use crate::table::custom_dice::CustomDieLook;
+use crate::table::custom_dice::{CustomDieLook, CustomDieThrow};
 use crate::table::dice::DiceTray;
 use crate::table::menus::{TableDialog, TableMenu};
 use crate::table::selection::half_extents;
@@ -291,6 +291,14 @@ pub struct TableScreen {
     pub(super) dice_library_open: bool,
     /// How each of the game's custom dice is drawn, by die id (worked out when first needed).
     pub(super) custom_die_looks: RefCell<HashMap<String, Rc<CustomDieLook>>>,
+    /// Rolled custom dice in the air, and the clock they run on.
+    pub(super) custom_die_throws: Vec<CustomDieThrow>,
+    pub(super) custom_throw_clock: f32,
+    /// Each custom die's roll count as last seen, to notice new rolls (`None` until the first
+    /// table is seen, so dice already rolled before don't animate).
+    pub(super) seen_die_roll_counts: Option<HashMap<String, i64>>,
+    /// Development hook: roll every custom die once the table has been drawn.
+    pub(super) development_roll_dice: bool,
     pub(super) token_picker_type: String,
     pub(super) library: CardFilterState,
     pub(super) library_scenario: bool,
@@ -410,6 +418,10 @@ impl TableScreen {
             token_picker_open: false,
             dice_library_open: false,
             custom_die_looks: RefCell::new(HashMap::new()),
+            custom_die_throws: Vec::new(),
+            custom_throw_clock: 0.0,
+            seen_die_roll_counts: None,
+            development_roll_dice: false,
             token_picker_type: "all".to_string(),
             library,
             library_scenario: false,
@@ -536,16 +548,8 @@ impl TableScreen {
                         });
                     }
                 }
-                "rolldice" => {
-                    let all: Vec<String> = self
-                        .state
-                        .widgets()
-                        .iter()
-                        .filter(|widget| widget.kind == BoardWidgetKind::CustomDie)
-                        .map(|widget| widget.instance_id.clone())
-                        .collect();
-                    self.roll_custom_dice(all);
-                }
+                // Rolled once the table has been drawn, so the throw shows.
+                "rolldice" => self.development_roll_dice = true,
                 "chat" => {
                     self.chat_open = true;
                     self.chat_animation = 1.0;
@@ -613,6 +617,11 @@ impl TableScreen {
     /// The results of each roll whose dice or banner are showing, oldest first.
     pub fn shown_dice_rolls(&self) -> Vec<DiceRoll> {
         self.dice_tray.throws.iter().map(|throw| throw.roll.clone()).collect()
+    }
+
+    /// The custom dice being thrown across the screen after a roll, by instance id.
+    pub fn thrown_custom_dice(&self) -> Vec<String> {
+        self.custom_die_throws.iter().map(|throw| throw.instance_id.clone()).collect()
     }
 
     /// The practice game's chat lines (server games keep theirs in the room).
@@ -1684,6 +1693,7 @@ impl TableScreen {
         self.last_dt = dt;
         self.backend.update(frame.ui.frame_index());
         self.throw_new_dice(frame, dt);
+        self.advance_custom_die_throws(dt);
         let chat_target = if self.chat_open { 1.0 } else { 0.0 };
         self.chat_animation += (chat_target - self.chat_animation) * (1.0 - (-CHAT_ANIMATION_RATE * dt).exp());
         let log_target = if self.log_open { 1.0 } else { 0.0 };

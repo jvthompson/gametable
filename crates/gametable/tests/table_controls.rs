@@ -520,3 +520,20 @@ fn dice_cannot_be_copied_or_recoloured() {
     assert_eq!(after.len(), 3, "no copy was made");
     assert_eq!(after[0].background_color, die.background_color, "not recoloured");
 }
+
+#[test]
+fn a_rolled_die_is_thrown_for_everyone_then_returns() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table_with(custom_dice_game());
+    frame(&mut harness, &mut table);
+    let centres = spawn_dice(&mut harness, &mut table);
+    assert!(table.thrown_custom_dice().is_empty(), "placing dice doesn't throw them");
+    let rolled_id = widgets(&table, BoardWidgetKind::CustomDie)[0].instance_id.clone();
+    click(&mut harness, &mut table, centres[0], 1, 2);
+    assert_eq!(table.thrown_custom_dice(), [rolled_id], "the rolled die is in the air");
+    // Thrown (1.6 s), lying where it fell (0.35 s), back to its place (0.55 s).
+    for _ in 0..(60 * 3) {
+        frame(&mut harness, &mut table);
+    }
+    assert!(table.thrown_custom_dice().is_empty(), "back on the table");
+}

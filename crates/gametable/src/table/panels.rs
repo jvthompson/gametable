@@ -1059,6 +1059,20 @@ impl TableScreen {
         if self.quick_chat_open {
             frame.overlay(|frame| self.draw_quick_chat(frame));
         }
+        self.notice_new_custom_die_rolls(frame);
+        if std::mem::take(&mut self.development_roll_dice) {
+            let all: Vec<String> = self
+                .state
+                .widgets()
+                .iter()
+                .filter(|widget| widget.kind == BoardWidgetKind::CustomDie)
+                .map(|widget| widget.instance_id.clone())
+                .collect();
+            self.roll_custom_dice(all);
+        }
+        if !self.custom_die_throws.is_empty() {
+            frame.overlay(|frame| self.draw_custom_die_throws(frame));
+        }
         if !self.dice_tray.is_empty() {
             frame.overlay(|frame| draw_dice_tray(frame, &self.dice_tray));
         }

@@ -4,11 +4,13 @@
 //! A custom die is a `customDie` widget: its face is the widget's `value` (1-based), its
 //! `roll_count` rises with every roll so every player can show the throw.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gametable_core::models::{
     BoardWidgetInstance, BoardWidgetKind, CardInstance, CustomDie, CustomDieColor, CustomGlyph,
 };
+use gametable_core::util::SystemRandom;
 use gametable_core::uuid::new_v4_uuid;
 
 use crate::app::Frame;
@@ -18,7 +20,10 @@ use crate::table::card_render::CARD_HEIGHT;
 use crate::table::dice::face_art::{CustomDieArt, FaceArt};
 use crate::table::dice::render::{draw_die, draw_shadow};
 use crate::table::dice::shapes::DieShape;
-use crate::table::dice::tray::{DiePose, rotation_showing_face};
+use crate::table::dice::tray::{
+    DiePlaces, DiePose, SECONDS_UNTIL_GATHERED, ThrowEdge, ThrownDie, die_radius_for_count, rotation_showing_face,
+    scatter_landings, throw_one_die,
+};
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::screen::TableScreen;
 use crate::table::view::CUSTOM_DIE_SIZE;
@@ -28,6 +33,19 @@ use crate::ui::draw::TextOptions;
 
 /// A die whose player colour can't be found (a spectator's) is ivory.
 pub const UNSEATED_DIE_COLOR: Color = Color::rgba(0.95, 0.93, 0.86, 1.0);
+
+/// The most one frame moves a throw on, so a slow frame slows it rather than skipping it.
+const MAXIMUM_THROW_SECONDS_PER_FRAME: f32 = 1.0 / 30.0;
+
+/// A rolled custom die being thrown across the screen before it returns to its place.
+#[derive(Debug, Clone)]
+pub struct CustomDieThrow {
+    pub instance_id: String,
+    die: ThrownDie,
+    /// Its size in the air: the distance from its middle to its furthest corner.
+    flight_radius: f32,
+    started_at: f32,
+}
 
 /// How one of the game's dice is drawn, worked out once per die.
 #[derive(Debug, Clone)]
@@ -198,6 +216,98 @@ impl TableScreen {
             ..BoardWidgetInstance::new("dragged", BoardWidgetKind::CustomDie, 0.0, 0.0, 0)
         };
         self.draw_custom_die_at_rest(frame, &widget, center, size, 0.85);
+    }
+
+    /// Moves the throws on and drops the finished ones.
+    pub(super) fn advance_custom_die_throws(&mut self, seconds: f32) {
+        self.custom_throw_clock += seconds.min(MAXIMUM_THROW_SECONDS_PER_FRAME);
+        let now = self.custom_throw_clock;
+        self.custom_die_throws.retain(|throw| now - throw.started_at < SECONDS_UNTIL_GATHERED);
+    }
+
+    /// Whether this die is in the air (its copy on the table is hidden meanwhile).
+    pub(super) fn is_custom_die_thrown(&self, instance_id: &str) -> bool {
+        self.custom_die_throws.iter().any(|throw| throw.instance_id == instance_id)
+    }
+
+    /// Starts a throw for every custom die whose roll count went up since the last frame, so
+    /// every player sees each roll. Dice already on the table when this player arrived don't
+    /// animate.
+    pub(super) fn notice_new_custom_die_rolls(&mut self, frame: &Frame) {
+        let counts: HashMap<String, i64> = self
+            .state
+            .widgets()
+            .iter()
+            .filter(|widget| widget.kind == BoardWidgetKind::CustomDie)
+            .map(|widget| (widget.instance_id.clone(), widget.roll_count))
+            .collect();
+        let Some(seen) = self.seen_die_roll_counts.replace(counts.clone()) else { return };
+        let rolled: Vec<BoardWidgetInstance> = self
+            .state
+            .widgets()
+            .iter()
+            .filter(|widget| {
+                widget.kind == BoardWidgetKind::CustomDie
+                    && seen.get(&widget.instance_id).is_some_and(|&before| widget.roll_count > before)
+            })
+            .cloned()
+            .collect();
+        if rolled.is_empty() {
+            return;
+        }
+        let screen_size = frame.ui.screen_size();
+        let flight_radius = die_radius_for_count(rolled.len());
+        let random = &mut SystemRandom;
+        let landings = scatter_landings(rolled.len(), flight_radius, screen_size, random);
+        let edge = ThrowEdge::pick(random);
+        let now = self.custom_throw_clock;
+        for (widget, landing) in rolled.iter().zip(landings) {
+            let Some(look) = widget.custom_die_id.as_deref().and_then(|die_id| self.custom_die_look(die_id)) else {
+                continue;
+            };
+            let face = (widget.value.round() as u32).clamp(1, look.shape.sides);
+            let places = DiePlaces { landing, gathered: (0.0, 0.0) };
+            let die = throw_one_die(&look.shape, face, places, flight_radius, edge, screen_size, random);
+            self.custom_die_throws.retain(|throw| throw.instance_id != widget.instance_id);
+            self.custom_die_throws.push(CustomDieThrow {
+                instance_id: widget.instance_id.clone(),
+                die,
+                flight_radius,
+                started_at: now,
+            });
+        }
+    }
+
+    /// The dice in the air: each lands at its own spot on the screen, then flies back to wherever
+    /// it now is on the table, shrinking to its table size.
+    pub(super) fn draw_custom_die_throws(&self, frame: &mut Frame) {
+        let (screen_width, screen_height) = frame.ui.screen_size();
+        let middle = (screen_width / 2.0, screen_height / 2.0);
+        let mut drawn: Vec<(DiePose, f32, Rc<CustomDieLook>, Color)> = Vec::new();
+        for throw in &self.custom_die_throws {
+            let Some(widget) = self.state.widget_by_id(&throw.instance_id) else { continue };
+            let Some(look) = widget.custom_die_id.as_deref().and_then(|die_id| self.custom_die_look(die_id)) else {
+                continue;
+            };
+            let elapsed = self.custom_throw_clock - throw.started_at;
+            let (table_x, table_y) = self.to_screen(widget.x, widget.y);
+            let table_radius = self.widget_instance_size(frame, widget).0 * self.zoom / 2.0;
+            let home = (table_x - middle.0, table_y - middle.1);
+            let pose = throw.die.pose_after(elapsed, home);
+            let pose = DiePose { ground_x: pose.ground_x + middle.0, ground_y: pose.ground_y + middle.1, ..pose };
+            let returning = ThrownDie::gathering_progress(elapsed);
+            let radius = throw.flight_radius + (table_radius - throw.flight_radius) * returning;
+            let color = self.custom_die_color(&look, widget);
+            drawn.push((pose, radius, look, color));
+        }
+        // Dice higher off the table are drawn over the ones below them.
+        drawn.sort_by(|a, b| a.0.height.total_cmp(&b.0.height));
+        for (pose, radius, _, _) in &drawn {
+            draw_shadow(frame, pose, *radius, 1.0);
+        }
+        for (pose, radius, look, color) in &drawn {
+            draw_die(frame, &look.shape, pose, *radius, *color, 1.0, FaceArt::Custom(&look.art));
+        }
     }
 
     /// The game's dice the card comes with, in order (a die listed twice comes twice).

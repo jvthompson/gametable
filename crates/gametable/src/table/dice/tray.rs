@@ -20,9 +20,11 @@ pub const ROLLING_SECONDS: f32 = 1.6;
 /// The end of the roll, over which each die turns to show its result.
 const SETTLING_SECONDS: f32 = 0.6;
 /// How long the dice lie where they fell before gathering.
-const PAUSE_SECONDS: f32 = 0.35;
+pub const PAUSE_SECONDS: f32 = 0.35;
 /// Sliding from where they fell into a row under the banner.
-const GATHERING_SECONDS: f32 = 0.55;
+pub const GATHERING_SECONDS: f32 = 0.55;
+/// From the throw until each die is back in its place (or in the row under the banner).
+pub const SECONDS_UNTIL_GATHERED: f32 = ROLLING_SECONDS + PAUSE_SECONDS + GATHERING_SECONDS;
 /// How long the dice and banner stay once the dice have stopped.
 pub const RESULT_SECONDS: f32 = 3.0;
 pub const FADE_SECONDS: f32 = 0.3;
@@ -111,17 +113,29 @@ impl DiceThrow {
     }
 
     pub fn pose(&self, die: &ThrownDie, now: f32) -> DiePose {
-        let elapsed = self.seconds_since_throw(now);
+        die.pose_after(self.seconds_since_throw(now), die.gathered)
+    }
+}
+
+impl ThrownDie {
+    /// How far through sliding to its final place it is, 0 to 1 (eased).
+    pub fn gathering_progress(elapsed: f32) -> f32 {
+        smoothstep(((elapsed - ROLLING_SECONDS - PAUSE_SECONDS) / GATHERING_SECONDS).clamp(0.0, 1.0))
+    }
+
+    /// Where the die is `elapsed` seconds after the throw, sliding over to `gathered` at the end.
+    pub fn pose_after(&self, elapsed: f32, gathered: (f32, f32)) -> DiePose {
+        let die = self;
         let progress = (elapsed / ROLLING_SECONDS).clamp(0.0, 1.0);
         let travelled = ease_out_cubic(progress);
         let bounces = (std::f32::consts::PI * die.bounce_count * travelled).sin().abs();
         let mut height = die.bounce_height * bounces * (1.0 - travelled).powf(1.5);
         let mut ground_x = die.start.0 + (die.landing.0 - die.start.0) * travelled;
         let mut ground_y = die.start.1 + (die.landing.1 - die.start.1) * travelled;
-        let gathering = smoothstep(((elapsed - ROLLING_SECONDS - PAUSE_SECONDS) / GATHERING_SECONDS).clamp(0.0, 1.0));
+        let gathering = ThrownDie::gathering_progress(elapsed);
         if gathering > 0.0 {
-            ground_x = die.landing.0 + (die.gathered.0 - die.landing.0) * gathering;
-            ground_y = die.landing.1 + (die.gathered.1 - die.landing.1) * gathering;
+            ground_x = die.landing.0 + (gathered.0 - die.landing.0) * gathering;
+            ground_y = die.landing.1 + (gathered.1 - die.landing.1) * gathering;
             // A little hop as it slides over.
             height = (std::f32::consts::PI * gathering).sin() * 14.0;
         }
@@ -203,7 +217,7 @@ impl DiceTray {
 }
 
 /// Fewer dice are drawn bigger.
-fn die_radius_for_count(count: usize) -> f32 {
+pub fn die_radius_for_count(count: usize) -> f32 {
     match count {
         0..=4 => 60.0,
         5..=8 => 51.0,
@@ -214,7 +228,7 @@ fn die_radius_for_count(count: usize) -> f32 {
 
 /// Random spots across the middle of the table, kept apart so the dice don't land on each other
 /// (as far as a few tries allow).
-fn scatter_landings(
+pub fn scatter_landings(
     count: usize,
     die_radius: f32,
     screen_size: (f32, f32),
@@ -282,14 +296,14 @@ fn lay_out_resting_places(count: usize, die_radius: f32, screen_size: (f32, f32)
 
 /// The screen edge a throw comes in from.
 #[derive(Debug, Clone, Copy)]
-enum ThrowEdge {
+pub enum ThrowEdge {
     Left,
     Right,
     Bottom,
 }
 
 impl ThrowEdge {
-    fn pick(random: &mut dyn RandomIndexSource) -> ThrowEdge {
+    pub fn pick(random: &mut dyn RandomIndexSource) -> ThrowEdge {
         match random.random_from_one_to(3) {
             1 => ThrowEdge::Left,
             2 => ThrowEdge::Right,
@@ -299,12 +313,12 @@ impl ThrowEdge {
 }
 
 /// Where a die lands, then where it gathers to.
-struct DiePlaces {
-    landing: (f32, f32),
-    gathered: (f32, f32),
+pub struct DiePlaces {
+    pub landing: (f32, f32),
+    pub gathered: (f32, f32),
 }
 
-fn throw_one_die(
+pub fn throw_one_die(
     shape: &DieShape,
     result: u32,
     places: DiePlaces,

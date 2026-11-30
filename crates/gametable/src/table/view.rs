@@ -1445,8 +1445,12 @@ impl TableScreen {
                     );
                 }
                 BoardWidgetKind::CustomDie => {
-                    self.draw_custom_die_at_rest(frame, &widget, (center_x, center_y), width * scale, alpha);
-                    if self.is_token_selected(&widget.instance_id) {
+                    // While it's being thrown, the die in the air is the one drawn.
+                    let thrown = self.is_custom_die_thrown(&widget.instance_id);
+                    if !thrown {
+                        self.draw_custom_die_at_rest(frame, &widget, (center_x, center_y), width * scale, alpha);
+                    }
+                    if !thrown && self.is_token_selected(&widget.instance_id) {
                         let color = self.selection_color(frame);
                         let list = frame.ui.list();
                         list.set_color(Color { alpha, ..color });
