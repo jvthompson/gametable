@@ -32,9 +32,10 @@ fn the_general_tab_turns_custom_dice_on() {
     let mut harness = UiHarness::new();
     let mut model = model();
     let mut tab = SettingsTab::default();
-    let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
-    harness.click_region("gs:usescustomdice", &mut draw);
-    drop(draw);
+    {
+        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
+        harness.click_region("gs:usescustomdice", &mut draw);
+    }
     assert!(model.game.uses_custom_dice);
 }
 
@@ -89,14 +90,15 @@ fn card_dice_counts_go_up_and_down_and_stay_in_die_order() {
     let mut harness = UiHarness::new();
     let dice = vec![die("first", "First"), die("second", "Second")];
     let mut card_dice: Vec<String> = Vec::new();
-    let mut draw = |frame: &mut Frame| {
-        draw_card_dice_counts(frame, "card", &mut card_dice, &dice, 20.0, 60.0, 400.0);
-    };
-    harness.click_region("card:dice:1:more", &mut draw);
-    harness.click_region("card:dice:0:more", &mut draw);
-    harness.click_region("card:dice:0:more", &mut draw);
-    harness.click_region("card:dice:0:fewer", &mut draw);
-    harness.click_region("card:dice:0:more", &mut draw);
-    drop(draw);
+    {
+        let mut draw = |frame: &mut Frame| {
+            draw_card_dice_counts(frame, "card", &mut card_dice, &dice, 20.0, 60.0, 400.0);
+        };
+        harness.click_region("card:dice:1:more", &mut draw);
+        harness.click_region("card:dice:0:more", &mut draw);
+        harness.click_region("card:dice:0:more", &mut draw);
+        harness.click_region("card:dice:0:fewer", &mut draw);
+        harness.click_region("card:dice:0:more", &mut draw);
+    }
     assert_eq!(card_dice, ["first", "first", "second"]);
 }

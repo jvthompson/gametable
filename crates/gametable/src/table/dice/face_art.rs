@@ -173,7 +173,7 @@ fn glyph_texture(frame: &mut Frame, path: &str, colorable: bool) -> Option<Textu
 
 /// Every pixel white, keeping its transparency.
 pub fn silhouette(mut image: RgbaImage) -> RgbaImage {
-    for pixel in image.pixels.chunks_exact_mut(4) {
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
         pixel[0] = 255;
         pixel[1] = 255;
         pixel[2] = 255;

@@ -147,9 +147,8 @@ impl CustomDiceTab {
         let offset = frame.begin_scroll("cd:glyphs", x, list_y, width, y + height - list_y);
         let reorder = Reorder::begin(frame, "cd:glyphorder");
         let mut row_y = list_y - offset;
-        for index in 0..glyphs.len() {
+        for (index, glyph) in glyphs.iter().enumerate() {
             let key = self.glyph_keys.key(index);
-            let glyph = &glyphs[index];
             let is_selected = self.selected_glyph == Some(key);
             let (row_x, row_width) = (x + 8.0, width - 16.0);
             let region = list_row(frame, &format!("cd:glyph:{key}"), row_x, row_y, row_width, is_selected);
@@ -347,9 +346,8 @@ impl CustomDiceTab {
         let offset = frame.begin_scroll("cd:dice", x, list_y, width, y + height - list_y);
         let reorder = Reorder::begin(frame, "cd:dieorder");
         let mut row_y = list_y - offset;
-        for index in 0..dice.len() {
+        for (index, die) in dice.iter().enumerate() {
             let key = self.die_keys.key(index);
-            let die = &dice[index];
             let is_selected = self.selected_die == Some(key);
             let (row_x, row_width) = (x + 8.0, width - 16.0);
             let region = list_row(frame, &format!("cd:die:{key}"), row_x, row_y, row_width, is_selected);
