@@ -1353,3 +1353,9 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   General tab and a game colour list button beside every editor colour field. Tests: `tests/game_colors_editor.rs`;
   the library resave check shows only the known `gameBoards` and custom dice differences. Checked by capture of the
   General tab. Not yet committed or tried by hand.
+- 2026-11-30: Committed game colors (`aa78cb6`). Recoloured every die in the library's Star Wars Destiny
+  `gamedef.json` by its card's Color tag (348 Blue, 345 Yellow, 335 Red, 69 Gray; the original kept as
+  `gamedef.json.bak`), with the user's one-time go-ahead to write in the library. The swdestiny generator now
+  writes the same `gameColors` and gives each die its card's colour; checked by building in memory from the
+  library's `cards.json`: every die's colour matches the recoloured file. The library folder's own copy of the
+  script is the old one.

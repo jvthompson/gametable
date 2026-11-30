@@ -8,6 +8,9 @@ It first downloads any card images it doesn't have yet (into one folder per set,
 then writes gamedef.json next to itself. Re-running it is safe: images already downloaded are
 skipped, and the old gamedef.json is kept as gamedef.json.bak.
 
+Each die is coloured by its card's Color tag, using the game colours in GAME_COLORS (the game's
+"Game Colors" in the editor, offered beside every colour field there).
+
 Glyph images for die faces are optional: drop PNGs named after the glyph id into _glyphs/
 (e.g. _glyphs/MD.png, _glyphs/Sh.png) and re-run; until then the faces show the glyph ids as text.
 
@@ -68,6 +71,14 @@ BLANK_SIDE = "-"
 BLANK_FACE_TEXT = "0"
 
 COLOR_NAMES_BY_FACTION_CODE = {"blue": "Blue", "red": "Red", "yellow": "Yellow", "gray": "Gray"}
+# The game's named colours (gamedef.json "gameColors"), keyed by Color tag. A die takes the colour
+# of its card's Color tag; a card whose colour isn't listed here leaves its die in the player's colour.
+GAME_COLORS = [
+    {"name": "Red", "colorHex": "#FF0000"},
+    {"name": "Blue", "colorHex": "#0000FF"},
+    {"name": "Yellow", "colorHex": "#FFFF00"},
+    {"name": "Gray", "colorHex": "#888888"},
+]
 
 TAG_GROUP_TYPE = "Type"
 TAG_GROUP_COLOR = "Color"
@@ -244,6 +255,17 @@ def face_text_problem(face_text, known_glyph_ids):
     return None if has_shown_entry else "a face can't be only a cost"
 
 
+def card_color_name(card):
+    """The card's Color tag."""
+    return COLOR_NAMES_BY_FACTION_CODE.get(card["faction_code"], card["faction_name"])
+
+
+def die_color_hex(card):
+    """The game colour matching the card's Color tag, or None (the die then takes the player's colour)."""
+    color_name = card_color_name(card)
+    return next((color["colorHex"] for color in GAME_COLORS if color["name"] == color_name), None)
+
+
 def card_title(card):
     subtitle = clean_text(card.get("subtitle"))
     return f"{card['name']}, {subtitle}" if subtitle else card["name"]
@@ -251,7 +273,8 @@ def card_title(card):
 
 def build_dice(cards, known_glyph_ids):
     """One die per card with sides, id = the card's code. A reprint whose faces match the card it
-    reprints shares that card's die. Returns (dice, die id by card code)."""
+    reprints shares that card's die. Each die is coloured by its card's Color tag. Returns (dice, die
+    id by card code)."""
     dice = []
     die_id_by_card_code = {}
     die_faces_by_card_code = {}
@@ -271,7 +294,11 @@ def build_dice(cards, known_glyph_ids):
         if original_code and die_faces_by_card_code.get(original_code) == faces:
             die_id_by_card_code[card["code"]] = die_id_by_card_code[original_code]
             continue
-        dice.append({"id": card["code"], "name": card_title(card), "sides": len(face_texts), "faces": faces})
+        die = {"id": card["code"], "name": card_title(card), "sides": len(face_texts), "faces": faces}
+        color_hex = die_color_hex(card)
+        if color_hex:
+            die["colorHex"] = color_hex
+        dice.append(die)
         die_id_by_card_code[card["code"]] = card["code"]
     return dice, die_id_by_card_code
 
@@ -304,7 +331,7 @@ def card_tags(card):
     """(group, tag) pairs for the card."""
     tags = [
         (TAG_GROUP_TYPE, card["type_name"]),
-        (TAG_GROUP_COLOR, COLOR_NAMES_BY_FACTION_CODE.get(card["faction_code"], card["faction_name"])),
+        (TAG_GROUP_COLOR, card_color_name(card)),
         (TAG_GROUP_AFFILIATION, card["affiliation_name"]),
         (TAG_GROUP_RARITY, card["rarity_name"]),
     ]
@@ -419,6 +446,7 @@ def build_game_definition(cards):
         },
     ]
     game_definition["tagGroups"] = build_tag_groups(cards)
+    game_definition["gameColors"] = GAME_COLORS
     game_definition["usesCustomDice"] = True
     game_definition["customGlyphs"] = glyphs
     game_definition["customDice"] = dice
@@ -439,6 +467,9 @@ def print_summary(game_definition, download_failures):
     print(f"Wrote {GAMEDEF_JSON_PATH}")
     print(f"  {card_count} cards in {len(game_definition['sets'])} sets")
     print(f"  {len(game_definition['customDice'])} dice ({cards_with_dice} cards come with dice)")
+    uncolored_dice = sum(1 for die in game_definition["customDice"] if "colorHex" not in die)
+    if uncolored_dice:
+        print(f"  {uncolored_dice} dice have no game color for their card's Color tag (they use the player's color)")
     print(f"  {len(game_definition['tagGroups'])} tag groups, {len(game_definition['customGlyphs'])} glyphs")
     if "cardBacks" not in game_definition:
         print("  No card back yet: add cardback.png (or .jpg/.webp) here and re-run.")
