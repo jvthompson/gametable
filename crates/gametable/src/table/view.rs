@@ -1458,9 +1458,11 @@ impl TableScreen {
                         list.circle(DrawMode::Line, center_x, center_y, width * scale / 2.0 + 3.0, None);
                         list.set_line_width(1.0);
                     }
+                    // Another player's die can be looked at (Space) but not used.
                     let shape = HitShape::circle(center_x, center_y, (width * scale / 2.0).max(8.0));
+                    let die_interactable = interactable && self.may_control_die(&widget);
                     self.add_item(
-                        HitItem::new(ItemKind::Token { widget: widget.clone() }, shape).interactable(interactable),
+                        HitItem::new(ItemKind::Token { widget: widget.clone() }, shape).interactable(die_interactable),
                     );
                 }
                 BoardWidgetKind::PackGenerator => {

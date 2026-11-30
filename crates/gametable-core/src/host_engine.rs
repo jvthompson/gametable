@@ -228,6 +228,11 @@ impl HostEngine {
         if !self.movable_widget(instance_id, requester) {
             return false;
         }
+        // A die belongs to whoever owns it now (it may have been given away), so its owner may
+        // remove it; a released die may be removed by anyone.
+        if widget.kind == BoardWidgetKind::CustomDie {
+            return true;
+        }
         widget.creator_id.as_deref().is_none_or(|creator| creator == requester)
     }
 
@@ -521,6 +526,11 @@ impl HostEngine {
             "requestRollCustomDice" => {
                 let ids = p.text_list("instanceIds");
                 self.session.roll_custom_dice(&ids, client_id);
+            }
+            "requestGiveCustomDie" => {
+                if let Some(id) = p.text("instanceId") {
+                    self.session.give_custom_die(id, p.text("newOwnerId"), client_id);
+                }
             }
             "requestSetCustomDieFace" => {
                 if let (Some(id), Some(face)) = (p.text("instanceId"), p.whole_number("face"))

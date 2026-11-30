@@ -884,9 +884,9 @@ impl TableScreen {
     /// A token that can be selected: yours and loose on the table.
     pub(super) fn is_selectable_token(&self, widget: Option<&BoardWidgetInstance>) -> bool {
         widget.is_some_and(|widget| match widget.kind {
-            // Dice usually sit on their cards, and anyone may roll them, so any loose or attached
-            // die can be selected (to roll several at once).
-            BoardWidgetKind::CustomDie => widget.zone_id.is_none(),
+            // Dice usually sit on their cards, so attached dice can be selected too (to roll
+            // several at once), but only your own or released ones.
+            BoardWidgetKind::CustomDie => widget.zone_id.is_none() && self.may_control_die(widget),
             BoardWidgetKind::Token | BoardWidgetKind::ImageToken | BoardWidgetKind::CardToken => {
                 widget.zone_id.is_none()
                     && widget.attached_card_id.is_none()

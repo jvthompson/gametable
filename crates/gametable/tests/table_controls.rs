@@ -498,6 +498,65 @@ fn r_rolls_the_selected_dice_together() {
     assert_eq!(roll_counts, [1, 0, 1], "only the selected dice rolled");
 }
 
+/// Clicks the confirm button of the Give Die / Remove Ownership dialog.
+fn confirm_give_die(harness: &mut UiHarness, table: &mut TableScreen) {
+    harness.click_region("table:confirmgivedie:a2", &mut |frame| {
+        table.update(frame, 1.0 / 60.0);
+        table.draw(frame, 0.0, 0.0, 1280.0, 720.0);
+    });
+}
+
+#[test]
+fn another_players_dice_cannot_be_used_until_given_to_them() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table_with(custom_dice_game());
+    frame(&mut harness, &mut table);
+    let centres = spawn_dice(&mut harness, &mut table);
+    let first_id = widgets(&table, BoardWidgetKind::CustomDie)[0].instance_id.clone();
+    let die = |table: &TableScreen| {
+        widgets(table, BoardWidgetKind::CustomDie).into_iter().find(|die| die.instance_id == first_id).unwrap()
+    };
+    assert_eq!(die(&table).owner_id.as_deref(), Some("seat1"), "Ann spawned it, so it's hers");
+
+    // Acting as Bea: double-click, right-click and R do nothing to Ann's die.
+    table.backend_mut().session_mut().set_active_seat(Some("seat2"));
+    frame(&mut harness, &mut table);
+    click(&mut harness, &mut table, centres[0], 1, 2);
+    click(&mut harness, &mut table, centres[0], 2, 1);
+    assert!(table.menu_item_rect("Roll").is_none(), "no die menu on Ann's die");
+    assert!(table.menu_item_rect("Card Library").is_some(), "just the table's own menu");
+    harness.key("escape");
+    frame(&mut harness, &mut table);
+    assert!(table.menu_item_rect("Card Library").is_none());
+    hover(&mut harness, &mut table, centres[0]);
+    key(&mut harness, &mut table, "r");
+    assert_eq!(die(&table).roll_count, 0);
+
+    // Ann gives it to Bea (after confirming); then Bea can roll it.
+    table.backend_mut().session_mut().set_active_seat(Some("seat1"));
+    frame(&mut harness, &mut table);
+    menu(&mut harness, &mut table, centres[0], &["Give to Bea"]);
+    assert_eq!(die(&table).owner_id.as_deref(), Some("seat1"), "Give to asks first");
+    confirm_give_die(&mut harness, &mut table);
+    assert_eq!(die(&table).owner_id.as_deref(), Some("seat2"));
+    assert!(log_messages(&table).iter().any(|message| message == "Ann gave the Luke die to Bea."));
+    click(&mut harness, &mut table, centres[0], 1, 2);
+    assert_eq!(die(&table).roll_count, 0, "Ann gave it away");
+    table.backend_mut().session_mut().set_active_seat(Some("seat2"));
+    frame(&mut harness, &mut table);
+    click(&mut harness, &mut table, centres[0], 1, 2);
+    assert_eq!(die(&table).roll_count, 1, "Bea rolls her die");
+
+    // Bea releases it; Ann takes it back without being asked.
+    menu(&mut harness, &mut table, centres[0], &["Remove Ownership"]);
+    confirm_give_die(&mut harness, &mut table);
+    assert_eq!(die(&table).owner_id, None);
+    table.backend_mut().session_mut().set_active_seat(Some("seat1"));
+    frame(&mut harness, &mut table);
+    menu(&mut harness, &mut table, centres[0], &["Take Ownership"]);
+    assert_eq!(die(&table).owner_id.as_deref(), Some("seat1"));
+}
+
 #[test]
 fn dice_cannot_be_copied_or_recoloured() {
     let mut harness = UiHarness::new();

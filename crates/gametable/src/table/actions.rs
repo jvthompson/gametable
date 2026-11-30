@@ -197,6 +197,11 @@ pub enum TableAction {
         instance_id: String,
         face: u32,
     },
+    /// Gives a custom die to a player, or releases it to everyone with `None`.
+    GiveCustomDie {
+        instance_id: String,
+        new_owner_id: Option<String>,
+    },
     ReturnBagToken {
         instance_id: String,
         slot_id: String,
@@ -467,6 +472,12 @@ pub fn request_message(action: &TableAction) -> (&'static str, JsonValue) {
         TableAction::SetCustomDieFace { instance_id, face } => {
             (requests::SET_CUSTOM_DIE_FACE, object().with("instanceId", instance_id.as_str()).with("face", *face))
         }
+        TableAction::GiveCustomDie { instance_id, new_owner_id } => (
+            requests::GIVE_CUSTOM_DIE,
+            object()
+                .with("instanceId", instance_id.as_str())
+                .with("newOwnerId", new_owner_id.as_deref().map_or(JsonValue::Null, JsonValue::from)),
+        ),
         TableAction::ReturnBagToken { instance_id, slot_id } => (
             requests::RETURN_BAG_TOKEN,
             object().with("instanceId", instance_id.as_str()).with("slotId", slot_id.as_str()),
@@ -668,11 +679,19 @@ pub fn apply_as_host(session: &mut Session, action: TableAction) {
         TableAction::CreateArrow { instance_id, x, y, x2, y2 } => {
             session.create_arrow(&instance_id, x, y, x2, y2, acting)
         }
-        TableAction::MoveWidget { instance_id, x, y } => session.move_widget(&instance_id, x, y),
+        TableAction::MoveWidget { instance_id, x, y } => {
+            if session.may_control_if_custom_die(&instance_id, acting) {
+                session.move_widget(&instance_id, x, y)
+            }
+        }
         TableAction::SetWidgetValue { instance_id, value } => {
             let _ = session.set_widget_value(&instance_id, value, acting);
         }
-        TableAction::DeleteWidget { instance_id } => session.delete_widget(&instance_id),
+        TableAction::DeleteWidget { instance_id } => {
+            if session.may_control_if_custom_die(&instance_id, acting) {
+                session.delete_widget(&instance_id)
+            }
+        }
         TableAction::SetWidgetColors { instance_id, background_color, text_color } => {
             session.set_widget_colors(&instance_id, background_color, text_color)
         }
@@ -680,13 +699,17 @@ pub fn apply_as_host(session: &mut Session, action: TableAction) {
             session.set_widget_text(&instance_id, &text, text_color)
         }
         TableAction::SetWidgetSize { instance_id, size_override } => {
-            session.set_widget_size(&instance_id, size_override)
+            if session.may_control_if_custom_die(&instance_id, acting) {
+                session.set_widget_size(&instance_id, size_override)
+            }
         }
         TableAction::DuplicateWidget { source_instance_id, new_instance_id, x, y } => {
             session.duplicate_widget(&source_instance_id, &new_instance_id, x, y)
         }
         TableAction::AttachWidgetToCard { instance_id, card_id, x, y } => {
-            let _ = session.attach_widget_to_card(&instance_id, &card_id, x, y, acting);
+            if session.may_control_if_custom_die(&instance_id, acting) {
+                let _ = session.attach_widget_to_card(&instance_id, &card_id, x, y, acting);
+            }
         }
         TableAction::DrawBagToken { instance_id } => {
             let _ = session.draw_bag_token(&instance_id, acting);
@@ -699,6 +722,9 @@ pub fn apply_as_host(session: &mut Session, action: TableAction) {
             session.roll_custom_dice(&ids, acting);
         }
         TableAction::SetCustomDieFace { instance_id, face } => session.set_custom_die_face(&instance_id, face, acting),
+        TableAction::GiveCustomDie { instance_id, new_owner_id } => {
+            session.give_custom_die(&instance_id, new_owner_id.as_deref(), acting)
+        }
         TableAction::ReturnBagToken { instance_id, slot_id } => {
             let _ = session.return_bag_token(&instance_id, &slot_id, acting);
         }

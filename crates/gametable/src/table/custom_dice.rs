@@ -85,12 +85,20 @@ impl TableScreen {
         Some(look)
     }
 
-    /// The die's colour: its fixed colour, else the seat colour of whoever put it on the table.
+    /// True when the local player may roll, turn, move or give this die: it's theirs, or it has
+    /// been released to everyone.
+    pub(super) fn may_control_die(&self, widget: &BoardWidgetInstance) -> bool {
+        widget.owner_id.as_deref().is_none_or(|owner| owner == self.acting_player_id)
+    }
+
+    /// The die's colour: its fixed colour, else the seat colour of its owner (or, for a released
+    /// die, of whoever put it on the table).
     pub(super) fn custom_die_color(&self, look: &CustomDieLook, widget: &BoardWidgetInstance) -> Color {
         look.fixed_color().unwrap_or_else(|| {
             widget
-                .creator_id
+                .owner_id
                 .as_deref()
+                .or(widget.creator_id.as_deref())
                 .and_then(|creator| self.player_by_id(creator))
                 .map_or(UNSEATED_DIE_COLOR, |player| argb_color(player.color))
         })
@@ -412,12 +420,14 @@ impl TableScreen {
         }
     }
 
-    /// Rolls these custom dice (ignoring anything else in the list).
+    /// Rolls these custom dice (ignoring anything else in the list, and other players' dice).
     pub(super) fn roll_custom_dice(&mut self, instance_ids: Vec<String>) {
         let dice: Vec<String> = instance_ids
             .into_iter()
             .filter(|instance_id| {
-                self.state.widget_by_id(instance_id).is_some_and(|widget| widget.kind == BoardWidgetKind::CustomDie)
+                self.state
+                    .widget_by_id(instance_id)
+                    .is_some_and(|widget| widget.kind == BoardWidgetKind::CustomDie && self.may_control_die(widget))
             })
             .collect();
         if !dice.is_empty() {

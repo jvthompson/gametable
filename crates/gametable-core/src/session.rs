@@ -378,6 +378,23 @@ impl Session {
         self.state.widget_by_id(instance_id)
     }
 
+    /// True when `player_id` may act on this widget: it is theirs or nobody's.
+    pub fn may_control_widget(&self, instance_id: &str, player_id: &str) -> bool {
+        self.find_widget(instance_id)
+            .is_some_and(|widget| widget.owner_id.as_deref().is_none_or(|owner| owner == player_id))
+    }
+
+    /// False only for a custom die someone else owns, so callers can refuse acting on it while
+    /// leaving every other kind of widget to their usual rules.
+    pub fn may_control_if_custom_die(&self, instance_id: &str, player_id: &str) -> bool {
+        match self.find_widget(instance_id) {
+            Some(widget) if widget.kind == BoardWidgetKind::CustomDie => {
+                self.may_control_widget(instance_id, player_id)
+            }
+            _ => true,
+        }
+    }
+
     pub fn definition(&self, definition_id: &str) -> Option<&CardDefinition> {
         self.game.card_by_id(definition_id)
     }
@@ -1020,10 +1037,14 @@ impl Session {
         self.notify();
     }
 
-    /// Rolls each listed custom die, logging each result.
+    /// Rolls each listed custom die the player may control, logging each result. Dice another
+    /// player owns are skipped.
     pub fn roll_custom_dice(&mut self, instance_ids: &[&str], acting_player_id: &str) {
         let mut faces = Vec::new();
         for &instance_id in instance_ids {
+            if !self.may_control_widget(instance_id, acting_player_id) {
+                continue;
+            }
             let Some(die) = self.custom_die_of(instance_id) else { continue };
             let face = self.environment.random.random_from_one_to(die.sides as usize) as u32;
             let description = self.describe_custom_die_face(&die, face);
@@ -1037,8 +1058,11 @@ impl Session {
         self.notify();
     }
 
-    /// Turns a custom die to a chosen face without rolling it.
+    /// Turns a custom die to a chosen face without rolling it. Refused for another player's die.
     pub fn set_custom_die_face(&mut self, instance_id: &str, face: u32, acting_player_id: &str) {
+        if !self.may_control_widget(instance_id, acting_player_id) {
+            return;
+        }
         let Some(die) = self.custom_die_of(instance_id) else { return };
         if !(1..=die.sides).contains(&face) {
             return;
@@ -1046,6 +1070,25 @@ impl Session {
         let description = self.describe_custom_die_face(&die, face);
         self.log(acting_player_id, &format!("turned {} to {description}.", die.name));
         self.state = actions::set_custom_die_faces(&self.state, &[(instance_id.to_string(), face)], false);
+        self.notify();
+    }
+
+    /// Gives a custom die to a player or (with `None`) releases it so anyone may use it. Only its
+    /// owner, or anyone for a released die, may do this; a new owner must be a player at the table.
+    pub fn give_custom_die(&mut self, instance_id: &str, new_owner_id: Option<&str>, acting_player_id: &str) {
+        if !self.may_control_widget(instance_id, acting_player_id)
+            || new_owner_id.is_some_and(|owner| self.state.player_by_id(owner).is_none())
+        {
+            return;
+        }
+        let Some(die) = self.custom_die_of(instance_id) else { return };
+        self.state = actions::give_custom_die(&self.state, instance_id, new_owner_id);
+        let message = match new_owner_id {
+            Some(owner) if owner == acting_player_id => format!("took the {} die.", die.name),
+            Some(owner) => format!("gave the {} die to {}.", die.name, self.player_name(owner)),
+            None => format!("released the {} die to the table.", die.name),
+        };
+        self.log(acting_player_id, &message);
         self.notify();
     }
 

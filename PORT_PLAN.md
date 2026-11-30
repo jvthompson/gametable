@@ -740,6 +740,13 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     Selected, Turn to Face and Size. Space over a die (on the table or in the Dice Library) shows a big preview,
     turned a little to the side, with its name and current face in words. Requests `requestCreateCustomDie`, `requestRollCustomDice`,
     `requestSetCustomDieFace`; the host rolls (same faces for everyone) and logs "Ann rolled Luke: 2 Sword."
+  - **Ownership** (2026-11-30): a die belongs to whoever puts it down (`ownerId` = `creatorId`). Only its owner
+    rolls, turns, moves, resizes, attaches or deletes it; the host checks this in `Session` (roll, turn, give) and
+    `HostEngine` (move, size, delete by the current owner), and `apply_as_host` for the host's own actions. Others'
+    dice aren't interactable (Space still previews them; a right-click gets the table menu). Like cards, the die
+    menu has "Give to <player>" and "Remove Ownership" (both confirmed first), and a released die offers "Take
+    Ownership"; request `requestGiveCustomDie` (`newOwnerId` or null). A die is drawn in its owner's colour, or its
+    creator's once released. Dice saved before this have no owner, so anyone may use them.
   - **Animation:** a rise in `rollCount` throws the die across every player's screen (lands on its face, then flies
     back to its table spot and size). Rolls from before a player arrived don't animate.
   - Face text is laid out 1, 2, 4 or 8 times bigger and shrunk back (`face_art::text_detail`), so numbers on big
@@ -1327,3 +1334,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-11-29: Released `v0.5.0+52` (die face `X` amounts and `^` costs, the Star Wars Destiny gamedef generator,
   the card Dice search). The live server was redeployed first, since the host reads die faces for roll log lines
   (dry run: all 13 games loaded, no errors; backup `~/backups/20261130-050714`).
+- 2026-11-30: Custom dice ownership (see "Beyond the port"): dice belong to whoever spawns them; only the owner
+  rolls, turns, moves, resizes or deletes them; Give to / Remove Ownership / Take Ownership like cards. Tests:
+  `gametable-core/tests/custom_dice_ownership.rs` (host requests) and
+  `another_players_dice_cannot_be_used_until_given_to_them` (table UI). Needs a server redeploy; not yet released
+  or tried with two clients.

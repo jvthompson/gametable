@@ -123,6 +123,12 @@ pub enum MenuAction {
         widget_id: String,
         face: u32,
     },
+    /// Gives a custom die to a player (yourself to take a released one), or releases it with
+    /// `None`. Giving it away or releasing it asks first.
+    GiveDie {
+        widget_id: String,
+        new_owner_id: Option<String>,
+    },
     OpenDiceLibrary,
 }
 
@@ -180,6 +186,13 @@ pub enum TableDialog {
     Controls,
     ConfirmGive {
         instance_ids: Vec<String>,
+        new_owner_id: Option<String>,
+        title: String,
+        message: String,
+        confirm: String,
+    },
+    ConfirmGiveDie {
+        widget_id: String,
         new_owner_id: Option<String>,
         title: String,
         message: String,
@@ -502,7 +515,31 @@ impl TableScreen {
             items.push(MenuItem::submenu("Turn to Face", faces));
         }
         items.push(MenuItem::submenu("Size", self.token_size_menu(widget)));
+        items.extend(self.die_ownership_menu_items(widget));
         items.push(MenuItem::new("Delete", MenuAction::DeleteWidget(id)));
+        items
+    }
+
+    /// Like a card's: "Give to <player>" for each other connected player and "Remove Ownership"
+    /// on your own die; "Take Ownership" on a released one.
+    fn die_ownership_menu_items(&self, widget: &BoardWidgetInstance) -> Vec<MenuItem<MenuAction>> {
+        let acting = self.acting_player_id.as_str();
+        let id = widget.instance_id.clone();
+        if widget.owner_id.is_none() {
+            let take = MenuAction::GiveDie { widget_id: id, new_owner_id: Some(acting.to_string()) };
+            return vec![MenuItem::new("Take Ownership", take)];
+        }
+        let mut items: Vec<MenuItem<MenuAction>> = self
+            .state
+            .players
+            .iter()
+            .filter(|player| player.id != acting && player.connected)
+            .map(|player| {
+                let give = MenuAction::GiveDie { widget_id: id.clone(), new_owner_id: Some(player.id.clone()) };
+                MenuItem::new(format!("Give to {}", player.name), give)
+            })
+            .collect();
+        items.push(MenuItem::new("Remove Ownership", MenuAction::GiveDie { widget_id: id, new_owner_id: None }));
         items
     }
 
@@ -693,6 +730,13 @@ impl TableScreen {
             MenuAction::SetDieFace { widget_id, face } => {
                 self.perform(TableAction::SetCustomDieFace { instance_id: widget_id, face })
             }
+            MenuAction::GiveDie { widget_id, new_owner_id } => {
+                if new_owner_id.as_deref() == Some(self.acting_player_id.as_str()) {
+                    self.perform(TableAction::GiveCustomDie { instance_id: widget_id, new_owner_id });
+                } else {
+                    self.confirm_give_die(widget_id, new_owner_id);
+                }
+            }
             MenuAction::PassTurn(player_id) => self.perform(TableAction::SetCurrentPlayer { player_id }),
             MenuAction::CounterStep { widget_id, value } => {
                 self.perform(TableAction::SetWidgetValue { instance_id: widget_id, value })
@@ -771,6 +815,28 @@ impl TableScreen {
             ),
         };
         self.dialog = Some(TableDialog::ConfirmGive { instance_ids, new_owner_id, title, message, confirm });
+    }
+
+    /// Confirms before a die leaves your ownership.
+    fn confirm_give_die(&mut self, widget_id: String, new_owner_id: Option<String>) {
+        let die_name = self
+            .state
+            .widget_by_id(&widget_id)
+            .and_then(|widget| widget.custom_die_id.as_deref())
+            .and_then(|die_id| self.game.custom_dice.iter().find(|die| die.id == die_id))
+            .map_or_else(|| "this die".to_string(), |die| format!("the \"{}\" die", die.name));
+        let (title, message, confirm) = match &new_owner_id {
+            Some(owner) => {
+                let name = self.player_by_id(owner).map_or("that player".to_string(), |player| player.name.clone());
+                ("Give Die".to_string(), format!("Give {die_name} to {name}?"), "Give".to_string())
+            }
+            None => (
+                "Remove Ownership".to_string(),
+                format!("Remove your ownership of {die_name}? Any player will be able to roll, turn and move it."),
+                "Remove".to_string(),
+            ),
+        };
+        self.dialog = Some(TableDialog::ConfirmGiveDie { widget_id, new_owner_id, title, message, confirm });
     }
 
     /// The deck store to use: the table's own, or the local deck library.
@@ -1214,6 +1280,18 @@ impl TableScreen {
                         for instance_id in instance_ids {
                             self.perform(TableAction::GiveCard { instance_id, new_owner_id: new_owner_id.clone() });
                         }
+                        None
+                    }
+                    ConfirmResponse::Cancelled => None,
+                }
+            }
+            TableDialog::ConfirmGiveDie { widget_id, new_owner_id, title, message, confirm } => {
+                match frame.confirm_dialog("table:confirmgivedie", &title, &message, &confirm, false) {
+                    ConfirmResponse::Open => {
+                        Some(TableDialog::ConfirmGiveDie { widget_id, new_owner_id, title, message, confirm })
+                    }
+                    ConfirmResponse::Confirmed => {
+                        self.perform(TableAction::GiveCustomDie { instance_id: widget_id, new_owner_id });
                         None
                     }
                     ConfirmResponse::Cancelled => None,

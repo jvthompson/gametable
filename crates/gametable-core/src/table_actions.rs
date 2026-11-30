@@ -599,7 +599,23 @@ pub fn create_custom_die(
     widget.custom_die_id = Some(custom_die_id.to_string());
     widget.value = 1.0;
     widget.creator_id = creator_id.map(str::to_string);
+    // Whoever puts a die down owns it: only they roll, turn, move or remove it until they give it
+    // away or release it.
+    widget.owner_id = creator_id.map(str::to_string);
     append_widget(state, widget)
+}
+
+/// Gives a custom die to a player, or releases it to everyone when `new_owner_id` is `None`.
+pub fn give_custom_die(state: &TableState, instance_id: &str, new_owner_id: Option<&str>) -> TableState {
+    let mut next = bumped(state);
+    for widget in next
+        .widgets_mut()
+        .iter_mut()
+        .filter(|widget| widget.instance_id == instance_id && widget.kind == BoardWidgetKind::CustomDie)
+    {
+        widget.owner_id = new_owner_id.map(str::to_string);
+    }
+    next
 }
 
 /// Turns each listed custom die to its face (1-based). With `rolled`, each counts as a new roll,
