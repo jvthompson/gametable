@@ -511,6 +511,20 @@ impl SettingsTab {
         game.uses_tokens = value;
         row_y += toggle_height + GAP;
         let (value, toggle_height) = frame.toggle_row(
+            "gs:usescustomdice",
+            "Uses Custom Dice",
+            Some(
+                "Custom dice show amounts of your own glyphs (swords, coins, shields...) on their faces, as in                  Star Wars Destiny or Dice Masters. Turn this on to define them on the Custom Dice tab.",
+            ),
+            column_x,
+            row_y,
+            column_width,
+            game.uses_custom_dice,
+            false,
+        );
+        game.uses_custom_dice = value;
+        row_y += toggle_height + GAP;
+        let (value, toggle_height) = frame.toggle_row(
             "gs:sameorient",
             "Same Table Orientation For Everyone",
             Some(

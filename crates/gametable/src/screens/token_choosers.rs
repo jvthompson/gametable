@@ -189,6 +189,8 @@ enum ChooserMode {
 pub struct TokenChooser {
     folder_path: Option<String>,
     mode: ChooserMode,
+    /// Replaces the dialog's title (e.g. "Choose Glyph Image").
+    title: Option<&'static str>,
 }
 
 impl TokenChooser {
@@ -201,6 +203,7 @@ impl TokenChooser {
         TokenChooser {
             folder_path: game.folder_path.clone(),
             mode: ChooserMode::GameTokens { entries, types: game.token_types(), selected_type: "all".to_string() },
+            title: None,
         }
     }
 
@@ -209,15 +212,21 @@ impl TokenChooser {
         TokenChooser {
             folder_path,
             mode: ChooserMode::Folder { root_name: root_name.to_string(), sub_path: String::new(), add_picker: None },
+            title: None,
         }
+    }
+
+    /// The same chooser with its own dialog title.
+    pub fn with_title(self, title: &'static str) -> TokenChooser {
+        TokenChooser { title: Some(title), ..self }
     }
 
     pub fn show(&mut self, frame: &mut Frame) -> ChooserResponse {
         let actions = [DialogAction::text("Cancel")];
-        let title = match self.mode {
+        let title = self.title.unwrap_or(match self.mode {
             ChooserMode::GameTokens { .. } => "Choose Token",
             ChooserMode::Folder { .. } => "Choose Token Image",
-        };
+        });
         let width = COLUMNS as f32 * TILE + (COLUMNS as f32 - 1.0) * GAP + 48.0;
         let spec = DialogSpec { title: Some(title), width, actions: &actions, ..DialogSpec::default() };
         let folder_path = self.folder_path.clone();

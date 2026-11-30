@@ -13,6 +13,7 @@ pub mod card_art_job;
 pub mod card_view_tab;
 pub mod common;
 pub mod convert_to_webp_dialog;
+pub mod custom_dice_tab;
 pub mod dialogs;
 pub mod extra_data_suggestion_dialogs;
 pub mod game_board_tab;
@@ -58,6 +59,7 @@ use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions};
 use self::card_view_tab::CardViewTab;
 use self::common::StableKeys;
 use self::convert_to_webp_dialog::apply_webp_conversion;
+use self::custom_dice_tab::CustomDiceTab;
 use self::dialogs::ToolDialog;
 use self::game_board_tab::GameBoardTab;
 use self::save_to_zip_dialog::SaveToZipFlow;
@@ -213,6 +215,7 @@ pub struct GameDefinitionEditor {
     sets_tab: SetsTab,
     cards_tab: CardViewTab,
     tokens_tab: Option<TokensTab>,
+    custom_dice_tab: Option<CustomDiceTab>,
     scenario_tab: Option<ScenarioTab>,
     rulebook: RulebookViewer,
     new_game: Option<NewGameDialog>,
@@ -248,6 +251,7 @@ impl GameDefinitionEditor {
             zones_tab: ZonesTab::default(),
             sets_tab: SetsTab::default(),
             tokens_tab: None,
+            custom_dice_tab: None,
             scenario_tab: None,
             new_game: None,
             open_picker: None,
@@ -355,6 +359,9 @@ impl GameDefinitionEditor {
         let mut labels = TAB_LABELS.to_vec();
         if self.model.game.uses_tokens {
             labels.push("Tokens");
+        }
+        if self.model.game.uses_custom_dice {
+            labels.push("Custom Dice");
         }
         if self.model.game.has_scenarios {
             labels.push("Scenarios");
@@ -595,6 +602,14 @@ impl Screen for GameDefinitionEditor {
             "Game Boards" => self.game_board_tab.draw(frame, model, x, body_y, width, body_height),
             "Zones" => self.zones_tab.draw(frame, model, x, body_y, width, body_height),
             "Sets" => self.sets_tab.draw(frame, model, x, body_y, width, body_height),
+            "Custom Dice" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).draw(
+                frame,
+                model,
+                x,
+                body_y,
+                width,
+                body_height,
+            ),
             "Tokens" => {
                 self.tokens_tab.get_or_insert_with(TokensTab::default).draw(frame, model, x, body_y, width, body_height)
             }
