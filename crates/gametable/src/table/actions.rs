@@ -181,6 +181,22 @@ pub enum TableAction {
     DrawBagToken {
         instance_id: String,
     },
+    /// Puts one of the game's custom dice on the table, attached to a card when given.
+    CreateCustomDie {
+        instance_id: String,
+        custom_die_id: String,
+        x: f64,
+        y: f64,
+        attach_to_card_id: Option<String>,
+    },
+    RollCustomDice {
+        instance_ids: Vec<String>,
+    },
+    /// Turns a custom die to a face (1-based) without rolling.
+    SetCustomDieFace {
+        instance_id: String,
+        face: u32,
+    },
     ReturnBagToken {
         instance_id: String,
         slot_id: String,
@@ -433,6 +449,24 @@ pub fn request_message(action: &TableAction) -> (&'static str, JsonValue) {
         TableAction::DrawBagToken { instance_id } => {
             (requests::DRAW_BAG_TOKEN, object().with("instanceId", instance_id.as_str()))
         }
+        TableAction::CreateCustomDie { instance_id, custom_die_id, x, y, attach_to_card_id } => {
+            let mut payload = object()
+                .with("instanceId", instance_id.as_str())
+                .with("customDieId", custom_die_id.as_str())
+                .with("x", *x)
+                .with("y", *y);
+            if let Some(card_id) = attach_to_card_id {
+                payload.insert("cardId", card_id.as_str());
+            }
+            (requests::CREATE_CUSTOM_DIE, payload)
+        }
+        TableAction::RollCustomDice { instance_ids } => {
+            let ids: Vec<JsonValue> = instance_ids.iter().map(|id| JsonValue::from(id.as_str())).collect();
+            (requests::ROLL_CUSTOM_DICE, object().with("instanceIds", JsonValue::Array(ids)))
+        }
+        TableAction::SetCustomDieFace { instance_id, face } => {
+            (requests::SET_CUSTOM_DIE_FACE, object().with("instanceId", instance_id.as_str()).with("face", *face))
+        }
         TableAction::ReturnBagToken { instance_id, slot_id } => (
             requests::RETURN_BAG_TOKEN,
             object().with("instanceId", instance_id.as_str()).with("slotId", slot_id.as_str()),
@@ -657,6 +691,14 @@ pub fn apply_as_host(session: &mut Session, action: TableAction) {
         TableAction::DrawBagToken { instance_id } => {
             let _ = session.draw_bag_token(&instance_id, acting);
         }
+        TableAction::CreateCustomDie { instance_id, custom_die_id, x, y, attach_to_card_id } => {
+            session.create_custom_die(&instance_id, &custom_die_id, x, y, acting, attach_to_card_id.as_deref())
+        }
+        TableAction::RollCustomDice { instance_ids } => {
+            let ids: Vec<&str> = instance_ids.iter().map(String::as_str).collect();
+            session.roll_custom_dice(&ids, acting);
+        }
+        TableAction::SetCustomDieFace { instance_id, face } => session.set_custom_die_face(&instance_id, face, acting),
         TableAction::ReturnBagToken { instance_id, slot_id } => {
             let _ = session.return_bag_token(&instance_id, &slot_id, acting);
         }

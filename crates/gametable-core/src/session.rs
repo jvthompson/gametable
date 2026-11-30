@@ -18,8 +18,8 @@ use std::fmt;
 use crate::deck_widget_zones::{is_deck_widget_zone_id, parse_deck_widget_zone_id};
 use crate::models::{
     BOARD_WIDGET_COUNTER_MAXIMUM, BOARD_WIDGET_COUNTER_MINIMUM, BoardCarry, BoardKind, BoardWidgetInstance,
-    BoardWidgetKind, BoardZonePosition, CardDefinition, CardInstance, CardZone, DeckConfig, DeckEntry, GameDefinition,
-    LogEntry, MAIN_DECK_SUBDECK_NAME, MovedBoard, PlayerInfo, PlayerRole, SearchTargetType, TableState,
+    BoardWidgetKind, BoardZonePosition, CardDefinition, CardInstance, CardZone, CustomDie, DeckConfig, DeckEntry,
+    GameDefinition, LogEntry, MAIN_DECK_SUBDECK_NAME, MovedBoard, PlayerInfo, PlayerRole, SearchTargetType, TableState,
     WidgetSizeOverride, ZoneDefinition, ZoneKind, ZoneWidgetKind, build_standard_deck_cards,
     replace_board_zone_positions,
 };
@@ -999,6 +999,71 @@ impl Session {
         Ok(())
     }
 
+    /// Puts one of the game's custom dice on the table, attached to `attach_to_card_id` when given
+    /// (Spawn Dice puts a card's dice just below it).
+    pub fn create_custom_die(
+        &mut self,
+        instance_id: &str,
+        custom_die_id: &str,
+        x: f64,
+        y: f64,
+        acting_player_id: &str,
+        attach_to_card_id: Option<&str>,
+    ) {
+        if !self.game.custom_dice.iter().any(|die| die.id == custom_die_id) || self.find_widget(instance_id).is_some() {
+            return;
+        }
+        self.state = actions::create_custom_die(&self.state, instance_id, custom_die_id, x, y, Some(acting_player_id));
+        if let Some(card_id) = attach_to_card_id {
+            self.state = actions::attach_widget_to_card(&self.state, instance_id, card_id, x, y);
+        }
+        self.notify();
+    }
+
+    /// Rolls each listed custom die, logging each result.
+    pub fn roll_custom_dice(&mut self, instance_ids: &[&str], acting_player_id: &str) {
+        let mut faces = Vec::new();
+        for &instance_id in instance_ids {
+            let Some(die) = self.custom_die_of(instance_id) else { continue };
+            let face = self.environment.random.random_from_one_to(die.sides as usize) as u32;
+            let description = self.describe_custom_die_face(&die, face);
+            self.log(acting_player_id, &format!("rolled {}: {description}.", die.name));
+            faces.push((instance_id.to_string(), face));
+        }
+        if faces.is_empty() {
+            return;
+        }
+        self.state = actions::set_custom_die_faces(&self.state, &faces, true);
+        self.notify();
+    }
+
+    /// Turns a custom die to a chosen face without rolling it.
+    pub fn set_custom_die_face(&mut self, instance_id: &str, face: u32, acting_player_id: &str) {
+        let Some(die) = self.custom_die_of(instance_id) else { return };
+        if !(1..=die.sides).contains(&face) {
+            return;
+        }
+        let description = self.describe_custom_die_face(&die, face);
+        self.log(acting_player_id, &format!("turned {} to {description}.", die.name));
+        self.state = actions::set_custom_die_faces(&self.state, &[(instance_id.to_string(), face)], false);
+        self.notify();
+    }
+
+    /// The game's definition of the custom die on the table with this instance id.
+    fn custom_die_of(&self, instance_id: &str) -> Option<CustomDie> {
+        let widget = self.find_widget(instance_id).filter(|widget| widget.kind == BoardWidgetKind::CustomDie)?;
+        let die_id = widget.custom_die_id.as_deref()?;
+        self.game.custom_dice.iter().find(|die| die.id == die_id).cloned()
+    }
+
+    /// A face in words for the log, e.g. "2 Sword + 1 Coin".
+    fn describe_custom_die_face(&self, die: &CustomDie, face: u32) -> String {
+        die.faces(&self.game.custom_glyphs)
+            .ok()
+            .and_then(|faces| faces.get(face as usize - 1).map(|content| content.describe(&self.game.custom_glyphs)))
+            .unwrap_or_else(|| format!("face {face}"))
+    }
+
     /// Resolves a revealed token: back into the bag when the bag is returnable, otherwise gone.
     pub fn return_bag_token(&mut self, instance_id: &str, slot_id: &str, acting_player_id: &str) -> SessionResult {
         let Some(bag) = self.find_widget(instance_id).cloned() else { return Ok(()) };
@@ -1091,6 +1156,7 @@ impl Session {
         let kind_label = match widget_kind {
             Some(BoardWidgetKind::SimpleCounter) => "a counter",
             Some(BoardWidgetKind::Token) => "a token",
+            Some(BoardWidgetKind::CustomDie) => "a die",
             _ => "a widget",
         };
         let name = self.visible_title(card.as_ref())?;

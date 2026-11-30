@@ -1,0 +1,282 @@
+//! Custom dice on the table (a GameTable addition): drawing each die showing its face, the dice a
+//! card comes with (Spawn Dice), and rolling.
+//!
+//! A custom die is a `customDie` widget: its face is the widget's `value` (1-based), its
+//! `roll_count` rises with every roll so every player can show the throw.
+
+use std::rc::Rc;
+
+use gametable_core::models::{
+    BoardWidgetInstance, BoardWidgetKind, CardInstance, CustomDie, CustomDieColor, CustomGlyph,
+};
+use gametable_core::uuid::new_v4_uuid;
+
+use crate::app::Frame;
+use crate::graphics::draw_list::Color;
+use crate::table::actions::TableAction;
+use crate::table::card_render::CARD_HEIGHT;
+use crate::table::dice::face_art::{CustomDieArt, FaceArt};
+use crate::table::dice::render::{draw_die, draw_shadow};
+use crate::table::dice::shapes::DieShape;
+use crate::table::dice::tray::{DiePose, rotation_showing_face};
+use crate::table::input::{DragSource, DragSourceKind};
+use crate::table::screen::TableScreen;
+use crate::table::view::CUSTOM_DIE_SIZE;
+use crate::ui::components::argb_color;
+use crate::ui::context::RegionOptions;
+use crate::ui::draw::TextOptions;
+
+/// A die whose player colour can't be found (a spectator's) is ivory.
+pub const UNSEATED_DIE_COLOR: Color = Color::rgba(0.95, 0.93, 0.86, 1.0);
+
+/// How one of the game's dice is drawn, worked out once per die.
+#[derive(Debug, Clone)]
+pub struct CustomDieLook {
+    /// The definition this was built from, to notice when the game changes.
+    pub source: CustomDie,
+    pub glyphs: Vec<CustomGlyph>,
+    pub shape: DieShape,
+    pub art: CustomDieArt,
+}
+
+impl CustomDieLook {
+    pub fn fixed_color(&self) -> Option<Color> {
+        match self.source.color {
+            CustomDieColor::Fixed(color) => Some(argb_color(color)),
+            CustomDieColor::PlayerColor => None,
+        }
+    }
+}
+
+impl TableScreen {
+    /// How the game's die `custom_die_id` is drawn; `None` for an unknown die or one whose faces
+    /// can't be read.
+    pub(super) fn custom_die_look(&self, custom_die_id: &str) -> Option<Rc<CustomDieLook>> {
+        let die = self.game.custom_dice.iter().find(|die| die.id == custom_die_id)?;
+        if let Some(look) = self.custom_die_looks.borrow().get(custom_die_id)
+            && look.source == *die
+            && look.glyphs == self.game.custom_glyphs
+        {
+            return Some(look.clone());
+        }
+        let shape = DieShape::for_sides(die.sides)?;
+        let art = CustomDieArt::new(die, &self.game.custom_glyphs, self.game.folder_path.as_deref())?;
+        let look = Rc::new(CustomDieLook { source: die.clone(), glyphs: self.game.custom_glyphs.clone(), shape, art });
+        self.custom_die_looks.borrow_mut().insert(custom_die_id.to_string(), look.clone());
+        Some(look)
+    }
+
+    /// The die's colour: its fixed colour, else the seat colour of whoever put it on the table.
+    pub(super) fn custom_die_color(&self, look: &CustomDieLook, widget: &BoardWidgetInstance) -> Color {
+        look.fixed_color().unwrap_or_else(|| {
+            widget
+                .creator_id
+                .as_deref()
+                .and_then(|creator| self.player_by_id(creator))
+                .map_or(UNSEATED_DIE_COLOR, |player| argb_color(player.color))
+        })
+    }
+
+    /// A custom die resting on the table at `center`, `size` pixels corner to corner, showing its
+    /// current face.
+    pub(super) fn draw_custom_die_at_rest(
+        &self,
+        frame: &mut Frame,
+        widget: &BoardWidgetInstance,
+        center: (f32, f32),
+        size: f32,
+        alpha: f32,
+    ) {
+        let Some(look) = widget.custom_die_id.as_deref().and_then(|die_id| self.custom_die_look(die_id)) else {
+            // An unknown die (the game changed under a saved table): a plain marker.
+            frame.circle(
+                crate::graphics::tessellation::DrawMode::Fill,
+                center.0,
+                center.1,
+                size / 2.0,
+                UNSEATED_DIE_COLOR,
+            );
+            return;
+        };
+        let color = self.custom_die_color(&look, widget);
+        let face = (widget.value.round() as u32).clamp(1, look.shape.sides);
+        let pose = DiePose {
+            ground_x: center.0,
+            ground_y: center.1,
+            height: 0.0,
+            rotation: rotation_showing_face(&look.shape, face, 0.0),
+        };
+        let radius = size / 2.0;
+        draw_shadow(frame, &pose, radius, alpha);
+        draw_die(frame, &look.shape, &pose, radius, color, alpha, FaceArt::Custom(&look.art));
+    }
+
+    /// The Dice Library: every die in the game, dragged onto the table to place one.
+    pub(super) fn draw_dice_library(&mut self, frame: &mut Frame) {
+        let (screen_width, screen_height) = frame.ui.screen_size();
+        let panel_width = 900f32.min(screen_width - 40.0);
+        let panel_height = 600f32.min(screen_height - frame.ui.content_top - 40.0);
+        frame.theme.force_dark = true;
+        let dice: Vec<CustomDie> = self.game.custom_dice.clone();
+        let trailing = format!("{} {}", dice.len(), if dice.len() == 1 { "die" } else { "dice" });
+        let (content, close) =
+            self.table_panel(frame, "diceLibrary", panel_width, panel_height, "Dice Library", Some(&trailing));
+        if close {
+            self.dice_library_open = false;
+        }
+        let (x, y, width, height) = (content.x, content.y, content.width, content.height);
+        let tile = 110.0;
+        let gap = 12.0;
+        let columns = (((width - 24.0 + gap) / (tile + gap)).floor() as usize).max(1);
+        let tile_width = (width - 24.0 - (columns as f32 - 1.0) * gap) / columns as f32;
+        let name_height = 32.0;
+        let offset = frame.begin_scroll("diceLibrary:grid", x, y, width, height);
+        let local_color =
+            self.player_by_id(&self.acting_player_id).map_or(UNSEATED_DIE_COLOR, |player| argb_color(player.color));
+        for (index, die) in dice.iter().enumerate() {
+            let (column, row) = (index % columns, index / columns);
+            let tile_x = x + 12.0 + column as f32 * (tile_width + gap);
+            let tile_y = y + 12.0 + row as f32 * (tile + name_height + gap) - offset;
+            if tile_y + tile + name_height <= y || tile_y >= y + height {
+                continue;
+            }
+            let (center_x, center_y) = (tile_x + tile_width / 2.0, tile_y + tile / 2.0);
+            let region = frame.ui.region(
+                &format!("diceLibrary:{}", die.id),
+                tile_x,
+                tile_y,
+                tile_width,
+                tile,
+                RegionOptions::hand(),
+            );
+            if let Some(look) = self.custom_die_look(&die.id) {
+                let color = look.fixed_color().unwrap_or(local_color);
+                let pose = DiePose {
+                    ground_x: center_x,
+                    ground_y: center_y,
+                    height: 0.0,
+                    rotation: rotation_showing_face(&look.shape, 1, 0.0),
+                };
+                draw_die(frame, &look.shape, &pose, tile * 0.36, color, 1.0, FaceArt::Custom(&look.art));
+            } else {
+                let options =
+                    TextOptions::new().width(tile_width).centered().middle_of(tile).size(11.0).color(Color::WHITE);
+                frame.text("Faces need fixing in the editor", tile_x, tile_y, options);
+            }
+            let label = format!("{} (d{})", if die.name.is_empty() { "Die" } else { die.name.as_str() }, die.sides);
+            let options = TextOptions::new().width(tile_width).centered().size(11.0).max_lines(2).color(Color::WHITE);
+            frame.text(&label, tile_x, tile_y + tile + 2.0, options);
+            if region.pressed {
+                let (mouse_x, mouse_y) = frame.ui.mouse();
+                let kind = DragSourceKind::NewCustomDie { custom_die_id: die.id.clone() };
+                self.press_source(DragSource::new(kind, (center_x, center_y), 1.0), mouse_x, mouse_y);
+            }
+        }
+        let rows = dice.len().div_ceil(columns) as f32;
+        frame.end_scroll(
+            "diceLibrary:grid",
+            24.0 + rows * (tile + name_height + gap) - gap,
+            &crate::ui::widgets::ScrollbarStyle::default(),
+        );
+        frame.theme.force_dark = false;
+    }
+
+    /// A custom die being dragged (from the library or the table), drawn showing `face`.
+    pub(super) fn draw_dragged_custom_die(
+        &self,
+        frame: &mut Frame,
+        custom_die_id: &str,
+        face: u32,
+        creator_id: Option<&str>,
+        center: (f32, f32),
+        size: f32,
+    ) {
+        let widget = BoardWidgetInstance {
+            custom_die_id: Some(custom_die_id.to_string()),
+            value: f64::from(face),
+            creator_id: creator_id.map(str::to_string),
+            ..BoardWidgetInstance::new("dragged", BoardWidgetKind::CustomDie, 0.0, 0.0, 0)
+        };
+        self.draw_custom_die_at_rest(frame, &widget, center, size, 0.85);
+    }
+
+    /// The game's dice the card comes with, in order (a die listed twice comes twice).
+    pub(super) fn dice_for_card(&self, card: &CardInstance) -> Vec<CustomDie> {
+        let Some(definition) = self.game.card_by_id(&card.definition_id) else { return Vec::new() };
+        definition
+            .dice
+            .iter()
+            .filter_map(|die_id| self.game.custom_dice.iter().find(|die| die.id == *die_id).cloned())
+            .collect()
+    }
+
+    /// Puts the card's dice in a row just below it, each attached to the card so they move with it.
+    pub(super) fn spawn_dice_for_card(&mut self, card: &CardInstance) {
+        let dice = self.dice_for_card(card);
+        if dice.is_empty() {
+            return;
+        }
+        // Laid out in world pixels (as the local player sees the table), then turned back into
+        // table fractions.
+        let (card_x, card_y) = self.canonical_to_world(card.x, card.y);
+        let spacing = CUSTOM_DIE_SIZE * 1.15;
+        let row_width = spacing * (dice.len() as f32 - 1.0);
+        let row_y = card_y + CARD_HEIGHT / 2.0 + CUSTOM_DIE_SIZE * 0.75;
+        for (index, die) in dice.iter().enumerate() {
+            let (x, y) = self.world_to_canonical(card_x - row_width / 2.0 + spacing * index as f32, row_y);
+            self.perform(TableAction::CreateCustomDie {
+                instance_id: new_v4_uuid(),
+                custom_die_id: die.id.clone(),
+                x,
+                y,
+                attach_to_card_id: Some(card.instance_id.clone()),
+            });
+        }
+    }
+
+    /// Rolls these custom dice (ignoring anything else in the list).
+    pub(super) fn roll_custom_dice(&mut self, instance_ids: Vec<String>) {
+        let dice: Vec<String> = instance_ids
+            .into_iter()
+            .filter(|instance_id| {
+                self.state.widget_by_id(instance_id).is_some_and(|widget| widget.kind == BoardWidgetKind::CustomDie)
+            })
+            .collect();
+        if !dice.is_empty() {
+            self.perform(TableAction::RollCustomDice { instance_ids: dice });
+        }
+    }
+
+    /// R: rolls the selected custom dice, or the one under the pointer when none are selected.
+    pub(super) fn roll_selected_or_hovered_dice(&mut self, frame: &Frame) {
+        let selected = self.selected_custom_dice();
+        if !selected.is_empty() {
+            self.roll_custom_dice(selected);
+            return;
+        }
+        if let Some(hovered) = self.hovered_custom_die(frame) {
+            self.roll_custom_dice(vec![hovered]);
+        }
+    }
+
+    /// The custom die under the pointer, from last frame's hit items.
+    fn hovered_custom_die(&self, frame: &Frame) -> Option<String> {
+        let (mouse_x, mouse_y) = frame.ui.mouse();
+        self.top_item_at(mouse_x, mouse_y).and_then(|item| match &item.kind {
+            crate::table::view::ItemKind::Token { widget } if widget.kind == BoardWidgetKind::CustomDie => {
+                Some(widget.instance_id.clone())
+            }
+            _ => None,
+        })
+    }
+
+    /// The selected custom dice.
+    pub(super) fn selected_custom_dice(&self) -> Vec<String> {
+        self.state
+            .widgets()
+            .iter()
+            .filter(|widget| widget.kind == BoardWidgetKind::CustomDie && self.is_token_selected(&widget.instance_id))
+            .map(|widget| widget.instance_id.clone())
+            .collect()
+    }
+}

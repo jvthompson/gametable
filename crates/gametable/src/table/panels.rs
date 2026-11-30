@@ -22,6 +22,7 @@ use crate::table::dice::draw_dice_tray;
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::menus::TableDialog;
 use crate::table::screen::{ChatLine, PickupItem, QUICK_CHAT_FIELD_ID, TableEvent, TableScreen};
+use crate::table::view::CUSTOM_DIE_SIZE;
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
@@ -93,6 +94,9 @@ impl TableScreen {
                 width * scale,
                 1.0,
             ),
+            BoardWidgetKind::CustomDie => {
+                self.draw_custom_die_at_rest(frame, widget, (center_x, center_y), width * scale, 0.85)
+            }
             BoardWidgetKind::DeckBuilder => frame.fill_rect(
                 center_x - width * scale / 2.0,
                 center_y - height * scale / 2.0,
@@ -249,6 +253,11 @@ impl TableScreen {
             DragSourceKind::NewToken => {
                 self.draw_widget_face(frame, &TableScreen::default_widget(BoardWidgetKind::Token), at.0, at.1, scale)
             }
+            DragSourceKind::NewCustomDie { custom_die_id } => {
+                let size = CUSTOM_DIE_SIZE * scale;
+                let creator = self.acting_player_id.clone();
+                self.draw_dragged_custom_die(frame, custom_die_id, 1, Some(&creator), at, size)
+            }
             DragSourceKind::RevealedBagToken { image_path, .. } => {
                 let widget = BoardWidgetInstance {
                     image_path: Some(image_path.clone()),
@@ -261,7 +270,7 @@ impl TableScreen {
     }
 
     /// Opens the panel chrome; returns the content rect and whether close was asked for.
-    fn table_panel(
+    pub(super) fn table_panel(
         &self,
         frame: &mut Frame,
         id: &str,
@@ -1027,6 +1036,9 @@ impl TableScreen {
         }
         if self.token_picker_open {
             frame.overlay(|frame| self.draw_token_picker(frame));
+        }
+        if self.dice_library_open {
+            frame.overlay(|frame| self.draw_dice_library(frame));
         }
         if self.log_animation > 0.001 {
             frame.overlay(|frame| self.draw_log(frame));

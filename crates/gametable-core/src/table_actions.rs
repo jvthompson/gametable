@@ -585,6 +585,43 @@ pub fn create_widget(
     append_widget(state, widget)
 }
 
+/// Puts one of the game's custom dice on the table showing its first face.
+pub fn create_custom_die(
+    state: &TableState,
+    instance_id: &str,
+    custom_die_id: &str,
+    x: f64,
+    y: f64,
+    creator_id: Option<&str>,
+) -> TableState {
+    let z_index = front_z_index_for_widget_kind(state, Some(BoardWidgetKind::CustomDie));
+    let mut widget = BoardWidgetInstance::new(instance_id, BoardWidgetKind::CustomDie, x, y, z_index);
+    widget.custom_die_id = Some(custom_die_id.to_string());
+    widget.value = 1.0;
+    widget.creator_id = creator_id.map(str::to_string);
+    append_widget(state, widget)
+}
+
+/// Turns each listed custom die to its face (1-based). With `rolled`, each counts as a new roll,
+/// so every player sees it thrown.
+pub fn set_custom_die_faces(state: &TableState, faces: &[(String, u32)], rolled: bool) -> TableState {
+    let mut next = bumped(state);
+    for widget in next.widgets_mut().iter_mut().filter(|widget| widget.kind == BoardWidgetKind::CustomDie) {
+        if let Some((_, face)) = faces.iter().find(|(instance_id, _)| *instance_id == widget.instance_id) {
+            widget.value = f64::from(*face);
+            if rolled {
+                widget.roll_count += 1;
+            }
+        }
+    }
+    next
+}
+
+/// Custom dice can't be copied, recoloured, relabelled, turned or flipped.
+fn is_custom_die(state: &TableState, instance_id: &str) -> bool {
+    state.widget_by_id(instance_id).is_some_and(|widget| widget.kind == BoardWidgetKind::CustomDie)
+}
+
 /// Adds a fully specified widget (used when dealing docked counters); its z-index is assigned here.
 pub fn add_widget(state: &TableState, mut widget: BoardWidgetInstance) -> TableState {
     widget.z_index = next_widget_z_index(state);
@@ -696,6 +733,9 @@ pub fn set_widget_colors(
     background_color: crate::color::ArgbColor,
     text_color: crate::color::ArgbColor,
 ) -> TableState {
+    if is_custom_die(state, instance_id) {
+        return state.clone();
+    }
     bumped_with_each_widget_change(state, instance_id, |widget| {
         widget.background_color = background_color;
         widget.text_color = text_color;
@@ -709,6 +749,9 @@ pub fn set_widget_text(
     text: &str,
     text_color: crate::color::ArgbColor,
 ) -> TableState {
+    if is_custom_die(state, instance_id) {
+        return state.clone();
+    }
     bumped_with_each_widget_change(state, instance_id, |widget| {
         widget.text = text.to_string();
         widget.text_color = text_color;
@@ -722,6 +765,9 @@ pub fn set_widget_size(state: &TableState, instance_id: &str, size_override: Opt
 
 /// Rotates a free token and brings it to the front. `step` is in quarter turns.
 pub fn rotate_widget(state: &TableState, instance_id: &str, clockwise: bool, step: f64) -> TableState {
+    if is_custom_die(state, instance_id) {
+        return state.clone();
+    }
     let delta = if clockwise { step } else { -step };
     let kind = state.widget_by_id(instance_id).map(|widget| widget.kind);
     let front_z = front_z_index_for_widget_kind(state, kind);
@@ -733,6 +779,9 @@ pub fn rotate_widget(state: &TableState, instance_id: &str, clockwise: bool, ste
 
 /// Flips a free token and brings it to the front.
 pub fn flip_widget(state: &TableState, instance_id: &str) -> TableState {
+    if is_custom_die(state, instance_id) {
+        return state.clone();
+    }
     let kind = state.widget_by_id(instance_id).map(|widget| widget.kind);
     let front_z = front_z_index_for_widget_kind(state, kind);
     bumped_with_each_widget_change(state, instance_id, |widget| {
@@ -761,6 +810,9 @@ pub fn duplicate_widget(
     let Some(source) = state.widgets().iter().find(|widget| widget.instance_id == source_instance_id) else {
         return state.clone();
     };
+    if source.kind == BoardWidgetKind::CustomDie {
+        return state.clone();
+    }
     let z_index = front_z_index_for_widget_kind(state, Some(source.kind));
     let mut copy = BoardWidgetInstance::new(new_instance_id, source.kind, x, y, z_index);
     copy.value = source.value;

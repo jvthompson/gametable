@@ -509,6 +509,26 @@ impl HostEngine {
                     self.session.attach_widget_to_card(id, card_id, x, y, client_id)?;
                 }
             }
+            "requestCreateCustomDie" => {
+                if let (Some(id), Some(die_id), Some(x), Some(y)) =
+                    (p.text("instanceId"), p.text("customDieId"), p.number("x"), p.number("y"))
+                {
+                    let card_id =
+                        p.text("cardId").filter(|card_id| self.allowed_attach_target(Some(card_id), client_id));
+                    self.session.create_custom_die(id, die_id, x, y, client_id, card_id);
+                }
+            }
+            "requestRollCustomDice" => {
+                let ids = p.text_list("instanceIds");
+                self.session.roll_custom_dice(&ids, client_id);
+            }
+            "requestSetCustomDieFace" => {
+                if let (Some(id), Some(face)) = (p.text("instanceId"), p.whole_number("face"))
+                    && let Ok(face) = u32::try_from(face)
+                {
+                    self.session.set_custom_die_face(id, face, client_id);
+                }
+            }
             "requestDrawBagToken" => {
                 if self.allowed_widget(p.text("instanceId"), client_id)
                     && let Some(id) = p.text("instanceId")

@@ -58,12 +58,27 @@ pub enum DragSourceKind {
     Widget(BoardWidgetInstance),
     Token(BoardWidgetInstance),
     CardToken(BoardWidgetInstance),
-    RevealedBagToken { widget: BoardWidgetInstance, slot_id: String, image_path: String },
-    Library { definition_id: String },
-    ImageToken { image_file: String },
+    RevealedBagToken {
+        widget: BoardWidgetInstance,
+        slot_id: String,
+        image_path: String,
+    },
+    Library {
+        definition_id: String,
+    },
+    ImageToken {
+        image_file: String,
+    },
     NewToken,
     NewCardToken,
-    Selection { anchor_root_id: Option<String>, anchor_token_id: Option<String> },
+    /// One of the game's custom dice, from the Dice Library.
+    NewCustomDie {
+        custom_die_id: String,
+    },
+    Selection {
+        anchor_root_id: Option<String>,
+        anchor_token_id: Option<String>,
+    },
 }
 
 /// What a press that never became a drag does.
@@ -637,7 +652,8 @@ impl TableScreen {
             });
             return;
         }
-        let ctrl = frame.keyboard.ctrl();
+        // Custom dice can't be copied: Ctrl-dropping one just moves it.
+        let ctrl = frame.keyboard.ctrl() && kind != BoardWidgetKind::CustomDie;
         let (world_x, world_y) = self.screen_to_world(x, y);
         let target = self.find_attach_target(&HashSet::from([widget_id.to_string()]), world_x, world_y);
         let (width, height) = self.widget_size(kind);
@@ -700,6 +716,25 @@ impl TableScreen {
             x: fraction_x,
             y: fraction_y,
             image_path,
+        });
+    }
+
+    /// A die from the Dice Library dropped on the table (onto a card, it attaches to it).
+    fn handle_new_custom_die_drop(&mut self, custom_die_id: &str, x: f32, y: f32) {
+        if !self.is_over_table(x, y) {
+            return;
+        }
+        let (width, height) = self.widget_size(BoardWidgetKind::CustomDie);
+        let (fraction_x, fraction_y) = self.screen_to_canonical_clamped(x, y, (width / 2.0, height / 2.0));
+        let (world_x, world_y) = self.screen_to_world(x, y);
+        let attach_to_card_id =
+            self.find_attach_target(&HashSet::new(), world_x, world_y).map(|(card_id, _, _)| card_id);
+        self.perform(TableAction::CreateCustomDie {
+            instance_id: new_v4_uuid(),
+            custom_die_id: custom_die_id.to_string(),
+            x: fraction_x,
+            y: fraction_y,
+            attach_to_card_id,
         });
     }
 
@@ -885,6 +920,7 @@ impl TableScreen {
                 self.handle_new_widget_drop(BoardWidgetKind::ImageToken, Some(image_file.clone()), x, y)
             }
             DragSourceKind::NewToken => self.handle_new_widget_drop(BoardWidgetKind::Token, None, x, y),
+            DragSourceKind::NewCustomDie { custom_die_id } => self.handle_new_custom_die_drop(custom_die_id, x, y),
             DragSourceKind::NewCardToken => self.handle_new_widget_drop(BoardWidgetKind::CardToken, None, x, y),
             DragSourceKind::RevealedBagToken { widget, slot_id, image_path } => {
                 self.handle_revealed_bag_token_drop(frame, &widget.instance_id, slot_id, image_path, x, y)
@@ -906,7 +942,7 @@ impl TableScreen {
     // Presses
     // -----------------------------------------------------------------------
 
-    fn top_item_at(&self, x: f32, y: f32) -> Option<HitItem> {
+    pub(super) fn top_item_at(&self, x: f32, y: f32) -> Option<HitItem> {
         self.previous_items.iter().rev().find(|item| item.hit(x, y)).cloned()
     }
 
@@ -1279,6 +1315,13 @@ impl TableScreen {
                     };
                     let value = widget.value + if right_side { 1.0 } else { -1.0 };
                     self.perform(TableAction::SetWidgetValue { instance_id: widget.instance_id.clone(), value });
+                }
+                ItemKind::Token { widget }
+                    if widget.kind == BoardWidgetKind::CustomDie
+                        && frame.ui.click_count(1) >= 2
+                        && item.interactable =>
+                {
+                    self.roll_custom_dice(vec![widget.instance_id.clone()]);
                 }
                 kind if is_draggable(kind) => {
                     if let Some(mut source) = self.source_for(&item) {

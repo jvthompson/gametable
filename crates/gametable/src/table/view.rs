@@ -1444,6 +1444,21 @@ impl TableScreen {
                         HitItem::new(ItemKind::Token { widget: widget.clone() }, shape).interactable(interactable),
                     );
                 }
+                BoardWidgetKind::CustomDie => {
+                    self.draw_custom_die_at_rest(frame, &widget, (center_x, center_y), width * scale, alpha);
+                    if self.is_token_selected(&widget.instance_id) {
+                        let color = self.selection_color(frame);
+                        let list = frame.ui.list();
+                        list.set_color(Color { alpha, ..color });
+                        list.set_line_width(2.0);
+                        list.circle(DrawMode::Line, center_x, center_y, width * scale / 2.0 + 3.0, None);
+                        list.set_line_width(1.0);
+                    }
+                    let shape = HitShape::circle(center_x, center_y, (width * scale / 2.0).max(8.0));
+                    self.add_item(
+                        HitItem::new(ItemKind::Token { widget: widget.clone() }, shape).interactable(interactable),
+                    );
+                }
                 BoardWidgetKind::PackGenerator => {
                     self.pack_face(frame, &widget, x, y, width * scale, alpha);
                     self.add_item(

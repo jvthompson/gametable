@@ -4,6 +4,7 @@
 //! and dialogs in `menus.rs`, and the in-game panels (menu, log, chat, search, library, tokens) in
 //! `panels.rs`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -32,6 +33,7 @@ use crate::table::board_zones::{
     PlacedZone, ZoneOnTable, placed_zone_fraction, placed_zones_by_owner, scenario_zones_on_table,
 };
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH};
+use crate::table::custom_dice::CustomDieLook;
 use crate::table::dice::DiceTray;
 use crate::table::menus::{TableDialog, TableMenu};
 use crate::table::selection::half_extents;
@@ -286,6 +288,9 @@ pub struct TableScreen {
     pub(super) log_scroll_to_end: bool,
     pub(super) library_open: bool,
     pub(super) token_picker_open: bool,
+    pub(super) dice_library_open: bool,
+    /// How each of the game's custom dice is drawn, by die id (worked out when first needed).
+    pub(super) custom_die_looks: RefCell<HashMap<String, Rc<CustomDieLook>>>,
     pub(super) token_picker_type: String,
     pub(super) library: CardFilterState,
     pub(super) library_scenario: bool,
@@ -403,6 +408,8 @@ impl TableScreen {
             log_scroll_to_end: false,
             library_open: false,
             token_picker_open: false,
+            dice_library_open: false,
+            custom_die_looks: RefCell::new(HashMap::new()),
             token_picker_type: "all".to_string(),
             library,
             library_scenario: false,
@@ -514,6 +521,31 @@ impl TableScreen {
                 }
                 "rulebook" => self.rulebook.open_for_development(),
                 "loaddeck" => self.development_load_deck = true,
+                // One of each of the game's custom dice in a row across the middle of the table;
+                // `rolldice` then rolls them all.
+                "customdice" => {
+                    let dice = self.game.custom_dice.clone();
+                    for (index, die) in dice.iter().enumerate() {
+                        let x = 0.5 + (index as f64 - (dice.len() as f64 - 1.0) / 2.0) * 0.06;
+                        self.perform(TableAction::CreateCustomDie {
+                            instance_id: format!("development-die-{index}"),
+                            custom_die_id: die.id.clone(),
+                            x,
+                            y: 0.45,
+                            attach_to_card_id: None,
+                        });
+                    }
+                }
+                "rolldice" => {
+                    let all: Vec<String> = self
+                        .state
+                        .widgets()
+                        .iter()
+                        .filter(|widget| widget.kind == BoardWidgetKind::CustomDie)
+                        .map(|widget| widget.instance_id.clone())
+                        .collect();
+                    self.roll_custom_dice(all);
+                }
                 "chat" => {
                     self.chat_open = true;
                     self.chat_animation = 1.0;
@@ -834,11 +866,16 @@ impl TableScreen {
 
     /// A token that can be selected: yours and loose on the table.
     pub(super) fn is_selectable_token(&self, widget: Option<&BoardWidgetInstance>) -> bool {
-        widget.is_some_and(|widget| {
-            matches!(widget.kind, BoardWidgetKind::Token | BoardWidgetKind::ImageToken | BoardWidgetKind::CardToken)
-                && widget.zone_id.is_none()
-                && widget.attached_card_id.is_none()
-                && widget.owner_id.as_deref() == Some(self.acting_player_id.as_str())
+        widget.is_some_and(|widget| match widget.kind {
+            // Dice usually sit on their cards, and anyone may roll them, so any loose or attached
+            // die can be selected (to roll several at once).
+            BoardWidgetKind::CustomDie => widget.zone_id.is_none(),
+            BoardWidgetKind::Token | BoardWidgetKind::ImageToken | BoardWidgetKind::CardToken => {
+                widget.zone_id.is_none()
+                    && widget.attached_card_id.is_none()
+                    && widget.owner_id.as_deref() == Some(self.acting_player_id.as_str())
+            }
+            _ => false,
         })
     }
 
@@ -1629,6 +1666,7 @@ impl TableScreen {
             "f" => self.flip_hovered(),
             "z" => self.send_hovered_to_back(),
             "c" if self.is_chat_available() => self.chat_open = !self.chat_open,
+            "r" if !ctrl => self.roll_selected_or_hovered_dice(frame),
             "return" | "kpenter" if self.is_chat_available() => self.open_quick_chat(frame),
             _ => {
                 if self.toggle_view_keys(frame, key) {

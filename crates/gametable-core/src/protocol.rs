@@ -129,6 +129,9 @@ pub mod game_requests {
     pub const DUPLICATE_WIDGET: &str = "requestDuplicateWidget";
     pub const ATTACH_WIDGET_TO_CARD: &str = "requestAttachWidgetToCard";
     pub const DRAW_BAG_TOKEN: &str = "requestDrawBagToken";
+    pub const CREATE_CUSTOM_DIE: &str = "requestCreateCustomDie";
+    pub const ROLL_CUSTOM_DICE: &str = "requestRollCustomDice";
+    pub const SET_CUSTOM_DIE_FACE: &str = "requestSetCustomDieFace";
     pub const RETURN_BAG_TOKEN: &str = "requestReturnBagToken";
     pub const PLACE_BAG_TOKEN_ON_TABLE: &str = "requestPlaceBagTokenOnTable";
     pub const RESET_BAG: &str = "requestResetBag";

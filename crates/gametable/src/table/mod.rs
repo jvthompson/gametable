@@ -10,6 +10,7 @@
 //! - `board_layout`: which game boards are shown and where they sit on the table.
 //! - `board_zones`: which zones are placed on the boards in use, and where on them.
 //! - `board_handle`: moving and turning your own player boards during the game.
+//! - `custom_dice`: a game's custom dice on the table: drawing, Spawn Dice and rolling.
 //! - `dice`: the 3D dice and result banner `/roll` shows to every player.
 //! - `card_render`, `selection`, `card_pool_grid`: shared drawing and geometry helpers.
 
@@ -19,6 +20,7 @@ pub mod board_layout;
 pub mod board_zones;
 pub mod card_pool_grid;
 pub mod card_render;
+pub mod custom_dice;
 pub mod dice;
 pub mod input;
 pub mod menus;

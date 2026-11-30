@@ -272,6 +272,7 @@ pub fn icon_codepoint(name: &str) -> Option<char> {
         "rotate_right" => 0xe41a,
         "lock" => 0xe897,
         "lock_open" => 0xe898,
+        "casino" => 0xeb40,
         _ => return None,
     };
     char::from_u32(codepoint)

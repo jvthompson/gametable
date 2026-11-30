@@ -115,6 +115,15 @@ pub enum MenuAction {
         widget_id: String,
         slot_id: String,
     },
+    /// Puts the dice that come with this card just below it.
+    SpawnDice(CardInstance),
+    RollDice(Vec<String>),
+    /// Turns a custom die to a face (1-based) without rolling.
+    SetDieFace {
+        widget_id: String,
+        face: u32,
+    },
+    OpenDiceLibrary,
 }
 
 /// An open context menu.
@@ -278,6 +287,9 @@ impl TableScreen {
         if let Some(root) = search_root {
             items.push(MenuItem::new("Search...", MenuAction::SearchPile(root.to_string())));
         }
+        if can_act && card.zone == CardZone::Table && !self.dice_for_card(card).is_empty() {
+            items.push(MenuItem::new("Spawn Dice", MenuAction::SpawnDice(card.clone())).icon("casino"));
+        }
         if can_act && card.zone == CardZone::Table {
             let root_id = self.root_id_of(card);
             items.push(MenuItem::new("Flip", MenuAction::FlipCards(ids.clone())));
@@ -374,6 +386,9 @@ impl TableScreen {
             MenuItem::new("Card Library", MenuAction::OpenLibrary),
             MenuItem::submenu("Pass Turn To", pass_turn),
         ];
+        if self.game.uses_custom_dice && !self.game.custom_dice.is_empty() {
+            items.insert(3, MenuItem::new("Dice Library", MenuAction::OpenDiceLibrary));
+        }
         items.extend(self.board_menu_items());
         // Over one of this player's own boards: lock or unlock its handle, or put it back.
         if let Some(board_index) = self.my_board_under(x, y) {
@@ -459,6 +474,38 @@ impl TableScreen {
         items
     }
 
+    /// A custom die's menu: Roll (and Roll Selected with other dice selected), Turn to Face, Size
+    /// and Delete. Dice can't be recoloured, relabelled, flipped or copied.
+    fn custom_die_menu_items(&mut self, widget: &BoardWidgetInstance) -> Vec<MenuItem<MenuAction>> {
+        let id = widget.instance_id.clone();
+        let mut items = vec![MenuItem::new("Roll", MenuAction::RollDice(vec![id.clone()])).icon("casino")];
+        let selected = self.selected_custom_dice();
+        if selected.len() > 1 && selected.contains(&id) {
+            let label = format!("Roll Selected ({})", selected.len());
+            items.push(MenuItem::new(label, MenuAction::RollDice(selected)));
+        }
+        let look = widget.custom_die_id.as_deref().and_then(|die_id| self.custom_die_look(die_id));
+        if let Some(look) = look {
+            let current = widget.value.round() as u32;
+            let faces: Vec<MenuItem<MenuAction>> = look
+                .art
+                .faces
+                .iter()
+                .enumerate()
+                .map(|(index, face)| {
+                    let face_number = index as u32 + 1;
+                    let label = format!("{face_number}: {}", face.describe(&look.glyphs));
+                    MenuItem::new(label, MenuAction::SetDieFace { widget_id: id.clone(), face: face_number })
+                        .checked(face_number == current)
+                })
+                .collect();
+            items.push(MenuItem::submenu("Turn to Face", faces));
+        }
+        items.push(MenuItem::submenu("Size", self.token_size_menu(widget)));
+        items.push(MenuItem::new("Delete", MenuAction::DeleteWidget(id)));
+        items
+    }
+
     /// "Size": Default, Medium (2×) and Large (4×) of the kind's default size.
     fn token_size_menu(&self, widget: &BoardWidgetInstance) -> Vec<MenuItem<MenuAction>> {
         let base = f64::from(self.widget_size(widget.kind).0);
@@ -540,6 +587,11 @@ impl TableScreen {
             }
             ItemKind::DockedCounter { widget } if item.interactable => {
                 self.open_menu(x, y, TableScreen::counter_menu_items(widget, false));
+                true
+            }
+            ItemKind::Token { widget } if item.interactable && widget.kind == BoardWidgetKind::CustomDie => {
+                let items = self.custom_die_menu_items(widget);
+                self.open_menu(x, y, items);
                 true
             }
             ItemKind::Token { widget } if item.interactable => {
@@ -635,6 +687,12 @@ impl TableScreen {
                 self.perform(TableAction::CreateWidget { instance_id: new_v4_uuid(), kind, x, y, image_path: None })
             }
             MenuAction::OpenLibrary => self.library_open = true,
+            MenuAction::OpenDiceLibrary => self.dice_library_open = true,
+            MenuAction::SpawnDice(card) => self.spawn_dice_for_card(&card),
+            MenuAction::RollDice(instance_ids) => self.roll_custom_dice(instance_ids),
+            MenuAction::SetDieFace { widget_id, face } => {
+                self.perform(TableAction::SetCustomDieFace { instance_id: widget_id, face })
+            }
             MenuAction::PassTurn(player_id) => self.perform(TableAction::SetCurrentPlayer { player_id }),
             MenuAction::CounterStep { widget_id, value } => {
                 self.perform(TableAction::SetWidgetValue { instance_id: widget_id, value })

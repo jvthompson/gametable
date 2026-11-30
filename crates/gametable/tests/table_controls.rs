@@ -9,7 +9,10 @@ use std::collections::HashMap;
 use gametable::app::harness::UiHarness;
 use gametable::data::game_loader::load_standard_deck;
 use gametable::table::{PracticeBackend, TableAction, TableOptions, TableScreen};
-use gametable_core::models::{BoardWidgetInstance, BoardWidgetKind, CardInstance, CardZone, PlayerInfo, PlayerRole};
+use gametable_core::models::{
+    BoardWidgetInstance, BoardWidgetKind, CardInstance, CardZone, CustomDie, CustomDieColor, CustomGlyph,
+    GameDefinition, PlayerInfo, PlayerRole,
+};
 use gametable_core::session::{DealOptions, Session, SessionEnvironment};
 
 /// The shared deck in the left sidebar at 1280×720.
@@ -19,13 +22,17 @@ const HAND_CARD: (f32, f32) = (695.0, 640.0);
 const PILE_SPOT: (f32, f32) = (640.0, 300.0);
 
 fn practice_table() -> TableScreen {
+    practice_table_with(load_standard_deck())
+}
+
+fn practice_table_with(game: GameDefinition) -> TableScreen {
     let players = vec![
         PlayerInfo::new("seat1", "Ann", PlayerRole::Host, 0xFF45_5A64),
         PlayerInfo::new("seat2", "Bea", PlayerRole::Host, 0xFFE9_1E63),
     ];
     let empty = HashMap::new();
     let options = DealOptions {
-        game: load_standard_deck(),
+        game,
         players,
         local_player_id: "seat1".to_string(),
         deck_configs_by_player_id: Some(&empty),
@@ -383,4 +390,133 @@ fn rolling_several_dice_throws_them_posts_each_result_and_leaves_the_chat_shut()
         frame(&mut harness, &mut table);
     }
     assert!(table.shown_dice_rolls().is_empty(), "the dice and banner go away by themselves");
+}
+
+/// The standard deck with custom dice: every card comes with two Luke dice and a Vader die.
+fn custom_dice_game() -> GameDefinition {
+    let mut game = load_standard_deck();
+    game.uses_custom_dice = true;
+    game.custom_glyphs = ["S", "C"]
+        .iter()
+        .zip(["Sword", "Coin"])
+        .map(|(glyph_id, name)| CustomGlyph {
+            glyph_id: glyph_id.to_string(),
+            name: name.to_string(),
+            image_path: None,
+            colorable: true,
+        })
+        .collect();
+    game.custom_dice = vec![
+        CustomDie {
+            id: "luke".into(),
+            name: "Luke".into(),
+            sides: 6,
+            faces_text: "1S, 2S, 3S, 1C, 2C, 0".into(),
+            color: CustomDieColor::PlayerColor,
+        },
+        CustomDie {
+            id: "vader".into(),
+            name: "Vader".into(),
+            sides: 4,
+            faces_text: "1S, 2S, 1C, 0".into(),
+            color: CustomDieColor::Fixed(0xFFD32F2F),
+        },
+    ];
+    for card in game.cards_mut() {
+        card.dice = vec!["luke".into(), "luke".into(), "vader".into()];
+    }
+    game
+}
+
+/// Plays a card to [`PILE_SPOT`] and spawns its dice; returns the dice's screen centres.
+fn spawn_dice(harness: &mut UiHarness, table: &mut TableScreen) -> Vec<(f32, f32)> {
+    play_card(harness, table, PILE_SPOT, false);
+    menu(harness, table, PILE_SPOT, &["Spawn Dice"]);
+    frame(harness, table);
+    table.hit_item_centers().into_iter().filter(|(kind, _, _)| *kind == "token").map(|(_, x, y)| (x, y)).collect()
+}
+
+fn log_messages(table: &TableScreen) -> Vec<String> {
+    table.backend().session().state().log.iter().map(|entry| entry.message.clone()).collect()
+}
+
+#[test]
+fn spawn_dice_puts_the_cards_dice_just_below_it_attached() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table_with(custom_dice_game());
+    frame(&mut harness, &mut table);
+    let centres = spawn_dice(&mut harness, &mut table);
+    let card = cards_in(&table, CardZone::Table)[0].clone();
+    let dice = widgets(&table, BoardWidgetKind::CustomDie);
+    let die_ids: Vec<&str> = dice.iter().filter_map(|die| die.custom_die_id.as_deref()).collect();
+    assert_eq!(die_ids, ["luke", "luke", "vader"]);
+    assert!(dice.iter().all(|die| die.attached_card_id.as_deref() == Some(card.instance_id.as_str())));
+    assert!(dice.iter().all(|die| die.y > card.y && die.value == 1.0 && die.roll_count == 0));
+    assert_eq!(centres.len(), 3, "the dice are drawn and can be clicked");
+    assert!(centres.iter().all(|&(_, y)| y > PILE_SPOT.1), "below the card on screen");
+}
+
+#[test]
+fn double_click_rolls_a_die_and_turn_to_face_sets_one() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table_with(custom_dice_game());
+    frame(&mut harness, &mut table);
+    let centres = spawn_dice(&mut harness, &mut table);
+    let first_id = widgets(&table, BoardWidgetKind::CustomDie)[0].instance_id.clone();
+    let die = |table: &TableScreen| {
+        widgets(table, BoardWidgetKind::CustomDie).into_iter().find(|die| die.instance_id == first_id).unwrap()
+    };
+
+    click(&mut harness, &mut table, centres[0], 1, 2);
+    let rolled = die(&table);
+    assert_eq!(rolled.roll_count, 1, "a double-click rolls");
+    assert!((1.0..=6.0).contains(&rolled.value));
+    assert!(
+        log_messages(&table).iter().any(|message| message.starts_with("Ann rolled Luke: ")),
+        "{:?}",
+        log_messages(&table)
+    );
+
+    menu(&mut harness, &mut table, centres[0], &["Turn to Face", "6: Blank"]);
+    let turned = die(&table);
+    assert_eq!((turned.value, turned.roll_count), (6.0, 1), "turned, not rolled");
+    assert!(log_messages(&table).iter().any(|message| message == "Ann turned Luke to Blank."));
+}
+
+#[test]
+fn r_rolls_the_selected_dice_together() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table_with(custom_dice_game());
+    frame(&mut harness, &mut table);
+    let centres = spawn_dice(&mut harness, &mut table);
+    harness.hold("lctrl");
+    click(&mut harness, &mut table, centres[0], 1, 1);
+    click(&mut harness, &mut table, centres[2], 1, 1);
+    harness.let_go("lctrl");
+    key(&mut harness, &mut table, "r");
+    let roll_counts: Vec<i64> = widgets(&table, BoardWidgetKind::CustomDie).iter().map(|die| die.roll_count).collect();
+    assert_eq!(roll_counts, [1, 0, 1], "only the selected dice rolled");
+}
+
+#[test]
+fn dice_cannot_be_copied_or_recoloured() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table_with(custom_dice_game());
+    frame(&mut harness, &mut table);
+    spawn_dice(&mut harness, &mut table);
+    let die = widgets(&table, BoardWidgetKind::CustomDie)[0].clone();
+    table.backend_mut().perform(TableAction::DuplicateWidget {
+        source_instance_id: die.instance_id.clone(),
+        new_instance_id: "copy".into(),
+        x: 0.5,
+        y: 0.5,
+    });
+    table.backend_mut().perform(TableAction::SetWidgetColors {
+        instance_id: die.instance_id.clone(),
+        background_color: 0xFF000000,
+        text_color: 0xFFFFFFFF,
+    });
+    let after = widgets(&table, BoardWidgetKind::CustomDie);
+    assert_eq!(after.len(), 3, "no copy was made");
+    assert_eq!(after[0].background_color, die.background_color, "not recoloured");
 }

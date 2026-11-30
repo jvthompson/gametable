@@ -48,8 +48,15 @@ fn main() {
                 let player_count =
                     std::env::var("GAMETABLE_PLAYERS").ok().and_then(|count| count.parse().ok()).unwrap_or(2);
                 let library = frame.paths.games_folder(frame.settings).to_string_lossy().into_owned();
-                let (games, _) = load_library(&library);
-                let game = games.into_iter().find(|game| game.id == wanted).unwrap_or_else(load_standard_deck);
+                // A full folder path plays that game folder directly (a game outside the library).
+                let game = if std::path::Path::new(&wanted).is_absolute() {
+                    find_game_definition_file(&wanted)
+                        .and_then(|path| load_game_definition_file(&path, &wanted).ok())
+                        .unwrap_or_else(load_standard_deck)
+                } else {
+                    let (games, _) = load_library(&library);
+                    games.into_iter().find(|game| game.id == wanted).unwrap_or_else(load_standard_deck)
+                };
                 let players = build_practice_players(frame.profile, player_count);
                 // `GAMETABLE_PRACTICE_DECKS=full` deals every seat one of every card.
                 let decks: HashMap<String, DeckConfig> =
