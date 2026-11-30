@@ -1359,3 +1359,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   writes the same `gameColors` and gives each die its card's colour; checked by building in memory from the
   library's `cards.json`: every die's colour matches the recoloured file. The library folder's own copy of the
   script is the old one.
+- 2026-11-30: Released `v0.5.0+54` (game colors in the game definition editor, the swdestiny generator's die
+  colours). Client only: the server's `gameData` re-encode would drop `gameColors`, but only the editor uses them
+  and each die keeps its own `colorHex`, so the live server wasn't redeployed. The live server's own copy of the
+  Star Wars Destiny game still has the old die colours until it is uploaded again. CI passed on all three
+  platforms and attached the Windows (21.6 MB), Linux (23.0 MB) and macOS (36.7 MB) zips.
