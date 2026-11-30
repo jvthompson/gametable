@@ -9,12 +9,9 @@ use gametable_core::models::{CardDefinition, GameDefinition};
 
 use crate::app::Frame;
 use crate::graphics::draw_list::Color;
-use crate::ui::context::RegionOptions;
-use crate::ui::draw::TextOptions;
 use crate::ui::filter_menu::{FilterOption, trigger_width};
 use crate::ui::text_field::TextFieldOptions;
-use crate::ui::theme::with_alpha;
-use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions, ScrollbarStyle};
+use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions};
 
 /// The filter bar's choices for one card list.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -91,18 +88,6 @@ pub fn extra_field_names(game: &GameDefinition) -> Vec<String> {
     }
     names.sort_by_key(|name| name.to_ascii_lowercase());
     names
-}
-
-const SUGGESTION_HEIGHT: f32 = 36.0;
-const SUGGESTIONS_VISIBLE: usize = 6;
-
-#[derive(Debug, Default)]
-struct SuggestionState {
-    /// The highlighted row (0-based).
-    highlighted: usize,
-    last_typed: Option<String>,
-    /// Scroll the highlighted row into view (after a keyboard move).
-    follow: bool,
 }
 
 impl Frame<'_> {
@@ -276,107 +261,8 @@ impl Frame<'_> {
         if names.is_empty() {
             return;
         }
-        let suggestion_id = format!("{id}:suggest");
-        let scroll_id = format!("{id}:suggest:scroll");
-        let suggestion = self.ui.state::<SuggestionState>(&suggestion_id);
-        let restart = suggestion.last_typed.as_deref() != Some(typed.as_str());
-        if restart {
-            suggestion.highlighted = 0;
-            suggestion.last_typed = Some(typed.clone());
-        }
-        suggestion.highlighted = suggestion.highlighted.min(names.len() - 1);
-        if restart {
-            self.ui.scroll_to(&scroll_id, 0.0);
-        }
-
-        let mut pick: Option<String> = None;
-        let keys = self.ui.input.keys.clone();
-        let suggestion = self.ui.state::<SuggestionState>(&suggestion_id);
-        for key_press in keys {
-            match key_press.key {
-                "down" => {
-                    suggestion.highlighted =
-                        if suggestion.highlighted + 1 < names.len() { suggestion.highlighted + 1 } else { 0 };
-                    suggestion.follow = true;
-                }
-                "up" => {
-                    suggestion.highlighted =
-                        if suggestion.highlighted > 0 { suggestion.highlighted - 1 } else { names.len() - 1 };
-                    suggestion.follow = true;
-                }
-                "return" | "kpenter" => pick = Some(names[suggestion.highlighted].clone()),
-                _ => {}
-            }
-        }
-
-        let list_height = names.len().min(SUGGESTIONS_VISIBLE) as f32 * SUGGESTION_HEIGHT;
-        let popup_height = list_height + 8.0;
-        let (screen_width, screen_height) = self.ui.screen_size();
-        let (mut popup_x, mut popup_y) = (x, y);
-        if popup_y + popup_height > screen_height - 8.0 {
-            popup_y = (y - popup_height - 48.0).max(8.0);
-        }
-        if popup_x + width > screen_width - 8.0 {
-            popup_x = screen_width - 8.0 - width;
-        }
-        self.overlay(|frame| {
-            frame.ui.cover(-1e9, -1e9, 2e9, 2e9);
-            // A click inside the popup keeps the field focused (like a click on the field), so
-            // the release can pick a row.
-            if frame.ui.mouse_pressed(1) && frame.ui.hover_ignoring_layer(popup_x, popup_y, width, popup_height) {
-                frame.ui.focus_hit_this_frame = true;
-            }
-            let palette = frame.palette();
-            frame.shadow(popup_x, popup_y, width, popup_height, 4.0, 2.0);
-            frame.fill_rect(popup_x, popup_y, width, popup_height, 4.0, palette.surface_container);
-            // Keep the keyboard-highlighted row in view.
-            let suggestion = frame.ui.state::<SuggestionState>(&suggestion_id);
-            if suggestion.follow {
-                suggestion.follow = false;
-                let highlighted = suggestion.highlighted;
-                let top = highlighted as f32 * SUGGESTION_HEIGHT;
-                let bottom = top + SUGGESTION_HEIGHT;
-                let current = frame.ui.scroll_offset(&scroll_id);
-                if top < current {
-                    frame.ui.scroll_to(&scroll_id, top);
-                } else if bottom > current + list_height {
-                    frame.ui.scroll_to(&scroll_id, bottom - list_height);
-                }
-            }
-            let offset = frame.begin_scroll(&scroll_id, popup_x, popup_y + 4.0, width, list_height);
-            let mut row_y = popup_y + 4.0 - offset;
-            for (index, name) in names.iter().enumerate() {
-                let row_id = format!("{id}:sg{}", index + 1);
-                let region = frame.ui.region(&row_id, popup_x, row_y, width, SUGGESTION_HEIGHT, RegionOptions::hand());
-                let highlighted = frame.ui.state::<SuggestionState>(&suggestion_id).highlighted;
-                if region.hovered {
-                    frame.ui.state::<SuggestionState>(&suggestion_id).highlighted = index;
-                    frame.fill_rect(
-                        popup_x,
-                        row_y,
-                        width,
-                        SUGGESTION_HEIGHT,
-                        0.0,
-                        with_alpha(palette.on_surface, 0.08),
-                    );
-                } else if index == highlighted {
-                    frame.fill_rect(popup_x, row_y, width, SUGGESTION_HEIGHT, 0.0, with_alpha(palette.primary, 0.12));
-                }
-                let options = TextOptions::new()
-                    .width(width - 24.0)
-                    .middle_of(SUGGESTION_HEIGHT)
-                    .ellipsis()
-                    .color(palette.on_surface);
-                frame.text(name, popup_x + 12.0, row_y, options);
-                if region.clicked {
-                    pick = Some(name.clone());
-                }
-                row_y += SUGGESTION_HEIGHT;
-            }
-            frame.end_scroll(&scroll_id, names.len() as f32 * SUGGESTION_HEIGHT, &ScrollbarStyle::default());
-        });
-        if let Some(name) = pick {
-            state.query = format!(":{name} ");
+        if let Some(index) = self.suggestion_popup(id, &typed, &names, x, y, width) {
+            state.query = format!(":{} ", names[index]);
             self.ui.focus_field_at_end(id);
         }
     }

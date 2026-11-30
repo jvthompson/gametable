@@ -1,11 +1,11 @@
 //! The Game Definition Editor's custom dice: the General tab's "Uses Custom Dice" toggle, the
-//! Custom Dice tab's glyph and die lists, and the Card View's dice counts, through real frames.
+//! Custom Dice tab's glyph and die lists, and the Card View's dice search and counts, through real frames.
 
 use gametable::app::Frame;
 use gametable::app::harness::UiHarness;
 use gametable::screens::gamedef::EditorModel;
 use gametable::screens::gamedef::common::StableKeys;
-use gametable::screens::gamedef::custom_dice_tab::{CustomDiceTab, draw_card_dice_counts};
+use gametable::screens::gamedef::custom_dice_tab::{CustomDiceTab, dice_matching_search, draw_card_dice};
 use gametable::screens::gamedef::settings_tab::SettingsTab;
 use gametable_core::models::{CardDefinition, CustomDie, CustomDieColor, GameDefinition};
 
@@ -86,19 +86,48 @@ fn adds_glyphs_and_dice_and_removing_a_die_takes_it_off_cards() {
 }
 
 #[test]
-fn card_dice_counts_go_up_and_down_and_stay_in_die_order() {
+fn card_dice_are_added_by_searching_then_counted_and_removed() {
     let mut harness = UiHarness::new();
-    let dice = vec![die("first", "First"), die("second", "Second")];
+    let dice = vec![die("vader", "Darth Vader"), die("luke", "Luke Skywalker"), die("leia", "Leia Organa")];
     let mut card_dice: Vec<String> = Vec::new();
+    let draw = |frame: &mut Frame, card_dice: &mut Vec<String>| {
+        draw_card_dice(frame, "card", card_dice, &dice, 20.0, 60.0, 400.0);
+    };
+
+    // Typing narrows the suggestions; clicking one adds it and clears the search.
+    harness.click_region("card:dice:search", &mut |frame| draw(frame, &mut card_dice));
+    harness.type_text("sky");
+    harness.frame(|frame| draw(frame, &mut card_dice));
+    harness.click_region("card:dice:search:sg1", &mut |frame| draw(frame, &mut card_dice));
+    assert_eq!(card_dice, ["luke"]);
+
+    // Enter picks the highlighted suggestion; dice already on the card aren't offered again.
+    harness.click_region("card:dice:search", &mut |frame| draw(frame, &mut card_dice));
+    harness.type_text("a");
+    harness.frame(|frame| draw(frame, &mut card_dice));
+    harness.key("return");
+    harness.frame(|frame| draw(frame, &mut card_dice));
+    assert_eq!(card_dice, ["luke", "vader"]);
+
     {
-        let mut draw = |frame: &mut Frame| {
-            draw_card_dice_counts(frame, "card", &mut card_dice, &dice, 20.0, 60.0, 400.0);
-        };
-        harness.click_region("card:dice:1:more", &mut draw);
-        harness.click_region("card:dice:0:more", &mut draw);
-        harness.click_region("card:dice:0:more", &mut draw);
-        harness.click_region("card:dice:0:fewer", &mut draw);
-        harness.click_region("card:dice:0:more", &mut draw);
+        let mut draw_once = |frame: &mut Frame| draw(frame, &mut card_dice);
+        harness.click_region("card:dice:0:more", &mut draw_once);
+        harness.click_region("card:dice:1:more", &mut draw_once);
+        harness.click_region("card:dice:1:more", &mut draw_once);
+        harness.click_region("card:dice:1:fewer", &mut draw_once);
     }
-    assert_eq!(card_dice, ["first", "first", "second"]);
+    assert_eq!(card_dice, ["luke", "luke", "vader", "vader"]);
+    harness.click_region("card:dice:0:remove", &mut |frame| draw(frame, &mut card_dice));
+    assert_eq!(card_dice, ["vader", "vader"]);
+}
+
+#[test]
+fn die_search_matches_names_and_ids_with_name_starts_first() {
+    let dice = vec![die("d1", "Rey's Staff"), die("rey", "Rey"), die("d3", "Luke"), die("d4", "Grey Jedi")];
+    let names = |query: &str, card_dice: &[String]| -> Vec<String> {
+        dice_matching_search(&dice, card_dice, query).iter().map(|die| die.name.clone()).collect()
+    };
+    assert_eq!(names("rey", &[]), ["Rey's Staff", "Rey", "Grey Jedi"]);
+    assert_eq!(names("D3", &[]), ["Luke"], "ids match too, ignoring case");
+    assert_eq!(names("", &["d3".to_string()]).len(), 3, "an empty search offers every die not on the card");
 }

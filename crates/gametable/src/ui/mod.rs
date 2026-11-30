@@ -15,3 +15,4 @@ pub mod filter_menu;
 pub mod markdown;
 pub mod panel;
 pub mod save_name_dialog;
+pub mod suggestion_popup;

@@ -3,7 +3,8 @@
 //! - Custom Glyphs: small images used on die faces, each with a short id (`S`), a name (`Sword`)
 //!   and whether it takes the die's number colour. Images live in `<game>/_glyphs/`.
 //! - Dice Editor: the game's dice, each with a name, a size (d4 to d20), a colour (the player's or
-//!   a fixed one) and its faces written as text, e.g. `1S, 1C, 1S 1C, 2S 1C, 0, +2S`.
+//!   a fixed one) and its faces written as text, e.g. `1S, 1C, 1S 1C, 2S 1C, 0, +2S`, `XS` or
+//!   `2S ^1C` (a cost).
 
 use gametable_core::models::{
     CUSTOM_DIE_SIDES, CustomDie, CustomDieColor, CustomGlyph, DieFaceContent, FaceError, glyph_id_problem,
@@ -213,7 +214,7 @@ impl CustomDiceTab {
         row_y += FIELD_HEIGHT + if problem.is_some() { 20.0 } else { 0.0 } + 4.0;
         hint(
             frame,
-            "Used in die faces, e.g. \"2S\" is two of the glyph \"S\". Up to 5 characters.",
+            "Used in die faces, e.g. \"2S\" is two of the glyph \"S\". Up to 5 characters; can't start with a digit, +, - or ^.",
             column_x,
             row_y,
             column_width,
@@ -462,8 +463,9 @@ impl CustomDiceTab {
         row_y += area_height + if error_text.is_some() { 20.0 } else { 0.0 } + 4.0;
         let glyph_ids: Vec<&str> = glyphs.iter().map(|glyph| glyph.glyph_id.as_str()).collect();
         let help = format!(
-            "One face per comma, e.g. \"1S, 1C, 1S 1C, 2S 1C, 0, +2S\": an amount (+/- allowed) then a glyph id; \
-             several per face; 0 is blank. Glyphs: {}",
+            "One face per comma, e.g. \"1S, 1C, 1S 1C, 2S 1C, 0, +2S\": an amount (+/- allowed, X for a value \
+             the card decides) then a glyph id; several per face; 0 is blank; ^ marks a cost, e.g. \"2S ^1C\". \
+             Glyphs: {}",
             if glyph_ids.is_empty() {
                 "none yet (add them under Custom Glyphs)".to_string()
             } else {
@@ -486,9 +488,15 @@ impl CustomDiceTab {
 /// The most of one die a card can come with.
 pub const MAXIMUM_DICE_PER_CARD: usize = 4;
 
-/// The Card View's "Dice" section: each of the game's dice with a count of how many come with
-/// the card (0-4). Returns the height used.
-pub fn draw_card_dice_counts(
+/// At most this many dice are offered under the card Dice search at once.
+const MAXIMUM_DIE_SUGGESTIONS: usize = 50;
+const CARD_DIE_ROW_HEIGHT: f32 = 40.0;
+const DIE_SEARCH_HEIGHT: f32 = 44.0;
+
+/// The Card View's "Dice" section: a search field that finds the game's dice to add, then a row
+/// for each die the card comes with, with its count (1-4) and a remove button. Only the card's
+/// own dice are listed, so games with many dice stay short. Returns the height used.
+pub fn draw_card_dice(
     frame: &mut Frame,
     id: &str,
     card_dice: &mut Vec<String>,
@@ -505,38 +513,130 @@ pub fn draw_card_dice_counts(
         hint(frame, "Add dice on the Custom Dice tab to give them to cards.", x, row_y, width);
         return row_y + 20.0 - y;
     }
-    hint(frame, "How many of each die come with this card (Spawn Dice on the table).", x, row_y, width);
-    row_y += 24.0;
-    let mut counts: Vec<usize> =
-        dice.iter().map(|die| card_dice.iter().filter(|die_id| **die_id == die.id).count()).collect();
+    hint(frame, "Dice that come with this card (Spawn Dice on the table).", x, row_y, width);
+    row_y += 28.0;
+
+    row_y = draw_die_search(frame, id, card_dice, dice, x, row_y, width) + 8.0;
+
+    let mut dice_on_card = count_dice_on_card(card_dice);
+    if dice_on_card.is_empty() {
+        hint(frame, "No dice yet: search above to add one.", x, row_y, width);
+        return row_y + 20.0 - y;
+    }
     let mut changed = false;
-    for (index, die) in dice.iter().enumerate() {
-        let row_height = 40.0;
-        let name = if die.name.is_empty() { "(unnamed die)" } else { die.name.as_str() };
-        let label_options = TextOptions::new().width(width - 140.0).middle_of(row_height).ellipsis();
-        frame.text(&format!("{name}  (d{})", die.sides), x, row_y, label_options);
+    let mut removed_index = None;
+    for (index, (die_id, count)) in dice_on_card.iter_mut().enumerate() {
+        let label = match dice.iter().find(|die| die.id == *die_id) {
+            Some(die) => format!("{}  (d{})", die_display_name(die), die.sides),
+            None => format!("{die_id}  (missing die)"),
+        };
+        let label_options = TextOptions::new().width(width - 180.0).middle_of(CARD_DIE_ROW_HEIGHT).ellipsis();
+        frame.text(&label, x, row_y, label_options);
+
         let fewer_id = format!("{id}:dice:{index}:fewer");
-        let fewer = IconButtonOptions::tooltip("Fewer").id(&fewer_id).disabled(counts[index] == 0);
-        if frame.icon_button("remove", x + width - 120.0, row_y, &fewer) {
-            counts[index] -= 1;
+        let fewer = IconButtonOptions::tooltip("Fewer").id(&fewer_id).disabled(*count <= 1);
+        if frame.icon_button("remove", x + width - 160.0, row_y, &fewer) {
+            *count -= 1;
             changed = true;
         }
-        let count_options = TextOptions::new().width(40.0).centered().middle_of(row_height).medium();
-        frame.text(&counts[index].to_string(), x + width - 80.0, row_y, count_options);
+        let count_options = TextOptions::new().width(40.0).centered().middle_of(CARD_DIE_ROW_HEIGHT).medium();
+        frame.text(&count.to_string(), x + width - 120.0, row_y, count_options);
         let more_id = format!("{id}:dice:{index}:more");
-        let more = IconButtonOptions::tooltip("More").id(&more_id).disabled(counts[index] >= MAXIMUM_DICE_PER_CARD);
-        if frame.icon_button("add", x + width - 40.0, row_y, &more) {
-            counts[index] += 1;
+        let more = IconButtonOptions::tooltip("More").id(&more_id).disabled(*count >= MAXIMUM_DICE_PER_CARD);
+        if frame.icon_button("add", x + width - 80.0, row_y, &more) {
+            *count += 1;
             changed = true;
         }
-        row_y += row_height + 4.0;
+        let remove_id = format!("{id}:dice:{index}:remove");
+        if frame.icon_button(
+            "delete_outline",
+            x + width - 40.0,
+            row_y,
+            &IconButtonOptions::tooltip("Remove").id(&remove_id),
+        ) {
+            removed_index = Some(index);
+            changed = true;
+        }
+        row_y += CARD_DIE_ROW_HEIGHT + 4.0;
+    }
+    if let Some(index) = removed_index {
+        dice_on_card.remove(index);
     }
     if changed {
-        // Rebuilt in the game's die order, so the list reads the same however it was edited.
-        *card_dice =
-            dice.iter().zip(&counts).flat_map(|(die, &count)| std::iter::repeat_n(die.id.clone(), count)).collect();
+        *card_dice = dice_on_card.into_iter().flat_map(|(die_id, count)| std::iter::repeat_n(die_id, count)).collect();
     }
     row_y - y
+}
+
+/// The "Add a die" field and, while it has focus, the dice that match what is typed (by name or
+/// id; all of them when it is empty), leaving out dice the card already has. Picking one adds
+/// one of it to the card and closes the suggestions. Returns the y below the field.
+fn draw_die_search(
+    frame: &mut Frame,
+    id: &str,
+    card_dice: &mut Vec<String>,
+    dice: &[CustomDie],
+    x: f32,
+    y: f32,
+    width: f32,
+) -> f32 {
+    let search_id = format!("{id}:dice:search");
+    let query_state_id = format!("{search_id}:query");
+    let mut query = std::mem::take(frame.ui.state::<String>(&query_state_id));
+    let options = TextFieldOptions {
+        hint: Some("Search the game's dice by name or id"),
+        height: Some(DIE_SEARCH_HEIGHT),
+        ..TextFieldOptions::label("Add a die")
+    };
+    frame.text_field(&search_id, x, y, width, &mut query, &options);
+    let below_field = y + DIE_SEARCH_HEIGHT;
+    if frame.ui.focus.as_deref() == Some(search_id.as_str()) {
+        let matches = dice_matching_search(dice, card_dice, &query);
+        let labels: Vec<String> =
+            matches.iter().map(|die| format!("{}  (d{}, {})", die_display_name(die), die.sides, die.id)).collect();
+        if let Some(index) = frame.suggestion_popup(&search_id, &query, &labels, x, below_field, width) {
+            card_dice.push(matches[index].id.clone());
+            query.clear();
+            // Closes the suggestions so the new die's row shows.
+            frame.ui.blur();
+        }
+    }
+    *frame.ui.state::<String>(&query_state_id) = query;
+    below_field
+}
+
+/// Dice whose name or id contains `query` (ignoring case), names starting with it first, leaving
+/// out dice already on the card. At most [`MAXIMUM_DIE_SUGGESTIONS`].
+pub fn dice_matching_search<'a>(dice: &'a [CustomDie], card_dice: &[String], query: &str) -> Vec<&'a CustomDie> {
+    let query = query.trim().to_lowercase();
+    let mut matches: Vec<(bool, &CustomDie)> = dice
+        .iter()
+        .filter(|die| !card_dice.contains(&die.id))
+        .filter_map(|die| {
+            let name = die.name.to_lowercase();
+            let id = die.id.to_lowercase();
+            (query.is_empty() || name.contains(&query) || id.contains(&query)).then(|| (!name.starts_with(&query), die))
+        })
+        .collect();
+    // Stable, so dice keep the game's order within each group.
+    matches.sort_by_key(|(starts_later, _)| *starts_later);
+    matches.into_iter().take(MAXIMUM_DIE_SUGGESTIONS).map(|(_, die)| die).collect()
+}
+
+/// The card's dice as (die id, how many), in the order each first appears.
+fn count_dice_on_card(card_dice: &[String]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for die_id in card_dice {
+        match counts.iter_mut().find(|(counted_id, _)| counted_id == die_id) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((die_id.clone(), 1)),
+        }
+    }
+    counts
+}
+
+fn die_display_name(die: &CustomDie) -> &str {
+    if die.name.is_empty() { "(unnamed die)" } else { die.name.as_str() }
 }
 
 /// The colour a player-coloured die is previewed in.

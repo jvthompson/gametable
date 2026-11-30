@@ -724,7 +724,14 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
       faces as text: one face per comma, each face entries separated by spaces, an entry an optional `+`/`-`, an
       optional number, then a glyph id (`2S`, `+1C`, `-1S`, `Sp`); `0` is blank. Errors are shown as you type;
       a tile per face previews the 3D die.
-    - Card View: a Dice section with a 0-4 count per die (card `dice`, die ids repeated for the count).
+      The amount may be `X` (`XS`, `+XS`; an entry that is itself a glyph id stays that glyph), and an entry
+      starting with `^` is a cost drawn small in the face's bottom-right corner (`2S ^1C`); glyph ids can't start
+      with `^`. Added 2026-11-29 for Star Wars Destiny.
+    - Card View: a Dice section with an "Add a die" search (name or id, names starting with the text first, up to
+      50 suggestions, dice already on the card left out; `custom_dice_tab::dice_matching_search`), then a row per
+      die the card comes with: 1-4 count and a remove button (card `dice`, die ids repeated for the count). Only
+      the card's own dice are listed, so games with a thousand dice stay short. The suggestion list is the shared
+      `ui/suggestion_popup.rs`, also used by the card search's `:field` autocomplete.
     - All new fields are omitted when unused, so existing files are unchanged.
   - **Table:** a `customDie` widget (`customDieId`, face in `value`, `rollCount`). From the Dice Library (table
     menu) or a card's Spawn Dice (a row just below the card, attached). Moves, attaches and resizes like a token;
@@ -849,6 +856,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - Custom dice (a deliberate addition requested by the user, on branch `custom-dice`): CardTable had no dice
   pieces. The new game fields (`usesCustomDice`, `customGlyphs`, `customDice`, card `dice`) and widget fields
   (`customDieId`, `rollCount`) are GameTable-only; CardTable ignores them.
+  Face text also takes `X` amounts and `^` costs (GameTable-only syntax).
 
 ## Build and tooling notes
 
@@ -1303,3 +1311,16 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   resave check showed only the known `gameBoards` difference. The live server was redeployed (dry run first: all
   13 games loaded, no errors; backup `~/backups/20261130-030529`) and released as `v0.5.0+51`, which also carries
   quick chat and `/roll NdX` dice.
+- 2026-11-29: Star Wars Destiny gamedef generator, `tools/gamedef_generators/swdestiny/make_swdestiny_gamedef.py`
+  (stdlib Python). Copied next to `cards.json` and run there, it downloads missing card images into one folder per
+  set, then writes `gamedef.json`: 24 sets, 2883 cards, tag groups (Type, Color, Affiliation, Rarity, Subtype,
+  Properties), extra fields (cost, health, points, text, ...), 12 glyphs and 1097 dice (reprints with the same faces
+  share a die; elite-capable characters come with two). Die face text gained `X` amounts and `^` costs for it.
+  Checked: the output loads through `GameDefinition::from_json` with every die's faces parsing, the image download
+  and skip path (3 images), and the dice editor capture of a die with costs. Not yet run in the real library folder
+  or played on the table; glyphs have no images yet (ids drawn as text) and there is no card back.
+- 2026-11-29: The card Dice section is now a die search plus the card's own dice (count and remove), instead of a
+  count for every die in the game; the card search's suggestion popup moved to `ui/suggestion_popup.rs` and is
+  shared. Tests: `card_dice_are_added_by_searching_then_counted_and_removed` and
+  `die_search_matches_names_and_ids_with_name_starts_first`. Checked by capture with the SWD data (rows and search
+  field); the open suggestion list was only checked by tests.

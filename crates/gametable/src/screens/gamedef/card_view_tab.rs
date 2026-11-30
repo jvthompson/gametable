@@ -28,7 +28,7 @@ use crate::screens::gamedef::common::{
     FileImport, GAP, ImportResponse, display_card, display_card_backs, orientation_choices,
 };
 use crate::screens::gamedef::convert_to_webp_dialog::{AppliedConversion, ConvertToWebpFlow, ConvertedCardArt};
-use crate::screens::gamedef::custom_dice_tab::draw_card_dice_counts;
+use crate::screens::gamedef::custom_dice_tab::draw_card_dice;
 use crate::screens::gamedef::extra_data_suggestion_dialogs::SuggestExtraDataFlow;
 use crate::screens::gamedef::shrink_card_art_dialog::ShrinkCardArtFlow;
 use crate::screens::gamedef::title_suggestion_dialogs::SuggestTitleFlow;
@@ -1197,7 +1197,7 @@ impl CardViewTab {
         }
         if model.game.uses_custom_dice {
             let dice = model.game.custom_dice.clone();
-            let used = draw_card_dice_counts(frame, &id, &mut changed.dice, &dice, form_x, row_y, form_width);
+            let used = draw_card_dice(frame, &id, &mut changed.dice, &dice, form_x, row_y, form_width);
             row_y += used + padding;
         }
         if changed != card {
