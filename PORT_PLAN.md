@@ -1292,7 +1292,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-11-29: Dice follow-ups from trying it: dice 50% bigger; they land scattered across the table, then gather into
   a row under the banner; numbers in the inverse of the seat colour with guaranteed contrast. Not yet seen in the
   running app after these changes.
-
 - 2026-11-29: Custom dice, on branch `custom-dice` (see "Beyond the port"): data model and face parser, the Custom
   Dice editor tab and card dice counts, glyph faces on the 3D dice, dice on the table (Dice Library, Spawn Dice,
   roll, R, Turn to Face), and the synced throw-and-return animation. Checked with a sample game by capture (editor
