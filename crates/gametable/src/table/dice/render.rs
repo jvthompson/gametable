@@ -7,7 +7,7 @@ use crate::graphics::tessellation::DrawMode;
 use crate::ui::draw::TextOptions;
 use crate::ui::theme::fixed;
 
-use super::face_art::{FACE_UNITS, FaceArt, draw_custom_face};
+use super::face_art::{FACE_UNITS, FaceArt, draw_custom_face, text_detail};
 use super::math::Vector3;
 use super::shapes::{DieFace, DieShape};
 use super::tray::{BANNER_HEIGHT, DiceThrow, DiceTray, DiePose};
@@ -145,9 +145,12 @@ fn draw_face_contents(
     frame.ui.list().apply_transform(&onto_face);
     match art {
         FaceArt::Numbers => {
-            let (box_width, box_height) = (FACE_UNITS * 3.0, FACE_UNITS * 1.3);
+            // Laid out `detail` times bigger and shrunk back, so large numbers stay sharp.
+            let detail = text_detail(frame);
+            frame.ui.list().scale(1.0 / detail, 1.0 / detail);
+            let (box_width, box_height) = (FACE_UNITS * 3.0 * detail, FACE_UNITS * 1.3 * detail);
             let options = TextOptions::new()
-                .size(FACE_UNITS)
+                .size(FACE_UNITS * detail)
                 .bold()
                 .color(color.with_alpha_multiplied(legibility))
                 .width(box_width)

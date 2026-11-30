@@ -730,11 +730,14 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     menu) or a card's Spawn Dice (a row just below the card, attached). Moves, attaches and resizes like a token;
     copy, recolour, relabel, Q/E and F are refused on client and host. Dice can be selected even when attached.
     Double-click rolls one; R rolls the selected dice (or the one under the pointer); the die menu has Roll, Roll
-    Selected, Turn to Face and Size. Requests `requestCreateCustomDie`, `requestRollCustomDice`,
+    Selected, Turn to Face and Size. Space over a die (on the table or in the Dice Library) shows a big preview,
+    turned a little to the side, with its name and current face in words. Requests `requestCreateCustomDie`, `requestRollCustomDice`,
     `requestSetCustomDieFace`; the host rolls (same faces for everyone) and logs "Ann rolled Luke: 2 Sword."
   - **Animation:** a rise in `rollCount` throws the die across every player's screen (lands on its face, then flies
     back to its table spot and size). Rolls from before a player arrived don't animate.
-  - Dev hooks: `GAMETABLE_GAMEDEF_TAB=Custom Dice,dicelist`; `GAMETABLE_TABLE_SETUP=customdice,rolldice`;
+  - Face text is laid out 1, 2, 4 or 8 times bigger and shrunk back (`face_art::text_detail`), so numbers on big
+    dice (the preview, zoomed in) stay sharp.
+  - Dev hooks: `GAMETABLE_GAMEDEF_TAB=Custom Dice,dicelist`; `GAMETABLE_TABLE_SETUP=customdice,rolldice,previewdie`;
     `GAMETABLE_GAME` for practice also takes a game folder path.
   - Tests: face parsing and JSON (`custom_dice.rs`, `tests/models.rs`), editor (`tests/custom_dice_editor.rs`),
     table (`tests/table_controls.rs`: spawn, double-click roll, Turn to Face, R on a selection, refused copies, the

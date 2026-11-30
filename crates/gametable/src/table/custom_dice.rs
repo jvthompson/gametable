@@ -18,6 +18,7 @@ use crate::graphics::draw_list::Color;
 use crate::table::actions::TableAction;
 use crate::table::card_render::CARD_HEIGHT;
 use crate::table::dice::face_art::{CustomDieArt, FaceArt};
+use crate::table::dice::math::{Rotation, Vector3};
 use crate::table::dice::render::{draw_die, draw_shadow};
 use crate::table::dice::shapes::DieShape;
 use crate::table::dice::tray::{
@@ -184,6 +185,9 @@ impl TableScreen {
             let label = format!("{} (d{})", if die.name.is_empty() { "Die" } else { die.name.as_str() }, die.sides);
             let options = TextOptions::new().width(tile_width).centered().size(11.0).max_lines(2).color(Color::WHITE);
             frame.text(&label, tile_x, tile_y + tile + 2.0, options);
+            if region.hovered {
+                self.dice_library_hover = Some(die.id.clone());
+            }
             if region.pressed {
                 let (mouse_x, mouse_y) = frame.ui.mouse();
                 let kind = DragSourceKind::NewCustomDie { custom_die_id: die.id.clone() };
@@ -197,6 +201,70 @@ impl TableScreen {
             &crate::ui::widgets::ScrollbarStyle::default(),
         );
         frame.theme.force_dark = false;
+    }
+
+    /// Space over a custom die (on the table or in the Dice Library): a big copy of it, in the half
+    /// of the screen away from the pointer, with its name and the face it shows in words.
+    pub(super) fn draw_hovered_custom_die_preview(&self, frame: &mut Frame) {
+        let (mouse_x, mouse_y) = frame.ui.mouse();
+        let hovered_on_table = self.top_item_at(mouse_x, mouse_y).and_then(|item| match item.kind {
+            crate::table::view::ItemKind::Token { widget } if widget.kind == BoardWidgetKind::CustomDie => Some(widget),
+            _ => None,
+        });
+        let first_die =
+            || self.state.widgets().iter().find(|widget| widget.kind == BoardWidgetKind::CustomDie).cloned();
+        let hovered_on_table =
+            if self.development_preview_die { hovered_on_table.or_else(first_die) } else { hovered_on_table };
+        let widget = match (hovered_on_table, self.dice_library_hover.as_deref()) {
+            (Some(widget), _) => widget,
+            (None, Some(die_id)) => BoardWidgetInstance {
+                custom_die_id: Some(die_id.to_string()),
+                value: 1.0,
+                creator_id: Some(self.acting_player_id.clone()),
+                ..BoardWidgetInstance::new("preview", BoardWidgetKind::CustomDie, 0.0, 0.0, 0)
+            },
+            (None, None) => return,
+        };
+        let Some(look) = widget.custom_die_id.as_deref().and_then(|die_id| self.custom_die_look(die_id)) else {
+            return;
+        };
+        let face = (widget.value.round() as u32).clamp(1, look.shape.sides);
+        let (screen_width, screen_height) = frame.ui.screen_size();
+        let radius = (screen_height * 0.22).min(screen_width * 0.15);
+        let center_x = if mouse_x < screen_width / 2.0 { screen_width * 0.75 } else { screen_width * 0.25 };
+        let center_y = screen_height / 2.0 - 40.0;
+        let pose = DiePose {
+            ground_x: center_x,
+            ground_y: center_y,
+            height: 0.0,
+            // Turned a little to the side so it reads as a die, not a flat tile.
+            rotation: Rotation::about_axis(Vector3::new(0.0, 1.0, 0.0), 0.45).after(rotation_showing_face(
+                &look.shape,
+                face,
+                0.0,
+            )),
+        };
+        let color = self.custom_die_color(&look, &widget);
+        draw_shadow(frame, &pose, radius, 1.0);
+        draw_die(frame, &look.shape, &pose, radius, color, 1.0, FaceArt::Custom(&look.art));
+
+        let name = if look.source.name.is_empty() { "Die" } else { look.source.name.as_str() };
+        let face_words =
+            look.art.faces.get(face as usize - 1).map_or_else(String::new, |content| content.describe(&look.glyphs));
+        let label_width = (radius * 2.6).min(screen_width * 0.45);
+        let (label_x, label_y) = (center_x - label_width / 2.0, center_y + radius * 1.05 + 12.0);
+        let label_height = 64.0;
+        frame.fill_rect(label_x, label_y, label_width, label_height, 12.0, crate::ui::theme::fixed::OVERLAY_PANEL);
+        let name_options =
+            TextOptions::new().size(20.0).bold().width(label_width - 24.0).centered().ellipsis().color(Color::WHITE);
+        frame.text(&format!("{name} (d{})", look.shape.sides), label_x + 12.0, label_y + 8.0, name_options);
+        let face_options = TextOptions::new()
+            .size(15.0)
+            .width(label_width - 24.0)
+            .centered()
+            .ellipsis()
+            .color(Color::rgba(1.0, 1.0, 1.0, 0.75));
+        frame.text(&format!("Showing {face}: {face_words}"), label_x + 12.0, label_y + 36.0, face_options);
     }
 
     /// A custom die being dragged (from the library or the table), drawn showing `face`.

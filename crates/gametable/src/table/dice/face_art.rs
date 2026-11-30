@@ -76,13 +76,17 @@ pub fn draw_custom_face(frame: &mut Frame, art: &CustomDieArt, face_number: u32,
     if face.is_blank() {
         return;
     }
+    // Laid out `detail` times bigger and shrunk back, so text drawn large stays sharp.
+    let detail = text_detail(frame);
+    let (line_height, gap_before_glyph, content_box) =
+        (LINE_HEIGHT * detail, GAP_BEFORE_GLYPH * detail, CONTENT_BOX * detail);
     // Lay every line out at full size, then shrink the lot to fit the face.
     let lines: Vec<(String, f32)> = face
         .entries
         .iter()
         .map(|entry| {
             let label = entry.amount_label();
-            let label_width = if label.is_empty() { 0.0 } else { frame.text_width(&label, LINE_HEIGHT, Weight::Bold) };
+            let label_width = if label.is_empty() { 0.0 } else { frame.text_width(&label, line_height, Weight::Bold) };
             (label, label_width)
         })
         .collect();
@@ -90,31 +94,43 @@ pub fn draw_custom_face(frame: &mut Frame, art: &CustomDieArt, face_number: u32,
         .iter()
         .map(
             |(label, label_width)| {
-                if label.is_empty() { LINE_HEIGHT } else { label_width + GAP_BEFORE_GLYPH + LINE_HEIGHT }
+                if label.is_empty() { line_height } else { label_width + gap_before_glyph + line_height }
             },
         )
         .collect();
     let widest = line_widths.iter().copied().fold(0.0, f32::max);
-    let total_height = LINE_HEIGHT * lines.len() as f32;
-    let fit = (CONTENT_BOX / widest).min(CONTENT_BOX / total_height).min(1.0);
+    let total_height = line_height * lines.len() as f32;
+    let fit = (content_box / widest).min(content_box / total_height).min(1.0);
     let list = frame.ui.list();
     list.push();
-    list.scale(fit, fit);
+    list.scale(fit / detail, fit / detail);
     let mut line_y = -total_height / 2.0;
     for ((entry, (label, label_width)), line_width) in face.entries.iter().zip(&lines).zip(&line_widths) {
         let mut x = -line_width / 2.0;
         if !label.is_empty() {
             let options =
-                TextOptions::new().size(LINE_HEIGHT).bold().color(number_color.with_alpha_multiplied(opacity));
-            frame.text(label, x, line_y - LINE_HEIGHT * 0.12, options);
-            x += label_width + GAP_BEFORE_GLYPH;
+                TextOptions::new().size(line_height).bold().color(number_color.with_alpha_multiplied(opacity));
+            frame.text(label, x, line_y - line_height * 0.12, options);
+            x += label_width + gap_before_glyph;
         }
         if let Some(glyph) = art.glyphs.get(&entry.glyph_id) {
-            draw_glyph(frame, glyph, x, line_y, LINE_HEIGHT, number_color, opacity);
+            draw_glyph(frame, glyph, x, line_y, line_height, number_color, opacity);
         }
-        line_y += LINE_HEIGHT;
+        line_y += line_height;
     }
     frame.ui.list().pop();
+}
+
+/// How much bigger than its face units to lay text out so it is drawn near its real size on
+/// screen: 1, 2, 4 or 8 (powers of two, so only a few font sizes are ever made).
+pub fn text_detail(frame: &mut Frame) -> f32 {
+    let transform = frame.ui.list().transform();
+    let pixels_per_unit = (transform.a * transform.d - transform.b * transform.c).abs().sqrt();
+    let mut detail = 1.0;
+    while detail < 8.0 && detail * 1.5 < pixels_per_unit {
+        detail *= 2.0;
+    }
+    detail
 }
 
 /// A glyph's image fitted into a `size` square at `x, y`; its id as text when it has no image.

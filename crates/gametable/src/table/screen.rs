@@ -289,6 +289,8 @@ pub struct TableScreen {
     pub(super) library_open: bool,
     pub(super) token_picker_open: bool,
     pub(super) dice_library_open: bool,
+    /// The die under the pointer in the Dice Library this frame (for the Space preview).
+    pub(super) dice_library_hover: Option<String>,
     /// How each of the game's custom dice is drawn, by die id (worked out when first needed).
     pub(super) custom_die_looks: RefCell<HashMap<String, Rc<CustomDieLook>>>,
     /// Rolled custom dice in the air, and the clock they run on.
@@ -299,6 +301,8 @@ pub struct TableScreen {
     pub(super) seen_die_roll_counts: Option<HashMap<String, i64>>,
     /// Development hook: roll every custom die once the table has been drawn.
     pub(super) development_roll_dice: bool,
+    /// Development hook: always show the first custom die's Space preview.
+    pub(super) development_preview_die: bool,
     pub(super) token_picker_type: String,
     pub(super) library: CardFilterState,
     pub(super) library_scenario: bool,
@@ -417,11 +421,13 @@ impl TableScreen {
             library_open: false,
             token_picker_open: false,
             dice_library_open: false,
+            dice_library_hover: None,
             custom_die_looks: RefCell::new(HashMap::new()),
             custom_die_throws: Vec::new(),
             custom_throw_clock: 0.0,
             seen_die_roll_counts: None,
             development_roll_dice: false,
+            development_preview_die: false,
             token_picker_type: "all".to_string(),
             library,
             library_scenario: false,
@@ -550,6 +556,8 @@ impl TableScreen {
                 }
                 // Rolled once the table has been drawn, so the throw shows.
                 "rolldice" => self.development_roll_dice = true,
+                // Shows the Space preview of the first custom die, as if hovered with Space held.
+                "previewdie" => self.development_preview_die = true,
                 "chat" => {
                     self.chat_open = true;
                     self.chat_animation = 1.0;

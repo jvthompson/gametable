@@ -970,6 +970,10 @@ impl TableScreen {
 
     /// Space: a big copy of exactly what's visible, in the half of the screen away from the mouse.
     fn draw_preview(&self, frame: &mut Frame) {
+        if self.development_preview_die {
+            self.draw_hovered_custom_die_preview(frame);
+            return;
+        }
         if !self.space_down {
             return;
         }
@@ -995,6 +999,7 @@ impl TableScreen {
         } else if let Some(definition) = self.library_hover_definition.as_deref().and_then(|id| self.definition(id)) {
             (Some(definition), true, definition.orientation)
         } else {
+            self.draw_hovered_custom_die_preview(frame);
             return;
         };
         let (screen_width, screen_height) = frame.ui.screen_size();
@@ -1024,6 +1029,7 @@ impl TableScreen {
             }
         }
         self.library_hover_definition = None;
+        self.dice_library_hover = None;
         let chat_squeeze = if self.is_chat_available() { CHAT_WIDTH * self.chat_animation } else { 0.0 };
         let log_squeeze = LOG_WIDTH * self.log_animation;
         self.draw_view(frame, x + log_squeeze, y, width - log_squeeze - chat_squeeze, height);
