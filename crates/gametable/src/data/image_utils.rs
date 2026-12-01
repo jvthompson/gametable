@@ -54,6 +54,27 @@ pub(crate) fn replace_image_file(path: &str, image: &RgbaImage) -> Result<(), St
     })
 }
 
+/// Which way [`rotate_image_file`] turns an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotationDirection {
+    Clockwise,
+    CounterClockwise,
+}
+
+/// Rotates one image file 90° in place, keeping its name and format (PNG, JPEG or WebP).
+/// The card editor's rotate buttons use this (a GameTable addition).
+pub fn rotate_image_file(path: &str, direction: RotationDirection) -> Result<(), String> {
+    if !matches!(lowercase_extension(path).as_str(), ".png" | ".jpg" | ".jpeg" | ".webp") {
+        return Err("only PNG, JPEG and WebP images can be rotated".to_string());
+    }
+    let image = RgbaImage::load(Path::new(path))?;
+    let rotated = match direction {
+        RotationDirection::Clockwise => image.rotated_clockwise(),
+        RotationDirection::CounterClockwise => image.rotated_counter_clockwise(),
+    };
+    replace_image_file(path, &rotated)
+}
+
 /// What [`shrink_image_to_max_height`] did to one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShrinkOutcome {
@@ -120,6 +141,32 @@ mod tests {
         let rotated_jpeg = RgbaImage::load(&jpeg).unwrap();
         assert_eq!((rotated_jpeg.width, rotated_jpeg.height), (20, 40));
         assert_eq!(rotate_landscape_image(folder.join("x.webp").to_str().unwrap()), Ok(false));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn rotating_a_file_turns_it_either_way_and_back() {
+        let folder = std::env::temp_dir().join(format!("gametable_rotate_file_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let png = folder.join("card.png");
+        image(40, 20).save_png(&png).unwrap();
+        let path = png.to_string_lossy().into_owned();
+
+        rotate_image_file(&path, RotationDirection::CounterClockwise).unwrap();
+        let turned_left = RgbaImage::load(&png).unwrap();
+        assert_eq!((turned_left.width, turned_left.height), (20, 40));
+        // Counter-clockwise: the top-left pixel ends up bottom-left.
+        assert_eq!(&turned_left.pixels[39 * 20 * 4..39 * 20 * 4 + 4], &[255, 0, 0, 255]);
+
+        rotate_image_file(&path, RotationDirection::Clockwise).unwrap();
+        let back_again = RgbaImage::load(&png).unwrap();
+        assert_eq!((back_again.width, back_again.height), (40, 20));
+        assert_eq!(&back_again.pixels[0..4], &[255, 0, 0, 255]);
+
+        assert!(rotate_image_file(folder.join("x.tiff").to_str().unwrap(), RotationDirection::Clockwise).is_err());
+        assert!(rotate_image_file(folder.join("missing.png").to_str().unwrap(), RotationDirection::Clockwise).is_err());
+        // No temporary files are left behind.
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

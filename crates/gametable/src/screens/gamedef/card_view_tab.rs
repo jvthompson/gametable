@@ -20,6 +20,7 @@ use crate::app::Frame;
 use crate::data::file_system::join_path;
 use crate::data::image_dimensions::image_dimensions;
 use crate::data::image_resolver::resolve_card_back_image_path;
+use crate::data::image_utils::{RotationDirection, rotate_image_file};
 use crate::data::settings::keys;
 use crate::data::title_suggestion::extra_data::extra_value_text;
 use crate::graphics::draw_list::Color;
@@ -574,6 +575,40 @@ impl CardViewTab {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// A pair of "Rotate Left" and "Rotate Right" buttons in the card form, in front of the Image
+    /// field (the card's image) and of a Unique Card Back (its unique back image): each turns
+    /// `image_path` 90° and saves it in place (disabled without a file). Their ids are
+    /// `<id_prefix>left` and `<id_prefix>right`. Returns the width they take, gap included.
+    fn draw_rotate_image_buttons(
+        frame: &mut Frame,
+        image_path: Option<String>,
+        id_prefix: &str,
+        tooltips: [&str; 2],
+        x: f32,
+        y: f32,
+    ) -> f32 {
+        let buttons = [
+            ("rotate_left", tooltips[0], "left", RotationDirection::CounterClockwise),
+            ("rotate_right", tooltips[1], "right", RotationDirection::Clockwise),
+        ];
+        for (index, (icon, tooltip, id_suffix, direction)) in buttons.into_iter().enumerate() {
+            let button_id = format!("{id_prefix}{id_suffix}");
+            let options = IconButtonOptions {
+                disabled: image_path.is_none(),
+                ..IconButtonOptions::tooltip(tooltip).id(&button_id)
+            };
+            if frame.icon_button(icon, x + index as f32 * 40.0, y + 2.0, &options)
+                && let Some(path) = &image_path
+            {
+                match rotate_image_file(path, direction) {
+                    Ok(()) => frame.images.invalidate(path),
+                    Err(error) => frame.ui.toast(&format!("Could not rotate the image: {error}"), None),
+                }
+            }
+        }
+        2.0 * 40.0 + 4.0
+    }
+
     fn draw_preview(
         &mut self,
         frame: &mut Frame,
@@ -1073,29 +1108,39 @@ impl CardViewTab {
         }
         row_y += 44.0 + GAP;
 
-        // Image: file name, Choose and Clear on one line.
+        // Image: rotate buttons, file name, Choose and Clear on one line.
+        let rotate_buttons_width = CardViewTab::draw_rotate_image_buttons(
+            frame,
+            display_card(&model.folder_path, &card).image_path,
+            &format!("{id}:rotate"),
+            ["Rotate Image Left", "Rotate Image Right"],
+            form_x,
+            row_y,
+        );
+        let image_x = form_x + rotate_buttons_width;
+        let image_width = form_width - rotate_buttons_width;
         let choose_options = ButtonOptions::variant(ButtonVariant::Outlined);
         let choose_width = frame.button_width("Choose...", &choose_options);
-        let name_width = form_width - choose_width - 4.0 - if card.image_path.is_some() { 44.0 } else { 0.0 };
-        frame.outline_rect(form_x + 0.5, row_y + 0.5, name_width - 1.0, 43.0, 4.0, palette.outline, 1.0);
+        let name_width = image_width - choose_width - 4.0 - if card.image_path.is_some() { 44.0 } else { 0.0 };
+        frame.outline_rect(image_x + 0.5, row_y + 0.5, name_width - 1.0, 43.0, 4.0, palette.outline, 1.0);
         let label_font = theme::font(12.0, Weight::Regular);
         let label_width = frame.fonts.width(label_font, "Image");
         let label_height = frame.fonts.height(label_font);
-        frame.fill_rect(form_x + 8.0, row_y - 2.0, label_width + 8.0, 4.0, 0.0, palette.surface);
+        frame.fill_rect(image_x + 8.0, row_y - 2.0, label_width + 8.0, 4.0, 0.0, palette.surface);
         frame.text(
             "Image",
-            form_x + 12.0,
+            image_x + 12.0,
             row_y - label_height / 2.0,
             TextOptions::new().size(12.0).color(palette.on_surface_variant),
         );
         let color = if card.image_path.is_some() { palette.on_surface } else { palette.on_surface_variant };
         let options = TextOptions::new().width(name_width - 24.0).middle_of(44.0).ellipsis().color(color);
-        frame.text(card.image_path.as_deref().unwrap_or("(no image)"), form_x + 12.0, row_y, options);
+        frame.text(card.image_path.as_deref().unwrap_or("(no image)"), image_x + 12.0, row_y, options);
         let choose_id = format!("{id}:choose");
         let choose_options = ButtonOptions { id: Some(&choose_id), tooltip: Some("Choose Image..."), ..choose_options };
         if frame.button(
             "Choose...",
-            form_x + name_width + 4.0,
+            image_x + name_width + 4.0,
             row_y + 2.0,
             Some(choose_width),
             Some(40.0),
@@ -1111,7 +1156,7 @@ impl CardViewTab {
             let clear_id = format!("{id}:clear");
             if frame.icon_button(
                 "close",
-                form_x + form_width - 40.0,
+                image_x + image_width - 40.0,
                 row_y + 2.0,
                 &IconButtonOptions::tooltip("Clear Image").id(&clear_id),
             ) {
@@ -1120,14 +1165,29 @@ impl CardViewTab {
         }
         row_y += 44.0 + GAP;
 
-        // Card back, plus its orientation when Unique.
+        // Card back, plus (when Unique) rotate buttons for the unique back image in front of it and
+        // its orientation beside it.
         let unique = card.card_back_id.as_deref() == Some(UNIQUE_CARD_BACK_ID);
+        let back_rotate_width = if unique {
+            let unique_back_path =
+                resolve_card_back_image_path(&[], Some(&display_card(&model.folder_path, &card)), None).path;
+            CardViewTab::draw_rotate_image_buttons(
+                frame,
+                unique_back_path,
+                &format!("{id}:rotateback"),
+                ["Rotate Unique Back Left", "Rotate Unique Back Right"],
+                form_x,
+                row_y,
+            )
+        } else {
+            0.0
+        };
         let options = DropdownOptions { label: Some("Card Back"), height: Some(44.0), ..DropdownOptions::default() };
         changed.card_back_id = frame.dropdown(
             &format!("{id}:back"),
-            form_x,
+            form_x + back_rotate_width,
             row_y,
-            if unique { half_width } else { form_width },
+            if unique { half_width - back_rotate_width } else { form_width },
             &CardViewTab::back_choices(&model.game),
             card.card_back_id.clone(),
             &options,

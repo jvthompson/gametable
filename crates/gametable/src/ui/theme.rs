@@ -270,6 +270,7 @@ pub fn icon_codepoint(name: &str) -> Option<char> {
         "photo_size_select_large" => 0xe433,
         "transform" => 0xe428,
         "rotate_right" => 0xe41a,
+        "rotate_left" => 0xe419,
         "lock" => 0xe897,
         "lock_open" => 0xe898,
         "casino" => 0xeb40,

@@ -123,6 +123,21 @@ impl RgbaImage {
         RgbaImage { width: self.height, height: self.width, pixels }
     }
 
+    /// Rotates 90° counter-clockwise.
+    pub fn rotated_counter_clockwise(&self) -> RgbaImage {
+        let (width, height) = (self.width as usize, self.height as usize);
+        let mut pixels = vec![0u8; self.pixels.len()];
+        // (x, y) in the source -> (y, width - 1 - x) in the result, whose width is `height`.
+        for y in 0..height {
+            for x in 0..width {
+                let source = (y * width + x) * 4;
+                let target = ((width - 1 - x) * height + y) * 4;
+                pixels[target..target + 4].copy_from_slice(&self.pixels[source..source + 4]);
+            }
+        }
+        RgbaImage { width: self.height, height: self.width, pixels }
+    }
+
     /// The pixels inside a rectangle (clamped to the image; at least 1×1).
     pub fn cropped(&self, x: u32, y: u32, width: u32, height: u32) -> RgbaImage {
         let x = x.min(self.width.saturating_sub(1));
