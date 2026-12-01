@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gametable_core::models::{DeckConfig, DeckEntry, GameDefinition, SubDeck};
 
-use crate::app::{Frame, Screen};
+use crate::app::{Frame, Screen, ScreenCommand};
 use crate::data::deck_store::{DeckStore, LocalDeckStore};
 use crate::data::settings::keys;
 use crate::graphics::draw_list::Color;
@@ -23,8 +23,9 @@ use crate::ui::components::{EDITOR_TOOLBAR_HEIGHT, ToolbarAction};
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
+use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::theme::{NEON_CYAN, Weight, fixed, with_alpha};
-use crate::ui::widgets::{Choice, ScrollbarStyle};
+use crate::ui::widgets::{ButtonVariant, Choice, ScrollbarStyle};
 
 /// The deck list's width on the right.
 const DECK_PANEL_WIDTH: f32 = 240.0;
@@ -163,6 +164,16 @@ impl DeckBuilder {
         deck
     }
 
+    /// Empties every slot and goes back to the first one, as a freshly opened editor (a GameTable
+    /// addition, for New Deck). The collection's owned copies stay as they are.
+    pub fn clear(&mut self) {
+        for quantities in self.quantities_by_slot.values_mut() {
+            *quantities = DeckQuantities::default();
+        }
+        self.active_deck_type = self.slots[0].deck_type.clone();
+        self.is_starter = false;
+    }
+
     /// The labels of required decks that are still empty (Save refuses until they have cards).
     pub fn missing_required(&self) -> Vec<String> {
         self.slots
@@ -250,6 +261,22 @@ pub struct DeckEditor {
     hovered_id: Option<String>,
     open_dialog: Option<DeckLibraryDialog>,
     save_dialog: Option<SaveDeckDialog>,
+    /// The deck as it was when the editor opened, or last opened or saved, to tell whether there
+    /// are unsaved changes (GameTable addition).
+    saved_deck: DeckConfig,
+    /// Set while the "Unsaved Changes" prompt is shown.
+    pending_leave: Option<LeaveAction>,
+}
+
+/// What the user was doing when the unsaved-changes prompt appeared; carried out on "Discard".
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LeaveAction {
+    Back,
+    Quit,
+    /// Open Deck, which replaces the deck being edited.
+    OpenDeck,
+    /// New Deck, which empties the deck being edited.
+    NewDeck,
 }
 
 impl DeckEditor {
@@ -261,8 +288,11 @@ impl DeckEditor {
     ) -> DeckEditor {
         let filters = CardFilterState::new(&game);
         let rulebook = RulebookViewer::new(&game);
+        let builder = DeckBuilder::new(Rc::new(game), owned_quantities);
         DeckEditor {
-            builder: DeckBuilder::new(Rc::new(game), owned_quantities),
+            saved_deck: builder.deck_config(),
+            pending_leave: None,
+            builder,
             store,
             filters,
             card_zoom: CardZoom::new(keys::DECK_EDITOR_CARD_ZOOM),
@@ -277,8 +307,9 @@ impl DeckEditor {
         &mut self.builder
     }
 
-    /// Development hook (`GAMETABLE_DECK_SETUP=add,rulebook`): adds one copy of the first five
-    /// cards and a second of the first, and/or opens the documents viewer.
+    /// Development hook (`GAMETABLE_DECK_SETUP=add,rulebook,leave`): adds one copy of the first five
+    /// cards and a second of the first, opens the documents viewer, and/or goes Back (which asks
+    /// about unsaved changes).
     pub fn apply_development_setup(&mut self, steps: &str) {
         for step in steps.split(',') {
             match step.trim() {
@@ -290,6 +321,8 @@ impl DeckEditor {
                     }
                 }
                 "rulebook" => self.rulebook.open_for_development(),
+                // As if Back were clicked: shows the Unsaved Changes prompt after `add`.
+                "leave" if self.has_unsaved_changes() => self.pending_leave = Some(LeaveAction::Back),
                 _ => {}
             }
         }
@@ -340,8 +373,77 @@ impl DeckEditor {
         self.open_dialog = Some(dialog);
     }
 
+    /// New Deck (a GameTable addition): starts over with an empty deck and cleared card filters
+    /// and search, as when the editor first opens. The empty deck counts as saved.
+    fn start_new_deck(&mut self) {
+        self.builder.clear();
+        self.filters = CardFilterState::new(&self.builder.game);
+        self.hovered_id = None;
+        self.mark_saved();
+    }
+
     fn toggle_rulebook(&mut self, frame: &mut Frame) {
         self.rulebook.toggle(frame);
+    }
+
+    /// Whether the deck differs from what it was when last opened or saved.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.builder.deck_config() != self.saved_deck
+    }
+
+    /// Remembers the deck as it is now as saved.
+    fn mark_saved(&mut self) {
+        self.saved_deck = self.builder.deck_config();
+    }
+
+    /// Carries out `action` now, or asks first when there are unsaved changes.
+    fn leave_or_confirm(&mut self, frame: &mut Frame, action: LeaveAction) {
+        if self.has_unsaved_changes() {
+            self.pending_leave = Some(action);
+        } else {
+            self.carry_out_leave(frame, action);
+        }
+    }
+
+    fn carry_out_leave(&mut self, frame: &mut Frame, action: LeaveAction) {
+        match action {
+            LeaveAction::Back => frame.commands.push(ScreenCommand::Pop),
+            LeaveAction::Quit => frame.commands.push(ScreenCommand::Quit),
+            LeaveAction::OpenDeck => self.open_deck(frame),
+            LeaveAction::NewDeck => self.start_new_deck(),
+        }
+    }
+
+    /// The "Unsaved Changes" prompt, while one is pending (as the game definition editor's).
+    fn draw_unsaved_changes_prompt(&mut self, frame: &mut Frame) {
+        let Some(action) = self.pending_leave else { return };
+        let message = match action {
+            LeaveAction::OpenDeck => {
+                "You have unsaved changes to this deck. If you open another deck now, they will be lost."
+            }
+            LeaveAction::NewDeck => {
+                "You have unsaved changes to this deck. If you start a new deck now, they will be lost."
+            }
+            LeaveAction::Back | LeaveAction::Quit => {
+                "You have unsaved changes to this deck. If you leave now, they will be lost."
+            }
+        };
+        let actions = [DialogAction::text("Cancel"), DialogAction::new("Discard Changes", ButtonVariant::Danger)];
+        let spec = DialogSpec {
+            title: Some("Unsaved Changes"),
+            message: Some(message),
+            width: 440.0,
+            actions: &actions,
+            ..DialogSpec::default()
+        };
+        match frame.dialog("de:unsavedchanges", &spec, |_, _, _, _| 0.0) {
+            DialogResponse::Open | DialogResponse::Enter => {}
+            DialogResponse::Action(1) => {
+                self.pending_leave = None;
+                self.carry_out_leave(frame, action);
+            }
+            _ => self.pending_leave = None,
+        }
     }
 
     fn badge(frame: &mut Frame, center_x: f32, center_y: f32, fill: Color, text: &str, text_color: Color) {
@@ -555,6 +657,7 @@ impl DeckEditor {
                     for message in self.builder.load_deck(&deck) {
                         frame.ui.toast(&message, None);
                     }
+                    self.mark_saved();
                 }
                 LoadDeckResponse::Closed => {}
             }
@@ -564,7 +667,10 @@ impl DeckEditor {
             let response = self.with_store(frame, |_, frame, store| dialog.show(frame, &game, store));
             match response {
                 SaveDeckResponse::Open => self.save_dialog = Some(dialog),
-                SaveDeckResponse::Saved { .. } => self.builder.is_starter = dialog.deck().is_starter,
+                SaveDeckResponse::Saved { .. } => {
+                    self.builder.is_starter = dialog.deck().is_starter;
+                    self.mark_saved();
+                }
                 SaveDeckResponse::Closed => {}
             }
         }
@@ -574,6 +680,20 @@ impl DeckEditor {
 impl Screen for DeckEditor {
     fn title(&self) -> String {
         "Deck Editor".to_string()
+    }
+
+    /// Going back with unsaved changes asks first.
+    fn on_back(&mut self, frame: &mut Frame) {
+        self.leave_or_confirm(frame, LeaveAction::Back);
+    }
+
+    /// Closing the app with unsaved changes asks first (and cancels this quit).
+    fn quit(&mut self, _frame: &mut Frame) -> bool {
+        if self.has_unsaved_changes() {
+            self.pending_leave = Some(LeaveAction::Quit);
+            return true;
+        }
+        false
     }
 
     fn key_pressed(&mut self, frame: &mut Frame, key: &'static str, is_repeat: bool) {
@@ -593,6 +713,7 @@ impl Screen for DeckEditor {
         self.hovered_id = None;
         let title = format!("Edit Deck -- {}", self.builder.game.name);
         let actions = [
+            ToolbarAction { icon: "note_add", tooltip: "New Deck", id: Some("de:new"), disabled: false },
             ToolbarAction { icon: "folder_open", tooltip: "Open Deck...", id: Some("de:open"), disabled: false },
             ToolbarAction { icon: "save", tooltip: "Save Deck...", id: Some("de:save"), disabled: false },
         ];
@@ -615,11 +736,13 @@ impl Screen for DeckEditor {
             }
         }
         match clicked {
-            Some(0) => self.open_deck(frame),
-            Some(1) => self.save_deck(frame),
+            Some(0) => self.leave_or_confirm(frame, LeaveAction::NewDeck),
+            Some(1) => self.leave_or_confirm(frame, LeaveAction::OpenDeck),
+            Some(2) => self.save_deck(frame),
             _ => {}
         }
         self.show_dialogs(frame);
+        self.draw_unsaved_changes_prompt(frame);
     }
 }
 
@@ -718,5 +841,117 @@ mod tests {
         assert_eq!(builder.quantities_by_slot["main_deck"].quantity["b"], 2);
         assert!(builder.quantities_by_slot["side"].order.is_empty());
         assert!(builder.is_starter);
+    }
+
+    /// Draws the editor for one frame in the harness.
+    fn draw_editor(harness: &mut crate::app::harness::UiHarness, editor: &mut DeckEditor) {
+        harness.frame(|frame| editor.draw(frame, 0.0, 0.0, 1280.0, 720.0));
+    }
+
+    fn pops(harness: &crate::app::harness::UiHarness) -> usize {
+        harness.commands.iter().filter(|command| matches!(command, ScreenCommand::Pop)).count()
+    }
+
+    #[test]
+    fn leaving_an_unchanged_deck_does_not_ask() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        assert!(!editor.has_unsaved_changes());
+        harness.frame(|frame| editor.on_back(frame));
+        assert_eq!(pops(&harness), 1);
+        let mut quit_cancelled = true;
+        harness.frame(|frame| quit_cancelled = editor.quit(frame));
+        assert!(!quit_cancelled);
+    }
+
+    #[test]
+    fn leaving_with_unsaved_changes_asks_first() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        editor.builder_mut().add_copy("a").unwrap();
+        assert!(editor.has_unsaved_changes());
+
+        // Back: Cancel stays in the editor.
+        harness.frame(|frame| editor.on_back(frame));
+        assert_eq!(pops(&harness), 0);
+        draw_editor(&mut harness, &mut editor);
+        harness.click_region("de:unsavedchanges:a1", &mut |frame| editor.draw(frame, 0.0, 0.0, 1280.0, 720.0));
+        assert_eq!(pops(&harness), 0);
+        assert!(editor.pending_leave.is_none());
+
+        // Back again: Discard Changes leaves.
+        harness.frame(|frame| editor.on_back(frame));
+        draw_editor(&mut harness, &mut editor);
+        harness.click_region("de:unsavedchanges:a2", &mut |frame| editor.draw(frame, 0.0, 0.0, 1280.0, 720.0));
+        assert_eq!(pops(&harness), 1);
+
+        // Closing the app is held back too.
+        let mut quit_cancelled = false;
+        harness.frame(|frame| quit_cancelled = editor.quit(frame));
+        assert!(quit_cancelled);
+        assert_eq!(editor.pending_leave, Some(LeaveAction::Quit));
+    }
+
+    /// Clicks the region `id` in the editor, drawing a frame first so it is on screen.
+    fn click_in_editor(harness: &mut crate::app::harness::UiHarness, editor: &mut DeckEditor, id: &str) {
+        draw_editor(harness, editor);
+        harness.click_region(id, &mut |frame| editor.draw(frame, 0.0, 0.0, 1280.0, 720.0));
+    }
+
+    #[test]
+    fn open_deck_asks_first_when_the_deck_has_unsaved_changes() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        editor.builder_mut().add_copy("a").unwrap();
+        click_in_editor(&mut harness, &mut editor, "de:open");
+        assert_eq!(editor.pending_leave, Some(LeaveAction::OpenDeck));
+        assert!(editor.open_dialog.is_none(), "the deck list waits for the answer");
+
+        click_in_editor(&mut harness, &mut editor, "de:unsavedchanges:a2");
+        assert!(editor.pending_leave.is_none());
+        assert!(editor.open_dialog.is_some(), "Discard Changes goes on to the deck list");
+        assert_eq!(pops(&harness), 0);
+    }
+
+    #[test]
+    fn new_deck_empties_the_deck_and_clears_the_search() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        editor.filters.query = "zzz".to_string();
+
+        // Nothing to lose: New Deck starts over at once.
+        editor.builder_mut().add_copy("a").unwrap();
+        editor.mark_saved();
+        click_in_editor(&mut harness, &mut editor, "de:new");
+        assert!(editor.pending_leave.is_none());
+        assert_eq!(editor.builder.active().total(), 0);
+        assert!(editor.filters.query.is_empty(), "the search is cleared");
+        assert!(!editor.has_unsaved_changes(), "the new, empty deck counts as saved");
+
+        // Unsaved changes: asks first, and Cancel keeps the deck.
+        editor.builder_mut().add_copy("b").unwrap();
+        click_in_editor(&mut harness, &mut editor, "de:new");
+        assert_eq!(editor.pending_leave, Some(LeaveAction::NewDeck));
+        click_in_editor(&mut harness, &mut editor, "de:unsavedchanges:a1");
+        assert_eq!(editor.builder.active().total(), 1);
+
+        // Discard Changes empties it.
+        click_in_editor(&mut harness, &mut editor, "de:new");
+        click_in_editor(&mut harness, &mut editor, "de:unsavedchanges:a2");
+        assert_eq!(editor.builder.active().total(), 0);
+        assert!(!editor.has_unsaved_changes());
+        assert_eq!(pops(&harness), 0);
+    }
+
+    #[test]
+    fn saving_or_opening_a_deck_counts_as_saved() {
+        let mut editor = DeckEditor::new(game(), None, None);
+        editor.builder_mut().add_copy("a").unwrap();
+        editor.mark_saved();
+        assert!(!editor.has_unsaved_changes());
+        editor.builder_mut().remove_copy("a");
+        assert!(editor.has_unsaved_changes(), "removing a card is a change");
+        editor.builder_mut().add_copy("a").unwrap();
+        assert!(!editor.has_unsaved_changes(), "putting it back matches the saved deck again");
     }
 }

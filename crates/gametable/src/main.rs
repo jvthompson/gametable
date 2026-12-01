@@ -71,7 +71,7 @@ fn main() {
                 }
                 Box::new(practice)
             }),
-            // `GAMETABLE_GAME=<game id>`, `GAMETABLE_DECK_SETUP=add,rulebook`.
+            // `GAMETABLE_GAME=<game id>`, `GAMETABLE_DECK_SETUP=add,rulebook,leave`.
             Ok("deck_editor") => app.push_with_frame(|frame| {
                 let wanted = std::env::var("GAMETABLE_GAME").unwrap_or_default();
                 let library = frame.paths.games_folder(frame.settings).to_string_lossy().into_owned();
