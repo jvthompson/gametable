@@ -737,7 +737,14 @@ impl TableScreen {
                     self.confirm_give_die(widget_id, new_owner_id);
                 }
             }
-            MenuAction::PassTurn(player_id) => self.perform(TableAction::SetCurrentPlayer { player_id }),
+            MenuAction::PassTurn(player_id) => {
+                // In practice, passing the turn also switches to playing as that seat, as clicking
+                // its avatar does (a GameTable addition).
+                if self.is_local_practice {
+                    self.backend.session_mut().set_active_seat(Some(&player_id));
+                }
+                self.perform(TableAction::SetCurrentPlayer { player_id });
+            }
             MenuAction::CounterStep { widget_id, value } => {
                 self.perform(TableAction::SetWidgetValue { instance_id: widget_id, value })
             }

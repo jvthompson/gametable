@@ -766,6 +766,27 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   colours; picking one copies its hex into the field (not a live link: editing a game colour later doesn't change
   fields that used it). Colour fields elsewhere in the app are unchanged. Tests: `tests/game_colors_editor.rs`.
   Checked by capture of the General tab; the list dialog was only checked by tests.
+- [x] **Rotate card images** (2026-11-30): the card form's Image row starts with Rotate Image Left and Rotate Image
+  Right buttons (`rotate_left` / `rotate_right` icons, disabled without an image). Each turns the card's image file
+  90° and writes it back in place in its own format (`image_utils::rotate_image_file`, through the same
+  temporary-file `replace_image_file` as Shrink Card Art; PNG, JPEG or WebP, so a JPEG or WebP is re-encoded
+  lossily each turn), then drops the cached picture so it reloads. The game definition doesn't change; the card's
+  Orientation is left as it was. A card whose Card Back is Unique gets a second pair ("Rotate Unique Back
+  Left/Right") in front of the Card Back dropdown, for its unique back image (`unique_card_back_path_for` the front;
+  disabled when that file is missing). Tests: `tests/card_image_rotation.rs`, `image_utils` unit test. Checked by
+  capture (Star Wars Destiny's and Arkham's first cards, nothing clicked).
+- [x] **Deck editor unsaved changes** (2026-11-30): the deck editor remembers the deck as it was when it opened, or
+  last opened or saved (`DeckEditor::saved_deck`, compared through `deck_config()`), and Back or closing the app
+  with changes shows the same "Unsaved Changes" prompt as the game definition editor (Cancel / Discard Changes).
+  Open Deck asks the same way before showing the deck list (its message says "open another deck"). Dev hook: `GAMETABLE_DECK_SETUP=add,leave`. Tests:
+  `deck_editor` unit tests. Checked by capture.
+- [x] **Deck editor New Deck** (2026-11-30): a New Deck button (`note_add`) first in the deck editor's toolbar starts
+  over: every slot emptied, back to the first slot, Starter unticked (`DeckBuilder::clear`), and the card filters and
+  search reset. The empty deck counts as saved. With unsaved changes it asks first ("start a new deck"). Tests:
+  `deck_editor` unit tests.
+- [x] **Pass Turn To switches seats in practice** (2026-11-30): in a practice game, the table menu's Pass Turn To also
+  makes that seat the one being played (`set_active_seat`), as clicking its avatar does; the avatar click still works.
+  Server games are unchanged. Test: `pass_turn_marks_the_current_player` in `tests/table_controls.rs`.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1364,3 +1385,13 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   and each die keeps its own `colorHex`, so the live server wasn't redeployed. The live server's own copy of the
   Star Wars Destiny game still has the old die colours until it is uploaded again. CI passed on all three
   platforms and attached the Windows (21.6 MB), Linux (23.0 MB) and macOS (36.7 MB) zips.
+- 2026-11-30: Rotate card images (see "Beyond the port"): two buttons in front of the card form's Image field turn
+  the image file 90° either way and save it; a Unique card back gets its own pair in front of the Card Back
+  dropdown. Tests: `tests/card_image_rotation.rs`. Checked by capture; the image buttons were tried by hand.
+  Unique back buttons checked by capture and tests.
+- 2026-11-30: Deck editor unsaved changes (see "Beyond the port"): Back, quitting or Open Deck with an unsaved
+  deck asks first. Tests: `deck_editor` unit tests; checked by capture. Built for hand testing.
+- 2026-11-30: Deck editor New Deck button (see "Beyond the port"): empties the deck and clears the filters, asking
+  first about unsaved changes. Tests: `deck_editor` unit tests. Built for hand testing.
+- 2026-11-30: Pass Turn To in practice also switches to playing that seat (see "Beyond the port"). Test:
+  `tests/table_controls.rs`. Built for hand testing.

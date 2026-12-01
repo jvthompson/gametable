@@ -220,6 +220,8 @@ fn pass_turn_marks_the_current_player() {
     frame(&mut harness, &mut table);
     menu(&mut harness, &mut table, (900.0, 250.0), &["Pass Turn To", "Bea"]);
     assert_eq!(table.backend().session().state().current_player_id.as_deref(), Some("seat2"));
+    // In practice it also switches to playing as that seat, as clicking its avatar does.
+    assert_eq!(table.backend().session().acting_player_id(), "seat2");
 }
 
 #[test]
