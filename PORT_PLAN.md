@@ -1395,3 +1395,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   first about unsaved changes. Tests: `deck_editor` unit tests. Built for hand testing.
 - 2026-11-30: Pass Turn To in practice also switches to playing that seat (see "Beyond the port"). Test:
   `tests/table_controls.rs`. Built for hand testing.
+- 2026-11-30: Released v0.5.0+55 (rotate card images, deck editor unsaved changes and New Deck, Pass Turn To
+  switching the practice seat). No server redeploy: nothing in gametable-core or gametable-server changed. CI passed
+  on all three platforms and attached the Windows (21.6 MB), Linux (23.0 MB) and macOS (36.7 MB) zips.
