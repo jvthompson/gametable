@@ -1452,3 +1452,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   trialled the build on port 51299 without touching the live server; then a full deploy
   (same build) backed up to `~/backups/20261202-041847`, restarted, and all 14 games loaded and it listened again
   31 s after the restart. The put-the-old-build-back path hasn't been exercised.
+- 2026-12-02: Steam Deck downloads stalled at 0%% then failed with "Could not connect for downloads: connection
+  timed out". The asset channel (and `plain_http`) connected only to the first address the host name resolved to,
+  often an unreachable IPv6 one on Linux, while the lobby connection tried IPv4 first and every address. All three
+  now share `connection::connect_to_host`. Not yet re-tested on the Deck.

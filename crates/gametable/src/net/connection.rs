@@ -205,6 +205,23 @@ impl Connection {
 }
 
 /// luasocket's wording for common connect failures (shown as "Failed to connect: ...").
+/// Opens a TCP connection to `host`, trying each address it resolves to, IPv4 ones first (as
+/// luasocket's tcp() did), each for up to `timeout_per_address`. Every connection to a GameTable
+/// server goes through here, so a name that also resolves to an unreachable IPv6 address (common
+/// on Linux, e.g. the Steam Deck) still connects over IPv4.
+pub fn connect_to_host(host: &str, port: u16, timeout_per_address: Duration) -> Result<TcpStream, String> {
+    let mut addresses: Vec<_> = (host, port).to_socket_addrs().map_err(|_| "host not found".to_string())?.collect();
+    addresses.sort_by_key(|address| !address.is_ipv4());
+    let mut last_error = "host not found".to_string();
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, timeout_per_address) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = connect_error_text(&error),
+        }
+    }
+    Err(last_error)
+}
+
 fn connect_error_text(error: &std::io::Error) -> String {
     match error.kind() {
         ErrorKind::ConnectionRefused => "connection refused".to_string(),
@@ -231,22 +248,7 @@ impl Connector {
         let (sender, result) = mpsc::channel();
         let host = host.to_string();
         std::thread::spawn(move || {
-            let outcome = (|| {
-                let addresses: Vec<_> =
-                    (host.as_str(), port).to_socket_addrs().map_err(|_| "host not found".to_string())?.collect();
-                let timeout = Duration::from_secs_f64(CONNECT_TIMEOUT_SECONDS);
-                let mut last_error = "host not found".to_string();
-                // IPv4 first, as luasocket's tcp() did.
-                let mut ordered = addresses.clone();
-                ordered.sort_by_key(|address| !address.is_ipv4());
-                for address in ordered {
-                    match TcpStream::connect_timeout(&address, timeout) {
-                        Ok(stream) => return Ok(stream),
-                        Err(error) => last_error = connect_error_text(&error),
-                    }
-                }
-                Err(last_error)
-            })();
+            let outcome = (|| connect_to_host(&host, port, Duration::from_secs_f64(CONNECT_TIMEOUT_SECONDS)))();
             let _ = sender.send(outcome);
         });
         Connector { result }

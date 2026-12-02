@@ -3,11 +3,13 @@
 //! `src/net/asset_worker.lua` and `admin_upload_worker.lua`.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::time::Duration;
 
 use gametable_core::json::{JsonObject, JsonValue};
 use gametable_core::protocol::{decode_line, encode_line};
+
+use crate::net::connection::connect_to_host;
 
 pub struct AssetChannel {
     writer: TcpStream,
@@ -18,12 +20,7 @@ impl AssetChannel {
     /// Connects and says `assetHello` with the session token; `purpose` completes the error
     /// message "Could not connect ...": "for downloads" (asset worker) or "to upload" (admin upload).
     pub fn open(host: &str, port: u16, token: Option<&str>, purpose: &str) -> Result<AssetChannel, String> {
-        let address = (host, port)
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut addresses| addresses.next())
-            .ok_or_else(|| format!("Could not connect {purpose}: host not found"))?;
-        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(10))
+        let stream = connect_to_host(host, port, Duration::from_secs(10))
             .map_err(|error| format!("Could not connect {purpose}: {error}"))?;
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));

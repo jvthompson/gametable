@@ -2,8 +2,8 @@
 //! used: the public-IP lookup and the UPnP gateway's description and SOAP calls. Run it on a
 //! worker thread.
 
+use crate::net::connection::connect_to_host;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 /// A response's status code and body.
@@ -55,9 +55,7 @@ pub fn request(
     timeout: Duration,
 ) -> Result<HttpResponse, String> {
     let (host, port, path) = split_http_url(url).ok_or("not an http:// URL")?;
-    let address =
-        (host.as_str(), port).to_socket_addrs().map_err(|error| error.to_string())?.next().ok_or("host not found")?;
-    let mut stream = TcpStream::connect_timeout(&address, timeout).map_err(|error| error.to_string())?;
+    let mut stream = connect_to_host(&host, port, timeout)?;
     stream.set_read_timeout(Some(timeout)).map_err(|error| error.to_string())?;
     stream.set_write_timeout(Some(timeout)).map_err(|error| error.to_string())?;
     let host_header = if port == 80 { host.clone() } else { format!("{host}:{port}") };
