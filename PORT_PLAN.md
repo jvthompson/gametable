@@ -1449,4 +1449,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   by `kill -INT`; all 14 games loaded and it was listening on 51234 about 26 s later.
 - 2026-12-01: `tools/deploy-server.ps1` now targets the new local server (OpenSSH, no sudo, remote half
   `tools/server/update-server.sh`); the old VM's `install.sh` and `server.sh` are gone. A dry run built, uploaded and
-  trialled the build on port 51299 without touching the live server. A full deploy with it hasn't been run yet.
+  trialled the build on port 51299 without touching the live server; then a full deploy
+  (same build) backed up to `~/backups/20261202-041847`, restarted, and all 14 games loaded and it listened again
+  31 s after the restart. The put-the-old-build-back path hasn't been exercised.
