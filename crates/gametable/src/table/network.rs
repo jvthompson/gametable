@@ -80,6 +80,9 @@ impl TableBackend for NetworkHostBackend {
                 self.engine.publish_arrow_drag_preview(&acting, corners, &mut *server);
             }
             TableAction::EndArrowDragPreview => self.engine.clear_arrow_drag_preview(&acting, &mut *server),
+            TableAction::PingTable { fraction_x, fraction_y } => {
+                self.engine.publish_table_ping(&acting, fraction_x, fraction_y, &mut *server)
+            }
             action => {
                 apply_as_host(&mut self.engine.session, action);
                 self.engine.broadcast_if_notified(&mut *server);

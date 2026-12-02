@@ -19,6 +19,8 @@ pub enum SoundEffect {
     Tap,
     Untap,
     Error,
+    /// A light knock on the table (a table ping).
+    Knock,
 }
 
 impl SoundEffect {
@@ -30,6 +32,7 @@ impl SoundEffect {
             SoundEffect::Tap => "tap.wav",
             SoundEffect::Untap => "untap.wav",
             SoundEffect::Error => "error.wav",
+            SoundEffect::Knock => "knock.wav",
         }
     }
 }

@@ -154,6 +154,10 @@ pub mod game_requests {
     pub const CARD_DRAG_PREVIEW_END: &str = "cardDragPreviewEnd";
     pub const ARROW_DRAG_PREVIEW: &str = "arrowDragPreview";
     pub const ARROW_DRAG_PREVIEW_END: &str = "arrowDragPreviewEnd";
+    /// GameTable addition: `{fx, fy}` taps the table there to draw everyone's attention (Tab + click).
+    /// The host relays it to the other players as `tablePing {playerId, fx, fy}`. Hosts that don't
+    /// know it (the Go server, LÖVE hosts) ignore it.
+    pub const TABLE_PING: &str = "tablePing";
 }
 
 /// Wire names of messages every connection type uses, and the authority's game messages.

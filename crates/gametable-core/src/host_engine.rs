@@ -17,7 +17,7 @@ use crate::models::{
     BoardCarry, BoardKind, BoardWidgetKind, BoardZonePosition, DeckConfig, GameDefinition, MovedBoard, PlayerInfo,
     PlayerRole, TableState, WidgetSizeOverride,
 };
-use crate::session::{ArrowDragPreview, CardDragPreview, Session, SessionError};
+use crate::session::{ArrowDragPreview, CardDragPreview, Session, SessionError, TablePing};
 use crate::stack_utils::stack_of;
 use crate::state_filter::filter_state_for_recipient;
 
@@ -684,6 +684,11 @@ impl HostEngine {
                 self.publish_arrow_drag_preview(client_id, corners, transport);
             }
             "arrowDragPreviewEnd" => self.clear_arrow_drag_preview(client_id, transport),
+            "tablePing" => {
+                if let (Some(fraction_x), Some(fraction_y)) = (p.number("fx"), p.number("fy")) {
+                    self.publish_table_ping(client_id, fraction_x, fraction_y, transport);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -753,6 +758,30 @@ impl HostEngine {
         }
         let payload = JsonObject::new().with("playerId", player_id);
         transport.broadcast("arrowDragPreviewEnd", payload.into(), self.except_for(player_id).as_deref());
+    }
+
+    /// A player tapped the table (Tab + click) to draw attention to a spot: everyone else sees
+    /// rings there and hears a knock. A peer host's own table shows other players' pings from the
+    /// session; its own ping it has already shown.
+    pub fn publish_table_ping(
+        &mut self,
+        player_id: &str,
+        fraction_x: f64,
+        fraction_y: f64,
+        transport: &mut dyn HostTransport,
+    ) {
+        if !fraction_x.is_finite() || !fraction_y.is_finite() {
+            return;
+        }
+        if player_id != self.host_player_id {
+            self.session.queue_table_ping_to_show(TablePing {
+                player_id: player_id.to_string(),
+                fraction_x,
+                fraction_y,
+            });
+        }
+        let payload = JsonObject::new().with("playerId", player_id).with("fx", fraction_x).with("fy", fraction_y);
+        transport.broadcast("tablePing", payload.into(), self.except_for(player_id).as_deref());
     }
 
     /// The game definition this engine serves.

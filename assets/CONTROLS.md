@@ -23,7 +23,8 @@
 | Click a player's avatar | Practice games: act as that seat |
 | Mouse wheel over the table | Zoom in/out around the cursor |
 | Middle-button drag on the table | Pan your own camera |
-| Tab + drag on the table | Draw an arrow everyone can see (fades after 5 seconds) |
+| Tab + click on the table | Ping that spot: rings and a knock draw every player's attention to it |
+| Tab + drag on the table | Draw an arrow everyone can see (fades after 5 seconds); its start is pinged too |
 | Drag a game board's handle | Move one of your own player boards, with the zones on it and the cards, counters and tokens lying on it (they keep their place on the board and turn with it; other players' cards stay put); everyone sees where you leave it. Press **Q** / **E** while dragging to turn it a quarter turn counter-clockwise / clockwise. The handle shows after you right-click the board and pick **Unlock Board**; **Lock Board** hides it again and **Reset Board Position** puts the board back |
 | Drag on empty table | Box select: every card, pile and token of yours the box touches is selected (tinted in the selection color, set in **Settings > Table**) |
 | Shift + drag on empty table | Add to the selection |

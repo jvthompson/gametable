@@ -1497,7 +1497,7 @@ impl TableScreen {
                 TableScreen::draw_arrow(frame, from, to, self.arrow_color(widget.creator_id.as_deref()));
             }
         }
-        if let Some(arrow) = &self.arrow_drag {
+        if let Some(arrow) = self.arrow_drag.as_ref().filter(|arrow| arrow.has_started) {
             let from = self.world_to_screen(arrow.start.0, arrow.start.1);
             let to = self.world_to_screen(arrow.current.0, arrow.current.1);
             TableScreen::draw_arrow(frame, from, to, self.arrow_color(Some(&self.acting_player_id)));
@@ -1585,6 +1585,7 @@ impl TableScreen {
         self.draw_board_handles(frame);
         self.draw_table_piles(frame);
         self.draw_table_widgets(frame);
+        self.draw_table_pings(frame);
         self.draw_arrows(frame);
         self.draw_remote_ghosts(frame);
         self.draw_flight(frame);

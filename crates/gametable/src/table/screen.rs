@@ -349,6 +349,8 @@ pub struct TableScreen {
     /// The boards drawn last frame (for the handles and the table menu).
     pub(super) boards_shown: Vec<BoardOnTable>,
     pub(super) arrow_drag: Option<crate::table::input::ArrowDrag>,
+    /// Table pings whose rings are still expanding (this player's and the others').
+    pub(super) table_pings_showing: Vec<crate::table::table_ping::ShowingTablePing>,
     pub(super) middle_pan: Option<crate::table::input::MiddlePan>,
     pub(super) click_item: Option<HitItem>,
     pub(super) right_press_item: Option<HitItem>,
@@ -460,6 +462,7 @@ impl TableScreen {
             unlocked_boards: HashSet::new(),
             boards_shown: Vec::new(),
             arrow_drag: None,
+            table_pings_showing: Vec::new(),
             middle_pan: None,
             click_item: None,
             right_press_item: None,
@@ -643,13 +646,15 @@ impl TableScreen {
     }
 
     pub(super) fn perform(&mut self, action: TableAction) {
-        // Drag previews go out every frame of a drag and don't change what this player sees.
+        // Drag previews (and table pings) go out to the other players and don't change what this
+        // player sees.
         let is_drag_preview = matches!(
             action,
             TableAction::PreviewCardDrag { .. }
                 | TableAction::EndCardDragPreview
                 | TableAction::PreviewArrowDrag { .. }
                 | TableAction::EndArrowDragPreview
+                | TableAction::PingTable { .. }
         );
         if !is_drag_preview {
             self.table_changed_by_input = true;
@@ -1517,7 +1522,7 @@ impl TableScreen {
         self.space_down = false;
         self.tab_down = false;
         self.box_select = None;
-        if self.arrow_drag.take().is_some() {
+        if self.arrow_drag.take().is_some_and(|arrow| arrow.has_started) {
             self.perform(TableAction::EndArrowDragPreview);
         }
     }
@@ -1709,7 +1714,7 @@ impl TableScreen {
         let available = self.keys_available(frame);
         let dragging = self.drag.as_ref().is_some_and(|drag| drag.started);
         let tab = available && frame.keyboard.is_down(&["tab"]) && !dragging;
-        if self.tab_down && !tab && self.arrow_drag.take().is_some() {
+        if self.tab_down && !tab && self.arrow_drag.take().is_some_and(|arrow| arrow.has_started) {
             self.perform(TableAction::EndArrowDragPreview);
         }
         self.tab_down = tab;

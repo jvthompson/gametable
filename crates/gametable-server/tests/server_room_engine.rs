@@ -64,6 +64,14 @@ async fn deal_draw_filter_spectate_and_previews() {
     a.send("cardDragPreview", preview).await;
     b.expect("cardDragPreview").await;
     assert!(a.latest("cardDragPreview").await.is_none(), "the sender got its own preview back");
+
+    // So do table pings, with who pinged and where.
+    a.send("tablePing", object([("fx", 0.25.into()), ("fy", 0.75.into())])).await;
+    let ping = b.expect("tablePing").await;
+    assert_eq!(ping.payload.get("playerId").and_then(JsonValue::as_str), Some(a_id.as_str()));
+    assert_eq!(ping.payload.get("fx").and_then(JsonValue::as_f64), Some(0.25));
+    assert_eq!(ping.payload.get("fy").and_then(JsonValue::as_f64), Some(0.75));
+    assert!(a.latest("tablePing").await.is_none(), "the sender got its own ping back");
 }
 
 #[tokio::test(flavor = "multi_thread")]

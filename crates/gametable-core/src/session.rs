@@ -90,6 +90,18 @@ pub struct ArrowDragPreview {
     pub fraction_y2: f64,
 }
 
+/// Another player tapping the table to draw attention to a spot (GameTable addition).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TablePing {
+    pub player_id: String,
+    pub fraction_x: f64,
+    pub fraction_y: f64,
+}
+
+/// How many received table pings wait for the table screen to show them. Older ones are dropped,
+/// so a session nobody draws (the lobby server's) never piles them up.
+const MAX_WAITING_TABLE_PINGS: usize = 8;
+
 /// Work scheduled for later by [`Session::update`].
 #[derive(Debug, Clone, PartialEq)]
 enum TimerAction {
@@ -129,6 +141,8 @@ pub struct Session {
     /// Other players' drag ghosts, keyed by player id.
     pub card_drag_previews: HashMap<String, CardDragPreview>,
     pub arrow_drag_previews: HashMap<String, ArrowDragPreview>,
+    /// Other players' table pings that the table screen hasn't shown yet.
+    table_pings_waiting_to_show: Vec<TablePing>,
 }
 
 /// A widget zone's `widgetKind` -> the kind of the widget it docks.
@@ -213,7 +227,21 @@ impl Session {
             timers: Vec::new(),
             card_drag_previews: HashMap::new(),
             arrow_drag_previews: HashMap::new(),
+            table_pings_waiting_to_show: Vec::new(),
         }
+    }
+
+    /// Keeps another player's table ping until the table screen shows it.
+    pub fn queue_table_ping_to_show(&mut self, ping: TablePing) {
+        if self.table_pings_waiting_to_show.len() >= MAX_WAITING_TABLE_PINGS {
+            self.table_pings_waiting_to_show.remove(0);
+        }
+        self.table_pings_waiting_to_show.push(ping);
+    }
+
+    /// The table pings received since the last call, oldest first.
+    pub fn take_table_pings_to_show(&mut self) -> Vec<TablePing> {
+        std::mem::take(&mut self.table_pings_waiting_to_show)
     }
 
     /// Deals a new game: each player's card zones, then widget zones, then shared card zones.

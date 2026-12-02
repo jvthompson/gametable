@@ -247,6 +247,11 @@ pub enum TableAction {
         fraction_y2: f64,
     },
     EndArrowDragPreview,
+    /// Tab + click: rings and a knock at this spot for the other players (fractions of the table).
+    PingTable {
+        fraction_x: f64,
+        fraction_y: f64,
+    },
 }
 
 /// Where the table's session lives and where its actions go.
@@ -527,6 +532,9 @@ pub fn request_message(action: &TableAction) -> (&'static str, JsonValue) {
                 .with("fy2", *fraction_y2),
         ),
         TableAction::EndArrowDragPreview => (requests::ARROW_DRAG_PREVIEW_END, object()),
+        TableAction::PingTable { fraction_x, fraction_y } => {
+            (requests::TABLE_PING, object().with("fx", *fraction_x).with("fy", *fraction_y))
+        }
     };
     (message_type, JsonValue::Object(payload))
 }
@@ -744,10 +752,11 @@ pub fn apply_as_host(session: &mut Session, action: TableAction) {
         TableAction::CreateCardFromLibrary { definition_id, x, y } => {
             session.create_card_from_library(&definition_id, x, y, acting)
         }
-        // A practice game has nobody to show drag previews to.
+        // A practice game has nobody to show drag previews or table pings to.
         TableAction::PreviewCardDrag { .. }
         | TableAction::EndCardDragPreview
         | TableAction::PreviewArrowDrag { .. }
-        | TableAction::EndArrowDragPreview => {}
+        | TableAction::EndArrowDragPreview
+        | TableAction::PingTable { .. } => {}
     }
 }

@@ -1238,6 +1238,14 @@ impl ClientGame {
                     }
                 }
             }
+            "tablePing" => {
+                let Some(table) = &mut self.table else { return };
+                let number = |key: &str| payload.get(key).and_then(JsonValue::as_f64);
+                let (Some(fraction_x), Some(fraction_y)) = (number("fx"), number("fy")) else { return };
+                let player_id = payload.get("playerId").and_then(JsonValue::as_str).unwrap_or("").to_string();
+                let ping = gametable_core::session::TablePing { player_id, fraction_x, fraction_y };
+                table.backend_mut().session_mut().queue_table_ping_to_show(ping);
+            }
             "fullState" => {
                 let Ok(state) = TableState::from_json(payload) else { return };
                 match &mut self.table {

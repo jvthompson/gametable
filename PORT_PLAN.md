@@ -787,6 +787,15 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - [x] **Pass Turn To switches seats in practice** (2026-11-30): in a practice game, the table menu's Pass Turn To also
   makes that seat the one being played (`set_active_seat`), as clicking its avatar does; the avatar click still works.
   Server games are unchanged. Test: `pass_turn_marks_the_current_player` in `tests/table_controls.rs`.
+- [~] **Table ping** (2026-12-01): Tab + click on the table taps it to draw everyone's attention: three translucent
+  rings in the pinger's colour expand from the spot (`table/table_ping.rs`) and a light knock plays
+  (`assets/audio/knock.wav`, made by `tools/make_knock_sound.py`). Dragging on from the same press draws the arrow
+  once the mouse is 20 screen points from the press (`ARROW_START_DISTANCE`; until then nothing is drawn, previewed
+  or created), so every arrow pings its start once and a wobbly click stays a ping. New message `tablePing {fx, fy}` (client to host); the host
+  relays `tablePing {playerId, fx, fy}` to everyone but the sender (`HostEngine::publish_table_ping`); a peer host
+  shows joined players' pings through `Session::queue_table_ping_to_show`. The Go server and LÖVE hosts ignore it,
+  so pings only reach others in games hosted by GameTable. Practice games show the ping locally only. Tests:
+  `table_ping` unit tests, relay check in `tests/server_room_engine.rs`. Not yet tried by hand.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1398,3 +1407,5 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-11-30: Released v0.5.0+55 (rotate card images, deck editor unsaved changes and New Deck, Pass Turn To
   switching the practice seat). No server redeploy: nothing in gametable-core or gametable-server changed. CI passed
   on all three platforms and attached the Windows (21.6 MB), Linux (23.0 MB) and macOS (36.7 MB) zips.
+- 2026-12-01: Table ping (see "Beyond the port"): Tab + click rings and a knock for every player, also when an arrow
+  starts. Not yet committed or tried by hand.

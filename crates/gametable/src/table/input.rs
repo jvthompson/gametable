@@ -144,11 +144,35 @@ pub struct BoxSelect {
     pub additive: bool,
 }
 
+/// How far (screen points) the mouse has to move from a Tab + press before an arrow appears, so a
+/// Tab + click that wobbles a little stays just a ping.
+pub const ARROW_START_DISTANCE: f32 = 20.0;
+
 /// An arrow being drawn with Tab (world units).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArrowDrag {
     pub start: (f32, f32),
     pub current: (f32, f32),
+    /// Where the Tab + press happened, on screen.
+    pub press_on_screen: (f32, f32),
+    /// Whether the mouse has moved [`ARROW_START_DISTANCE`] from the press. Until then the arrow
+    /// isn't drawn, shown to the other players or created.
+    pub has_started: bool,
+}
+
+impl ArrowDrag {
+    pub fn new(start: (f32, f32), press_on_screen: (f32, f32)) -> ArrowDrag {
+        ArrowDrag { start, current: start, press_on_screen, has_started: false }
+    }
+
+    /// Follows the mouse; the arrow starts once the mouse is far enough from the press.
+    pub fn follow_mouse(&mut self, world_point: (f32, f32), mouse_on_screen: (f32, f32)) {
+        self.current = world_point;
+        let (dx, dy) = (mouse_on_screen.0 - self.press_on_screen.0, mouse_on_screen.1 - self.press_on_screen.1);
+        if (dx * dx + dy * dy).sqrt() >= ARROW_START_DISTANCE {
+            self.has_started = true;
+        }
+    }
 }
 
 /// A zone being moved on its playmat with Ctrl + drag: whose mat (a player id, or `__shared`),
@@ -1178,17 +1202,21 @@ impl TableScreen {
 
         // Arrow drawing (Tab + drag on the table).
         if let Some(mut arrow) = self.arrow_drag {
-            arrow.current = self.screen_to_world(mouse_x, mouse_y);
+            let world_point = self.screen_to_world(mouse_x, mouse_y);
+            arrow.follow_mouse(world_point, (mouse_x, mouse_y));
             self.arrow_drag = Some(arrow);
-            if frame.time - self.last_preview_at >= PREVIEW_THROTTLE {
+            if arrow.has_started && frame.time - self.last_preview_at >= PREVIEW_THROTTLE {
                 self.last_preview_at = frame.time;
                 self.send_arrow_preview();
             }
             if frame.ui.mouse_released(1) {
-                self.perform(TableAction::EndArrowDragPreview);
                 self.arrow_drag = None;
+                if arrow.has_started {
+                    self.perform(TableAction::EndArrowDragPreview);
+                }
                 let (dx, dy) = (arrow.current.0 - arrow.start.0, arrow.current.1 - arrow.start.1);
-                if (dx * dx + dy * dy).sqrt() >= 4.0 {
+                // An arrow pulled back onto its start isn't kept.
+                if arrow.has_started && (dx * dx + dy * dy).sqrt() >= 4.0 {
                     let to_canonical = |point: (f32, f32)| {
                         local_pixel_to_canonical(
                             f64::from(point.0),
@@ -1284,10 +1312,11 @@ impl TableScreen {
                 return;
             }
             if self.tab_down && is_table_kind(&item.kind) && self.is_over_table(mouse_x, mouse_y) {
+                // Tab + click pings the spot; dragging on from the same press draws an arrow.
                 let start = self.screen_to_world(mouse_x, mouse_y);
-                self.arrow_drag = Some(ArrowDrag { start, current: start });
+                self.ping_table_at(frame, start);
+                self.arrow_drag = Some(ArrowDrag::new(start, (mouse_x, mouse_y)));
                 self.last_preview_at = 0.0;
-                self.send_arrow_preview();
                 return;
             }
             match &item.kind {
@@ -1406,5 +1435,21 @@ impl TableScreen {
             }
         }
         self.refresh_selection();
+    }
+}
+
+#[cfg(test)]
+mod arrow_drag_tests {
+    use super::{ARROW_START_DISTANCE, ArrowDrag};
+
+    #[test]
+    fn an_arrow_starts_only_once_the_mouse_is_far_enough_from_the_press() {
+        let mut arrow = ArrowDrag::new((100.0, 100.0), (500.0, 300.0));
+        arrow.follow_mouse((110.0, 100.0), (500.0 + ARROW_START_DISTANCE - 1.0, 300.0));
+        assert!(!arrow.has_started, "a small wobble is still just a ping");
+        arrow.follow_mouse((130.0, 100.0), (500.0 + ARROW_START_DISTANCE, 300.0));
+        assert!(arrow.has_started);
+        arrow.follow_mouse((100.0, 100.0), (500.0, 300.0));
+        assert!(arrow.has_started, "once started, it stays started");
     }
 }

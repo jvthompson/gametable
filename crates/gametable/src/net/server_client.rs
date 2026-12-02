@@ -36,8 +36,15 @@ pub type SharedServer = Rc<RefCell<ServerClient>>;
 pub type ResponseCallback = Box<dyn FnOnce(&JsonValue)>;
 
 /// Messages that belong to the game screen rather than the lobby.
-const GAME_MESSAGE_TYPES: [&str; 6] =
-    ["gameData", "fullState", "cardDragPreview", "cardDragPreviewEnd", "arrowDragPreview", "arrowDragPreviewEnd"];
+const GAME_MESSAGE_TYPES: [&str; 7] = [
+    "gameData",
+    "fullState",
+    "cardDragPreview",
+    "cardDragPreviewEnd",
+    "arrowDragPreview",
+    "arrowDragPreviewEnd",
+    "tablePing",
+];
 
 /// `S.DISCONNECT_MESSAGES`.
 fn disconnect_message_for(reason: &str) -> Option<&'static str> {

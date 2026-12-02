@@ -1019,6 +1019,7 @@ impl TableScreen {
     /// the original's stacking order.
     pub fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         self.read_table_from_session();
+        self.show_received_table_pings(frame);
         if self.table_rect.is_some() {
             self.table_changed_by_input = false;
             self.process_input(frame);
