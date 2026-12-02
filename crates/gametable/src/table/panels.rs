@@ -4,6 +4,7 @@
 
 use std::f32::consts::PI;
 
+use gametable_core::coin::{CoinSide, is_flip_command};
 use gametable_core::deck_widget_zones::parse_deck_widget_zone_id;
 use gametable_core::dice::{DiceRoll, parse_roll_command};
 use gametable_core::models::{
@@ -18,6 +19,7 @@ use crate::data::save_files::local_now;
 use crate::graphics::draw_list::Color;
 use crate::table::card_pool_grid::{TILE_CARD_HEIGHT, TILE_CARD_WIDTH, TILE_SCALE};
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, PreviewFace, orientation_turns, shown_orientation};
+use crate::table::coin_flip::{CoinFlipAnnouncement, draw_coin_tosses};
 use crate::table::dice::draw_dice_tray;
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::menus::TableDialog;
@@ -46,16 +48,18 @@ struct LocalChatReply {
     text: String,
     /// Set for `/roll`, so the dice are thrown.
     dice_roll: Option<DiceRoll>,
+    /// Set for `/flip`, so the coin is tossed.
+    coin_flip: Option<CoinSide>,
 }
 
 /// Practice games run /flip and /roll locally; anything else is posted as typed.
 fn local_chat_reply(text: &str, random: &mut dyn RandomIndexSource) -> Option<LocalChatReply> {
-    if text.trim_end() == "/flip" {
-        let side = if random.random_from_one_to(2) == 1 { "Heads" } else { "Tails" };
-        return Some(LocalChatReply { text: format!("flipped: {side}"), dice_roll: None });
+    if is_flip_command(text) {
+        let side = CoinSide::flip(random);
+        return Some(LocalChatReply { text: side.chat_text(), dice_roll: None, coin_flip: Some(side) });
     }
     let dice_roll = DiceRoll::roll(parse_roll_command(text)?, random);
-    Some(LocalChatReply { text: dice_roll.chat_text(), dice_roll: Some(dice_roll) })
+    Some(LocalChatReply { text: dice_roll.chat_text(), dice_roll: Some(dice_roll), coin_flip: None })
 }
 
 const WHITE: Color = fixed::WHITE;
@@ -469,8 +473,15 @@ impl TableScreen {
         let time_label = format!("{:02}:{:02}", now.hour, now.minute);
         let reply = local_chat_reply(text, &mut SystemRandom);
         let posted = reply.as_ref().map_or_else(|| text.to_string(), |reply| reply.text.clone());
-        if let Some(dice_roll) = reply.and_then(|reply| reply.dice_roll) {
+        if let Some(dice_roll) = reply.as_ref().and_then(|reply| reply.dice_roll.clone()) {
             self.pending_dice_rolls.push((name.clone(), dice_roll));
+        }
+        // A flip goes into the game log once the coin lands, not into the chat, to keep the suspense.
+        if let Some(side) = reply.and_then(|reply| reply.coin_flip) {
+            let flipper_id = self.acting_player_id.clone();
+            self.pending_coin_flips.push(CoinFlipAnnouncement { flipper_name: name.clone(), flipper_id, side });
+            self.backend_mut().session_mut().log_coin_flip_once_landed(&name, side);
+            return;
         }
         self.local_chat.push(ChatLine { time_label, name, text: posted });
     }
@@ -516,8 +527,8 @@ impl TableScreen {
             let message = std::mem::take(&mut self.quick_chat_text);
             if !message.trim().is_empty() {
                 self.send_chat_message(&message);
-                // A roll's result shows on the dice banner, so only other messages open the chat.
-                if parse_roll_command(&message).is_none() {
+                // A roll's or flip's result shows on its banner, so only other messages open the chat.
+                if parse_roll_command(&message).is_none() && !is_flip_command(&message) {
                     self.chat_open = true;
                 }
             }
@@ -1082,6 +1093,9 @@ impl TableScreen {
         }
         if !self.dice_tray.is_empty() {
             frame.overlay(|frame| draw_dice_tray(frame, &self.dice_tray));
+        }
+        if !self.coin_tosses.is_empty() {
+            frame.overlay(|frame| draw_coin_tosses(frame, &self.coin_tosses));
         }
         frame.overlay(|frame| self.draw_drag_feedback(frame));
         // The card preview renders above everything, chat included.

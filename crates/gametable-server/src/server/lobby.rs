@@ -4,8 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rand::RngExt;
-
+use gametable_core::coin::CoinSide;
 use gametable_core::dice::{DiceRoll, ROLL_USAGE, parse_roll_argument};
 use gametable_core::json::{JsonObject, JsonValue};
 use gametable_core::util::SystemRandom;
@@ -158,6 +157,8 @@ struct ChatCommandResult {
     text: String,
     /// Set for `/roll`, so every client can show the same dice.
     dice_roll: Option<DiceRoll>,
+    /// Set for `/flip`, so every client can show the coin land the same way.
+    coin_flip: Option<CoinSide>,
 }
 
 impl Request<'_> {
@@ -207,16 +208,19 @@ impl Request<'_> {
         }
         let server = self.server;
         let mut dice_roll = None;
+        let mut coin_flip = None;
         if let Some(command) = text.strip_prefix('/') {
             match self.handle_chat_command(command, user, &room_id) {
                 Some(result) => {
                     text = result.text;
                     dice_roll = result.dice_roll;
+                    coin_flip = result.coin_flip;
                 }
                 None => return,
             }
         }
-        let line = ChatLine { user_id: user.id.clone(), name: user.name.clone(), text, at: unix_now(), dice_roll };
+        let line =
+            ChatLine { user_id: user.id.clone(), name: user.name.clone(), text, at: unix_now(), dice_roll, coin_flip };
         if room_id.is_empty() {
             log!(server, "[lobby chat] {}: {}", user.name, line.text);
             let chat_history = server.settings().chat_history;
@@ -248,6 +252,9 @@ impl Request<'_> {
         for connection in members {
             connection.send_line(message.clone());
         }
+        if let Some(side) = line.coin_flip {
+            server.log_coin_flip_in_room_game(&room_id, line.name.clone(), side);
+        }
     }
 
     /// Turns a slash command into the text broadcast as the sender's chat line. `None` when nothing
@@ -271,13 +278,13 @@ impl Request<'_> {
                 None
             }
             "flip" => {
-                let result = if rand::rng().random_range(0..2) == 1 { "Tails" } else { "Heads" };
-                Some(ChatCommandResult { text: format!("flipped: {result}"), dice_roll: None })
+                let side = CoinSide::flip(&mut SystemRandom);
+                Some(ChatCommandResult { text: side.chat_text(), dice_roll: None, coin_flip: Some(side) })
             }
             "roll" => match parse_roll_argument(argument) {
                 Some(request) => {
                     let dice_roll = DiceRoll::roll(request, &mut SystemRandom);
-                    Some(ChatCommandResult { text: dice_roll.chat_text(), dice_roll: Some(dice_roll) })
+                    Some(ChatCommandResult { text: dice_roll.chat_text(), dice_roll: Some(dice_roll), coin_flip: None })
                 }
                 None => {
                     self.toast(ROLL_USAGE);

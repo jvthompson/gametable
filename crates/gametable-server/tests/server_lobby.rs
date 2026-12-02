@@ -6,6 +6,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
+use gametable_core::coin::CoinSide;
 use gametable_core::dice::DiceRoll;
 use gametable_core::json::JsonValue;
 use gametable_server::PROTOCOL_VERSION;
@@ -186,6 +187,10 @@ async fn chat_commands() {
     b.send("chatSend", object([("text", "/flip".into())])).await;
     let message = a.expect("chat").await;
     assert!(message.contains("\"text\":\"flipped: "), "flip: {}", message.line);
+    // The side is carried on the line too, so clients toss a coin that lands the same way.
+    let line = message.payload.get("line").expect("line");
+    let side = CoinSide::from_json(line.get("coinFlip").expect("coinFlip")).expect("heads or tails");
+    assert_eq!(line.get("text").and_then(JsonValue::as_str), Some(side.chat_text().as_str()));
 
     b.send("chatSend", object([("text", "/roll d6".into())])).await;
     let message = a.expect("chat").await;

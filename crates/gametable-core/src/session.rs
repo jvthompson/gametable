@@ -12,6 +12,7 @@
 //!
 //! [`HostEngine`]: crate::host_engine::HostEngine
 
+use crate::coin::{CoinSide, SECONDS_UNTIL_COIN_LANDS};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -106,6 +107,7 @@ const MAX_WAITING_TABLE_PINGS: usize = 8;
 #[derive(Debug, Clone, PartialEq)]
 enum TimerAction {
     DeleteArrowIfPresent { instance_id: String },
+    LogCoinFlip { flipper_name: String, side: CoinSide },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -385,8 +387,25 @@ impl Session {
                         self.delete_widget(&instance_id);
                     }
                 }
+                TimerAction::LogCoinFlip { flipper_name, side } => {
+                    let message = format!("{flipper_name} {}", side.log_text());
+                    let entry = LogEntry::new(self.elapsed_milliseconds(), message);
+                    self.state.log.push(entry);
+                    // Nothing else changed, so the revision is bumped here for the new entry to
+                    // be sent to the players.
+                    self.state.revision += 1;
+                    self.notify();
+                }
             }
         }
+    }
+
+    /// A `/flip` (GameTable addition): goes into the game log once the coin every player sees has
+    /// landed ([`SECONDS_UNTIL_COIN_LANDS`]), keeping the suspense. Takes the flipper's name, as a
+    /// spectator flipping has no seat to name them by.
+    pub fn log_coin_flip_once_landed(&mut self, flipper_name: &str, side: CoinSide) {
+        let action = TimerAction::LogCoinFlip { flipper_name: flipper_name.to_string(), side };
+        self.schedule(f64::from(SECONDS_UNTIL_COIN_LANDS), action);
     }
 
     fn schedule(&mut self, delay_seconds: f64, action: TimerAction) {

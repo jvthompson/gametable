@@ -501,8 +501,14 @@ impl Request<'_> {
         if text.chars().count() > MAX_TRADE_CHAT_CHARACTERS {
             text = text.chars().take(MAX_TRADE_CHAT_CHARACTERS).collect();
         }
-        let line =
-            ChatLine { user_id: user.id.clone(), name: user.name.clone(), text, at: unix_now(), dice_roll: None };
+        let line = ChatLine {
+            user_id: user.id.clone(),
+            name: user.name.clone(),
+            text,
+            at: unix_now(),
+            dice_roll: None,
+            coin_flip: None,
+        };
         let connections = {
             let mut state = self.server.state();
             if !self.check_trade_member(&state, trade_id) {

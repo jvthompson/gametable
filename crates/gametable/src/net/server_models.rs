@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use gametable_core::coin::CoinSide;
 use gametable_core::dice::DiceRoll;
 use gametable_core::json::JsonValue;
 
@@ -208,6 +209,10 @@ pub struct ServerChatLine {
     pub text: String,
     /// The dice behind a `/roll` line (GameTable servers only).
     pub dice_roll: Option<DiceRoll>,
+    /// The side a `/flip` landed on (GameTable servers only).
+    pub coin_flip: Option<CoinSide>,
+    /// Who sent the line.
+    pub user_id: String,
 }
 
 impl ServerChatLine {
@@ -217,6 +222,8 @@ impl ServerChatLine {
             name: text(value, "name"),
             text: text(value, "text"),
             dice_roll: value.get("diceRoll").and_then(DiceRoll::from_json),
+            coin_flip: value.get("coinFlip").and_then(CoinSide::from_json),
+            user_id: text(value, "userId"),
         }
     }
 }

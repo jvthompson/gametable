@@ -5,6 +5,7 @@
 //! depend on it, so the rules can never drift apart.
 
 pub mod card_filters;
+pub mod coin;
 pub mod color;
 pub mod deck_widget_zones;
 pub mod dice;

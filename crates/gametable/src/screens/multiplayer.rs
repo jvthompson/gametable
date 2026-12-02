@@ -21,6 +21,8 @@ use std::rc::Rc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use gametable_core::dice::DiceRoll;
+
+use crate::table::coin_flip::CoinFlipAnnouncement;
 use gametable_core::host_engine::HostEngine;
 use gametable_core::json::{JsonObject, JsonValue};
 use gametable_core::models::{DeckConfig, GameDefinition, PlayerInfo, PlayerRole, TableState};
@@ -1039,6 +1041,9 @@ impl RoomChat for ServerRoomChat {
             .borrow()
             .room_chat
             .iter()
+            // A flip shows as the tossed coin and then in the game log; its chat line would give
+            // the result away before the coin lands.
+            .filter(|line| line.coin_flip.is_none())
             .map(|line| ChatLine {
                 time_label: local_time_label(line.at),
                 name: line.name.clone(),
@@ -1058,6 +1063,10 @@ impl RoomChat for ServerRoomChat {
 
     fn take_new_dice_rolls(&mut self) -> Vec<(String, DiceRoll)> {
         std::mem::take(&mut self.server.borrow_mut().room_dice_rolls)
+    }
+
+    fn take_new_coin_flips(&mut self) -> Vec<CoinFlipAnnouncement> {
+        std::mem::take(&mut self.server.borrow_mut().room_coin_flips)
     }
 }
 
@@ -1290,8 +1299,10 @@ impl ClientGame {
                         };
                         let mut table = TableScreen::new(options);
                         if let Some(context) = server {
-                            // Rolls made in the waiting room were seen there; the table shows new ones.
+                            // Rolls and flips made in the waiting room were seen there; the table
+                            // shows new ones.
                             context.server.borrow_mut().room_dice_rolls.clear();
+                            context.server.borrow_mut().room_coin_flips.clear();
                             table.set_room_chat(Box::new(ServerRoomChat { server: context.server.clone() }));
                         }
                         self.table = Some(table);

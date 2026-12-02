@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use gametable_core::coin::CoinSide;
 use gametable_core::color::ArgbColor;
 use gametable_core::dice::{DiceRoll, parse_roll_argument};
 use gametable_core::models::{
@@ -33,6 +34,7 @@ use crate::table::board_zones::{
     PlacedZone, ZoneOnTable, placed_zone_fraction, placed_zones_by_owner, scenario_zones_on_table,
 };
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH};
+use crate::table::coin_flip::{CoinFlipAnnouncement, CoinTosses, HeadsPicture};
 use crate::table::custom_dice::{CustomDieLook, CustomDieThrow};
 use crate::table::dice::DiceTray;
 use crate::table::menus::{TableDialog, TableMenu};
@@ -211,6 +213,10 @@ pub trait RoomChat {
     fn send(&mut self, text: &str);
     /// Rolls that arrived since the last call, with the roller's name, to show as dice.
     fn take_new_dice_rolls(&mut self) -> Vec<(String, DiceRoll)>;
+    /// Coin flips that arrived since the last call, to show as a tossed coin.
+    fn take_new_coin_flips(&mut self) -> Vec<CoinFlipAnnouncement> {
+        Vec::new()
+    }
 }
 
 /// Box-selected cards (whole piles) and tokens.
@@ -325,6 +331,10 @@ pub struct TableScreen {
     /// Rolls made here (practice chat, the development hook), with the roller's name, waiting
     /// for the next update to be thrown.
     pub(super) pending_dice_rolls: Vec<(String, DiceRoll)>,
+    /// `/flip` coins on screen.
+    pub(super) coin_tosses: CoinTosses,
+    /// Practice (and development) flips to toss next frame.
+    pub(super) pending_coin_flips: Vec<CoinFlipAnnouncement>,
     pub(super) rulebook: RulebookViewer,
 
     // Selection.
@@ -445,6 +455,8 @@ impl TableScreen {
             quick_chat_has_focus: false,
             dice_tray: DiceTray::default(),
             pending_dice_rolls: Vec::new(),
+            coin_tosses: CoinTosses::default(),
+            pending_coin_flips: Vec::new(),
             rulebook,
             selection: TableSelection::default(),
             selected_roots: HashSet::new(),
@@ -556,6 +568,18 @@ impl TableScreen {
                             attach_to_card_id: None,
                         });
                     }
+                }
+                // `flip` tosses a coin as the local player; `flip:tails` lands it tails up;
+                // `flip:star` lands heads up for someone without a profile picture.
+                "flip" | "flip:heads" | "flip:tails" | "flip:star" => {
+                    let side = if step.trim() == "flip:tails" { CoinSide::Tails } else { CoinSide::Heads };
+                    let flipper_name = self.development_roller_name();
+                    let flipper_id = if step.trim() == "flip:star" {
+                        "development-flipper-without-picture".to_string()
+                    } else {
+                        self.acting_player_id.clone()
+                    };
+                    self.pending_coin_flips.push(CoinFlipAnnouncement { flipper_name, flipper_id, side });
                 }
                 // Rolled once the table has been drawn, so the throw shows.
                 "rolldice" => self.development_roll_dice = true,
@@ -1579,6 +1603,43 @@ impl TableScreen {
         self.dice_tray.advance(dt);
     }
 
+    /// Tosses coins for flips that arrived since the last frame and moves the coins on.
+    fn toss_new_coins(&mut self, dt: f32) {
+        let mut new_flips = std::mem::take(&mut self.pending_coin_flips);
+        if let Some(room_chat) = &mut self.room_chat {
+            new_flips.extend(room_chat.take_new_coin_flips());
+        }
+        for flip in new_flips {
+            let heads_picture = self.heads_picture_for(&flip.flipper_id);
+            let flipper_color = self.flipper_color_for(&flip);
+            self.coin_tosses.toss(&flip, heads_picture, flipper_color, &mut SystemRandom);
+        }
+        self.coin_tosses.advance(dt);
+    }
+
+    /// The flipper's profile picture for the coin's heads side, or the star when they have none.
+    fn heads_picture_for(&self, flipper_id: &str) -> HeadsPicture {
+        let is_this_player =
+            flipper_id == self.local_player_id || (self.is_local_practice && flipper_id == self.acting_player_id);
+        let picture = if is_this_player {
+            self.local_avatar_path.clone().map(|image| HeadsPicture::ProfilePicture { image, is_file_path: true })
+        } else {
+            self.avatar_keys
+                .get(flipper_id)
+                .cloned()
+                .map(|image| HeadsPicture::ProfilePicture { image, is_file_path: false })
+        };
+        picture.unwrap_or(HeadsPicture::Star)
+    }
+
+    /// The flipper's seat colour (by id, else by name), or ivory for someone not seated here.
+    fn flipper_color_for(&self, flip: &CoinFlipAnnouncement) -> Color {
+        let seated_color = self.player_by_id(&flip.flipper_id).map(|player| player.color);
+        let color_by_name =
+            || self.state.players.iter().find(|player| player.name == flip.flipper_name).map(|player| player.color);
+        seated_color.or_else(color_by_name).map_or(Color::rgba(0.95, 0.93, 0.86, 1.0), argb_color)
+    }
+
     /// The local player's name, so development rolls take their seat colour.
     fn development_roller_name(&self) -> String {
         self.player_by_id(&self.acting_player_id).map_or_else(|| "You".to_string(), |player| player.name.clone())
@@ -1706,6 +1767,7 @@ impl TableScreen {
         self.last_dt = dt;
         self.backend.update(frame.ui.frame_index());
         self.throw_new_dice(frame, dt);
+        self.toss_new_coins(dt);
         self.advance_custom_die_throws(dt);
         let chat_target = if self.chat_open { 1.0 } else { 0.0 };
         self.chat_animation += (chat_target - self.chat_animation) * (1.0 - (-CHAT_ANIMATION_RATE * dt).exp());

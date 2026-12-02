@@ -167,3 +167,30 @@ async fn only_the_owner_loads_scenarios() {
     a.send("requestLoadScenario", load()).await;
     assert!(has_shared_card(b.latest("fullState").await), "the owner's scenario was not dealt");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flip_in_a_running_game_is_logged_once_the_coin_lands() {
+    let server = start_server().await;
+    server.install_game(STANDARD_52, &standard_52_definition());
+    let (mut a, _) = TestClient::register(&server.address, "a@x.com", "Ann").await;
+    let (mut b, _) = TestClient::register(&server.address, "b@x.com", "Bo").await;
+    let room_id = start_room(&mut a, &mut [&mut b], STANDARD_52).await;
+    b.expect("fullState").await;
+    let is_flip_logged = |message: &Message| message.contains("Ann flipped a coin: ");
+
+    a.send("chatSend", object([("text", "/flip".into()), ("roomId", room_id.as_str().into())])).await;
+    b.expect("chat").await;
+    // Nothing is logged while the coin is still in the air.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let early = b.latest("fullState").await;
+    assert!(!early.as_ref().is_some_and(is_flip_logged), "logged before the coin landed");
+    // Then it is.
+    let mut logged = false;
+    for _ in 0..20 {
+        if b.latest("fullState").await.as_ref().is_some_and(is_flip_logged) {
+            logged = true;
+            break;
+        }
+    }
+    assert!(logged, "the flip never reached the game log");
+}

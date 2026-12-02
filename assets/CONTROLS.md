@@ -74,7 +74,7 @@ Typed into any chat box (lobby, room, or the in-game chat panel) on a GameTable 
 
 | Command | Effect |
 |---------|--------|
-| /flip | Flips a coin and posts "flipped: Heads" or "flipped: Tails" |
+| /flip | Flips a coin and posts "flipped: Heads" or "flipped: Tails". At the table everyone sees the coin tossed in the middle of the screen (your profile picture, or a star, on heads; an X on tails) and a banner with the result; the result goes into the game log once the coin lands rather than into the chat |
 | /roll dX | Rolls a die with X sides (e.g. `/roll d6`, `/roll d20`) and posts "rolled dX: &lt;result&gt;" |
 | /clear | Lobby chat only, server admins only: clears the lobby chat for everyone |
 

@@ -10,6 +10,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use sha2::{Digest, Sha256};
 
+use gametable_core::coin::CoinSide;
 use gametable_core::dice::DiceRoll;
 use gametable_core::json::{self, JsonObject, JsonValue};
 
@@ -221,10 +222,14 @@ pub struct ChatLine {
     /// The dice behind a `/roll` line, so clients can show the same dice (a GameTable addition).
     /// Not stored: lobby lines reloaded from the database have only their text.
     pub dice_roll: Option<DiceRoll>,
+    /// The side a `/flip` landed on, so clients can show the coin (a GameTable addition). Not
+    /// stored, like `dice_roll`.
+    pub coin_flip: Option<CoinSide>,
 }
 
 impl ChatLine {
-    /// `{userId, name, text, at}` as sent on the wire, plus `diceRoll` on a `/roll` line.
+    /// `{userId, name, text, at}` as sent on the wire, plus `diceRoll` on a `/roll` line and
+    /// `coinFlip` on a `/flip` line.
     pub fn to_json(&self) -> JsonValue {
         let mut line = JsonObject::new()
             .with("userId", &self.user_id)
@@ -233,6 +238,9 @@ impl ChatLine {
             .with("at", self.at);
         if let Some(dice_roll) = &self.dice_roll {
             line.insert("diceRoll", dice_roll.to_json());
+        }
+        if let Some(coin_flip) = self.coin_flip {
+            line.insert("coinFlip", coin_flip.to_json());
         }
         line.into()
     }
@@ -934,6 +942,7 @@ impl Store {
                     text: row.get(2)?,
                     at: row.get(3)?,
                     dice_roll: None,
+                    coin_flip: None,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1051,6 +1060,7 @@ mod tests {
                 text: format!("line {index}"),
                 at: index,
                 dice_roll: None,
+                coin_flip: None,
             };
             store.add_chat(&line, 3).unwrap();
         }

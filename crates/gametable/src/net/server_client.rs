@@ -16,6 +16,8 @@ use std::rc::Rc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use gametable_core::dice::DiceRoll;
+
+use crate::table::coin_flip::CoinFlipAnnouncement;
 use gametable_core::json::{JsonObject, JsonValue};
 use gametable_core::models::GameDefinition;
 use gametable_core::protocol::WireMessage;
@@ -197,6 +199,8 @@ pub struct ServerClient {
     /// Rolls that arrived live in room chat (never from history), with the roller's name, for
     /// the table to show as dice.
     pub room_dice_rolls: Vec<(String, DiceRoll)>,
+    /// Coin flips that arrived live in room chat (never from history), for the table to toss.
+    pub room_coin_flips: Vec<CoinFlipAnnouncement>,
     pub trade_chat: Vec<ServerChatLine>,
     /// The room this client is in.
     pub room_id: Option<String>,
@@ -250,6 +254,7 @@ impl ServerClient {
             chat: Vec::new(),
             room_chat: Vec::new(),
             room_dice_rolls: Vec::new(),
+            room_coin_flips: Vec::new(),
             trade_chat: Vec::new(),
             room_id: None,
             spectating: false,
@@ -526,6 +531,11 @@ impl ServerClient {
                     if let Some(dice_roll) = &line.dice_roll {
                         self.room_dice_rolls.push((line.name.clone(), dice_roll.clone()));
                     }
+                    if let Some(side) = line.coin_flip {
+                        let flipper_name = line.name.clone();
+                        let flipper_id = line.user_id.clone();
+                        self.room_coin_flips.push(CoinFlipAnnouncement { flipper_name, flipper_id, side });
+                    }
                     &mut self.room_chat
                 } else if payload.get("tradeId").and_then(JsonValue::as_str).is_some() {
                     &mut self.trade_chat
@@ -580,6 +590,7 @@ impl ServerClient {
                     self.spectating = false;
                     self.room_chat.clear();
                     self.room_dice_rolls.clear();
+                    self.room_coin_flips.clear();
                 }
                 let reason = payload.get("reason").and_then(JsonValue::as_str).unwrap_or("").to_string();
                 self.events.push(ServerEvent::RoomClosed { room_id, reason, mine });

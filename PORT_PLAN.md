@@ -787,7 +787,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - [x] **Pass Turn To switches seats in practice** (2026-11-30): in a practice game, the table menu's Pass Turn To also
   makes that seat the one being played (`set_active_seat`), as clicking its avatar does; the avatar click still works.
   Server games are unchanged. Test: `pass_turn_marks_the_current_player` in `tests/table_controls.rs`.
-- [~] **Table ping** (2026-12-01): Tab + click on the table taps it to draw everyone's attention: three translucent
+- [x] **Table ping** (2026-12-01): Tab + click on the table taps it to draw everyone's attention: three translucent
   rings in the pinger's colour expand from the spot (`table/table_ping.rs`) and a light knock plays
   (`assets/audio/knock.wav`, made by `tools/make_knock_sound.py`). Dragging on from the same press draws the arrow
   once the mouse is 20 screen points from the press (`ARROW_START_DISTANCE`; until then nothing is drawn, previewed
@@ -795,7 +795,25 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   relays `tablePing {playerId, fx, fy}` to everyone but the sender (`HostEngine::publish_table_ping`); a peer host
   shows joined players' pings through `Session::queue_table_ping_to_show`. The Go server and LÖVE hosts ignore it,
   so pings only reach others in games hosted by GameTable. Practice games show the ping locally only. Tests:
-  `table_ping` unit tests, relay check in `tests/server_room_engine.rs`. Not yet tried by hand.
+  `table_ping` unit tests, relay check in `tests/server_room_engine.rs`. Tried by hand in practice.
+- [~] **Coin flip animation** (2026-12-01): `/flip` at the table tosses a gold coin in the middle of the screen (not
+  the table): it jumps up off the table, turns over end over end 6 to 8 times (picked by each client), lands on the
+  flipped side with a small bounce and wobble, then a banner under it shows the flipper's name, Heads or Tails and
+  "flipped a coin" (styled like the dice banner). Heads shows the flipper's profile picture in a circle ringed in
+  their seat colour, or an embossed star when they have none (or it isn't loaded yet); tails shows an X in the same
+  embossed style. A newer flip fades the older coin. The lobby server carries the side on the chat line
+  (`coinFlip: "heads"|"tails"`, `gametable_core::coin`), like `diceRoll`; only live room lines are tossed, never
+  history. The Go server sends no `coinFlip`, so its flips stay text only. Practice games toss locally.
+  For suspense, the table's chat hides flip lines (lines with `coinFlip`; the lobby and waiting-room chats still
+  show them) and the flip goes into the game log ("Ann flipped a coin: Heads.") once the coin has landed:
+  `Session::log_coin_flip_once_landed` schedules it `SECONDS_UNTIL_COIN_LANDS` (2.25 s, which the animation also
+  uses) ahead and bumps the revision so it is sent. The lobby server schedules it in the room's game
+  (`log_coin_flip_in_room_game`, only while playing); practice games schedule it in their own session. Code:
+  `table/coin_flip.rs`. Dev hook: `GAMETABLE_TABLE_SETUP=flip|flip:tails|flip:star`. Tests: `coin_flip` and
+  `coin` unit tests, `tests/coin_flip_log.rs`, `chat_commands` in `tests/server_lobby.rs`,
+  `a_flip_in_a_running_game_is_logged_once_the_coin_lands` in `tests/server_room_engine.rs`. Checked by capture (heads with a profile
+  picture, star, tails mid-turn, banner). Not yet tried by hand; the live server needs a redeploy before other
+  players see coins.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1409,3 +1427,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   on all three platforms and attached the Windows (21.6 MB), Linux (23.0 MB) and macOS (36.7 MB) zips.
 - 2026-12-01: Table ping (see "Beyond the port"): Tab + click rings and a knock for every player, also when an arrow
   starts. Not yet committed or tried by hand.
+- 2026-12-01: Committed table pings (`5f3f31f`). Coin flip animation for `/flip` (see "Beyond the port"); flips go into the game log
+  once the coin lands instead of the chat. Checked
+  by capture; not yet committed or tried by hand.

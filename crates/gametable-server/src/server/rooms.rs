@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
+use gametable_core::coin::CoinSide;
 use gametable_core::host_engine::{HostEngine, HostTransport};
 use gametable_core::json::{self, JsonObject, JsonValue};
 use gametable_core::models::{DeckConfig, GameDefinition, PlayerInfo, PlayerRole, build_standard_deck_cards};
@@ -505,6 +506,19 @@ impl Server {
         log!(self, "room {:?} closed ({reason})", room.name);
         self.broadcast_rooms();
         self.broadcast_users();
+    }
+
+    /// A `/flip` in a room whose game is running goes into the game log once the coin has landed
+    /// (the chat line itself is hidden at the table, so the result isn't given away early).
+    pub(crate) fn log_coin_flip_in_room_game(self: &Arc<Self>, room_id: &str, flipper_name: String, side: CoinSide) {
+        let state = self.state();
+        let Some(room) = state.rooms.get(room_id) else { return };
+        if room.phase != RoomPhase::Playing {
+            return;
+        }
+        room.worker.post(self, room_id, move |runtime| {
+            runtime.with_game(|host, _, _| host.session.log_coin_flip_once_landed(&flipper_name, side));
+        });
     }
 
     /// Passes game traffic from a seated player to their room's engine.
