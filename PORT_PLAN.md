@@ -796,7 +796,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   shows joined players' pings through `Session::queue_table_ping_to_show`. The Go server and LÖVE hosts ignore it,
   so pings only reach others in games hosted by GameTable. Practice games show the ping locally only. Tests:
   `table_ping` unit tests, relay check in `tests/server_room_engine.rs`. Tried by hand in practice.
-- [~] **Coin flip animation** (2026-12-01): `/flip` at the table tosses a gold coin in the middle of the screen (not
+- [x] **Coin flip animation** (2026-12-01): `/flip` at the table tosses a gold coin in the middle of the screen (not
   the table): it jumps up off the table, turns over end over end 6 to 8 times (picked by each client), lands on the
   flipped side with a small bounce and wobble, then a banner under it shows the flipper's name, Heads or Tails and
   "flipped a coin" (styled like the dice banner). Heads shows the flipper's profile picture in a circle ringed in
@@ -812,8 +812,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `table/coin_flip.rs`. Dev hook: `GAMETABLE_TABLE_SETUP=flip|flip:tails|flip:star`. Tests: `coin_flip` and
   `coin` unit tests, `tests/coin_flip_log.rs`, `chat_commands` in `tests/server_lobby.rs`,
   `a_flip_in_a_running_game_is_logged_once_the_coin_lands` in `tests/server_room_engine.rs`. Checked by capture (heads with a profile
-  picture, star, tails mid-turn, banner). Not yet tried by hand; the live server needs a redeploy before other
-  players see coins.
+  picture, star, tails mid-turn, banner) and tried by hand in practice. Released in `v0.5.0+56` and deployed to
+  the new local server.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -944,7 +944,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   (both `compat_check --resaved-output` and `resave_library.sh` refuse output paths inside the library).
   Re-run `bash tools/lua_golden/resave_library.sh /d/CardfluxLibrary <scratch dir>` after any model/JSON change.
 - `rustfmt.toml` sets `max_width = 120`; run `cargo fmt --all` before committing.
-- **Updating the live server: `pwsh tools/deploy-server.ps1`** (`-DryRun` first to trial the new build on the VM
+- **Updating the old Google Cloud VM (retired 2026-12-01): `pwsh tools/deploy-server.ps1`** (`-DryRun` first to trial the new build on the VM
   against a copy of the data on port 51299; `-SkipTests`). Port of the original's `server/tools/build.ps1` +
   `upload-server.bat`: tests, builds the Linux server in WSL, checks its glibc need against the VM's, zips it,
   uploads with PuTTY `pscp`, then `tools/server/install.sh` on the VM backs up `data/cardflux.db*` and the
@@ -954,6 +954,16 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   game file; the Go server took about 3). Rollback to the Go server:
   `sudo systemctl disable --now gametable && sudo systemctl enable --now cardflux` (its binary and service file
   are still there; restore the database from the backup to undo data changes).
+- **The live server is now the local machine (2026-12-01): `jvthompson@192.168.1.119` (`blackobelisk`, Ubuntu,
+  glibc 2.43); the Google Cloud VM above is retired.** The
+  server lives in `~/gt_server` (`gametable-server`, `data/` with `cardflux.db` and `games/`, a `Caddyfile`) and runs
+  as `gametable.service` under `jvthompson` with `Restart=always` and `KillSignal=SIGINT`. This PC's
+  `~/.ssh/id_ed25519` key is authorized. `sudo` needs a password, so updates don't use it: build in WSL
+  (`CARGO_TARGET_DIR=$HOME/gametable-target cargo build --release -p gametable-server`), `scp` it up as
+  `gametable-server.new`, trial it on port 51299 against a copy of `data/cardflux.db*`, back up the old binary and
+  `data/cardflux.db*` to `~/backups/<stamp>/`, `mv` the new binary into place and `kill -INT` the service's main
+  PID; systemd restarts it on the new build about 5 s later. Startup takes about 30 s. `tools/deploy-server.ps1`
+  still targets the old cloud VM and doesn't fit this layout yet.
 
 ## Open questions
 
@@ -1430,3 +1440,10 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-01: Committed table pings (`5f3f31f`). Coin flip animation for `/flip` (see "Beyond the port"); flips go into the game log
   once the coin lands instead of the chat. Checked
   by capture; not yet committed or tried by hand.
+- 2026-12-01: Released `v0.5.0+56` (table pings, the `/flip` coin and its delayed log entry). The tag's first CI
+  run failed on a macOS timing flake (`waiting_room_owner_leaves` read the room list 150 ms after a leave, before
+  the update arrived); the rerun passed on all three platforms and
+  attached the Windows (21.6 MB), Linux (23.0 MB) and macOS (36.8 MB) zips. The post-`v0.5.0+55` main run had failed the same
+  way on Linux (`shutdown_countdown`, `room_lifecycle`). Deployed the server to the new local machine
+  (192.168.1.119): trial on port 51299 with a copy of the database, backup `~/backups/20261202-040313`, restarted
+  by `kill -INT`; all 14 games loaded and it was listening on 51234 about 26 s later.
