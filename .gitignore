@@ -4,7 +4,7 @@
 /.claude/settings.local.json
 /dist
 
-# Live server connection details for tools/deploy-server.ps1
+# Live server connection details for tools/deploy-server.ps1 (host, user, server folder)
 /tools/deploy-server.local.json
 
 # Python bytecode from the generator scripts

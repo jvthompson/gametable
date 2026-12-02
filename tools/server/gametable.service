@@ -4,12 +4,18 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# {{USER}} and {{HOME}} are filled in by tools/deploy-server.ps1 from deploy-server.local.json.
-User={{USER}}
-WorkingDirectory={{HOME}}
-ExecStart={{HOME}}/gametable-server
+# A copy of the live server's /etc/systemd/system/gametable.service (installed by hand, with sudo).
+# tools/deploy-server.ps1 relies on Restart=always and KillSignal=SIGINT to restart without sudo.
+User=jvthompson
+WorkingDirectory=/home/jvthompson/gt_server
+ExecStart=/home/jvthompson/gt_server/gametable-server --data /home/jvthompson/gt_server/data --port 51234
 Restart=always
 RestartSec=5
+# The server shuts down cleanly on Ctrl+C (SIGINT) only; systemd's default SIGTERM would kill it.
+KillSignal=SIGINT
+TimeoutStopSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

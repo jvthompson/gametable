@@ -944,18 +944,18 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   (both `compat_check --resaved-output` and `resave_library.sh` refuse output paths inside the library).
   Re-run `bash tools/lua_golden/resave_library.sh /d/CardfluxLibrary <scratch dir>` after any model/JSON change.
 - `rustfmt.toml` sets `max_width = 120`; run `cargo fmt --all` before committing.
-- **Updating the old Google Cloud VM (retired 2026-12-01): `pwsh tools/deploy-server.ps1`** (`-DryRun` first to trial the new build on the VM
-  against a copy of the data on port 51299; `-SkipTests`). Port of the original's `server/tools/build.ps1` +
-  `upload-server.bat`: tests, builds the Linux server in WSL, checks its glibc need against the VM's, zips it,
-  uploads with PuTTY `pscp`, then `tools/server/install.sh` on the VM backs up `data/cardflux.db*` and the
-  programs to `~/backups/<stamp>/`, installs `tools/server/gametable.service` and `server.sh`, runs
-  `server.sh update server.zip` and waits for the listening line. Connection details are in the uncommitted
-  `tools/deploy-server.local.json` (host, user, PuTTY key). Startup takes about 2.5 minutes (it hashes every
-  game file; the Go server took about 3). Rollback to the Go server:
-  `sudo systemctl disable --now gametable && sudo systemctl enable --now cardflux` (its binary and service file
-  are still there; restore the database from the backup to undo data changes).
+- **Updating the live server: `pwsh tools/deploy-server.ps1`** (`-DryRun` first: builds, uploads and tries the
+  new build on the server against a copy of the database on port 51299, leaving the live server alone;
+  `-SkipTests`; `-Force` to deploy while players are connected). It refuses while connections are open, runs the
+  server tests, builds the Linux server in WSL, checks its glibc need against the server's, uploads it with OpenSSH
+  `scp` as `gametable-server.new`, then `tools/server/update-server.sh` on the server trials it, backs up the old
+  build and `data/cardflux.db*` to `~/backups/<stamp>/`, swaps it in and `kill -INT`s the service so systemd
+  restarts it, waits for the listening line and puts the old build back if it never comes. Connection details are
+  in the uncommitted `tools/deploy-server.local.json` (`host`, `user`, `serverFolder`, `port`, optional
+  `keyPath`). `tools/server/gametable.service` is a copy of the service file installed on the server. Until
+  2026-12-01 the script targeted the Google Cloud VM with PuTTY and `install.sh`/`server.sh` (see git history).
 - **The live server is now the local machine (2026-12-01): `jvthompson@192.168.1.119` (`blackobelisk`, Ubuntu,
-  glibc 2.43); the Google Cloud VM above is retired.** The
+  glibc 2.43); the Google Cloud VM is retired.** The
   server lives in `~/gt_server` (`gametable-server`, `data/` with `cardflux.db` and `games/`, a `Caddyfile`) and runs
   as `gametable.service` under `jvthompson` with `Restart=always` and `KillSignal=SIGINT`. This PC's
   `~/.ssh/id_ed25519` key is authorized. `sudo` needs a password, so updates don't use it: build in WSL
@@ -963,7 +963,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `gametable-server.new`, trial it on port 51299 against a copy of `data/cardflux.db*`, back up the old binary and
   `data/cardflux.db*` to `~/backups/<stamp>/`, `mv` the new binary into place and `kill -INT` the service's main
   PID; systemd restarts it on the new build about 5 s later. Startup takes about 30 s. `tools/deploy-server.ps1`
-  still targets the old cloud VM and doesn't fit this layout yet.
+  does all of this.
 
 ## Open questions
 
@@ -1447,3 +1447,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   way on Linux (`shutdown_countdown`, `room_lifecycle`). Deployed the server to the new local machine
   (192.168.1.119): trial on port 51299 with a copy of the database, backup `~/backups/20261202-040313`, restarted
   by `kill -INT`; all 14 games loaded and it was listening on 51234 about 26 s later.
+- 2026-12-01: `tools/deploy-server.ps1` now targets the new local server (OpenSSH, no sudo, remote half
+  `tools/server/update-server.sh`); the old VM's `install.sh` and `server.sh` are gone. A dry run built, uploaded and
+  trialled the build on port 51299 without touching the live server. A full deploy with it hasn't been run yet.
