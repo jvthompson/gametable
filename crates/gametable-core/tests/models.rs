@@ -350,6 +350,7 @@ fn table_state_round_trip_and_minimal_form() {
         target_type: SearchTargetType::Pile,
         target_id: "c".into(),
         target_owner_id: None,
+        looked_at_instance_ids: Vec::new(),
     }];
     state.log = vec![LogEntry::new(1500, "P drew a card.")];
     state.current_player_id = Some("p".into());

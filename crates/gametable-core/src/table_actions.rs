@@ -530,7 +530,43 @@ pub fn start_search(
         target_type,
         target_id: target_id.to_string(),
         target_owner_id: target_owner_id.map(str::to_string),
+        looked_at_instance_ids: Vec::new(),
     });
+    next
+}
+
+/// The ids of up to `count` cards from the top of a zone, top first.
+pub fn top_card_ids_of_zone(
+    state: &TableState,
+    zone_id: &str,
+    zone_owner_id: Option<&str>,
+    count: usize,
+) -> Vec<String> {
+    let mut remaining = zone_cards(state, zone_id, zone_owner_id);
+    let mut top_ids = Vec::new();
+    while top_ids.len() < count {
+        let Some(top) = top_of(&remaining) else { break };
+        let top_id = top.instance_id.clone();
+        remaining.retain(|card| card.instance_id != top_id);
+        top_ids.push(top_id);
+    }
+    top_ids
+}
+
+/// Starts a look at the top `count` cards of a zone (GameTable addition): a zone search limited
+/// to the cards on top now. Replaces any search the player had open.
+pub fn start_look_at_top_of_zone(
+    state: &TableState,
+    searcher_id: &str,
+    zone_id: &str,
+    zone_owner_id: Option<&str>,
+    count: usize,
+) -> TableState {
+    let looked_at_instance_ids = top_card_ids_of_zone(state, zone_id, zone_owner_id, count);
+    let mut next = start_search(state, searcher_id, SearchTargetType::Zone, zone_id, zone_owner_id);
+    if let Some(search) = next.searches.iter_mut().find(|search| search.searcher_id == searcher_id) {
+        search.looked_at_instance_ids = looked_at_instance_ids;
+    }
     next
 }
 

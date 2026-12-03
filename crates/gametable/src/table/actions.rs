@@ -122,6 +122,11 @@ pub enum TableAction {
     StartSearchZone {
         zone_id: String,
     },
+    /// Looks at the top `count` cards of a zone (a search limited to them).
+    LookAtTopOfZone {
+        zone_id: String,
+        count: i64,
+    },
     StartSearchPile {
         root_instance_id: String,
     },
@@ -391,6 +396,9 @@ pub fn request_message(action: &TableAction) -> (&'static str, JsonValue) {
         }
         TableAction::StartSearchZone { zone_id } => {
             (requests::START_SEARCH_ZONE, object().with("zoneId", zone_id.as_str()))
+        }
+        TableAction::LookAtTopOfZone { zone_id, count } => {
+            (requests::LOOK_AT_TOP_OF_ZONE, object().with("zoneId", zone_id.as_str()).with("count", *count as f64))
         }
         TableAction::StartSearchPile { root_instance_id } => {
             (requests::START_SEARCH_PILE, object().with("pileRootInstanceId", root_instance_id.as_str()))
@@ -686,6 +694,10 @@ pub fn apply_as_host(session: &mut Session, action: TableAction) {
         TableAction::StartSearchZone { zone_id } => {
             let owner = zone_owner_id(session, &zone_id);
             let _ = session.start_search_zone(&zone_id, owner.as_deref(), Some(acting));
+        }
+        TableAction::LookAtTopOfZone { zone_id, count } => {
+            let owner = zone_owner_id(session, &zone_id);
+            let _ = session.look_at_top_of_zone(&zone_id, owner.as_deref(), count, Some(acting));
         }
         TableAction::StartSearchPile { root_instance_id } => {
             if is_owned_or_unowned_stack(session, &root_instance_id) {

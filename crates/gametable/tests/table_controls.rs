@@ -634,3 +634,46 @@ fn reveal_a_card_from_hand_to_one_player_keeps_it_out_of_the_log() {
     menu(&mut harness, &mut table, HAND_CARD, &["Reveal to...", "Bea"]);
     assert!(log_messages(&table).contains(&"Ann revealed a card from hand to Bea.".to_string()));
 }
+
+#[test]
+fn look_at_the_top_cards_of_a_deck_and_drag_one_out() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    let deck_cards = || cards_in(&table, CardZone::Zone);
+    let mut in_deck = deck_cards();
+    in_deck.sort_by_key(|card| std::cmp::Reverse(card.z_index));
+    let top_three: Vec<String> = in_deck.iter().take(3).map(|card| card.instance_id.clone()).collect();
+
+    menu(&mut harness, &mut table, DECK, &["Look at Top", "3 cards"]);
+    let searches = table.backend().session().state().searches.clone();
+    assert_eq!(searches.len(), 1, "the look shows as a search (the eye badge)");
+    assert_eq!(searches[0].looked_at_instance_ids, top_three, "the top three, top first");
+    assert!(log_messages(&table).iter().any(|line| line.ends_with("looked at the top 3 cards of the Deck.")));
+
+    // Only those three are in the window; drag the second onto the table.
+    frame(&mut harness, &mut table);
+    for id in &top_three {
+        assert!(harness.region_center(&format!("search:{id}")).is_some(), "{id} shows");
+    }
+    let tile = harness.region_center(&format!("search:{}", top_three[1])).unwrap();
+    drag(&mut harness, &mut table, tile, PILE_SPOT);
+    let played = cards_in(&table, CardZone::Table);
+    assert_eq!(played.len(), 1, "the card went onto the table");
+    assert_eq!(played[0].instance_id, top_three[1]);
+    let still_looking = &table.backend().session().state().searches[0];
+    assert_eq!(still_looking.looked_at_instance_ids, top_three, "no new card joins the look");
+
+    // Close the window; the other two are still on top of the deck.
+    let close = harness.region_center("search:close").expect("the window's close button");
+    click(&mut harness, &mut table, close, 1, 1);
+    assert!(table.backend().session().state().searches.is_empty());
+    assert!(log_messages(&table).iter().any(|line| line.ends_with("finished looking at the top cards.")));
+    hover(&mut harness, &mut table, DECK);
+    key(&mut harness, &mut table, "2");
+    let mut drawn: Vec<String> = cards_in(&table, CardZone::Hand).into_iter().map(|card| card.instance_id).collect();
+    drawn.sort();
+    let mut expected = vec![top_three[0].clone(), top_three[2].clone()];
+    expected.sort();
+    assert_eq!(drawn, expected);
+}

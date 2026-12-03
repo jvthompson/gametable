@@ -403,6 +403,14 @@ impl HostEngine {
                     self.session.start_search_zone(zone_id, zone_owner.as_deref(), Some(client_id))?;
                 }
             }
+            "requestLookAtTopOfZone" => {
+                if self.allowed_deck_widget_zone(p.text("zoneId"), client_id)
+                    && let (Some(zone_id), Some(count)) = (p.text("zoneId"), p.number("count"))
+                {
+                    let zone_owner = self.zone_owner_id(zone_id, client_id);
+                    self.session.look_at_top_of_zone(zone_id, zone_owner.as_deref(), count as i64, Some(client_id))?;
+                }
+            }
             "requestStartSearchPile" => {
                 if self.allowed_draw_or_shuffle(p.text("pileRootInstanceId"), client_id)
                     && let Some(root) = p.text("pileRootInstanceId")

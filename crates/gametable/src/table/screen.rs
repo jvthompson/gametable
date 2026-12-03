@@ -586,6 +586,19 @@ impl TableScreen {
                 }
                 // Rolled once the table has been drawn, so the throw shows.
                 "rolldice" => self.development_roll_dice = true,
+                // `look:3` looks at the top three cards of the first zone holding cards.
+                look_step if look_step.starts_with("look:") => {
+                    let count = look_step["look:".len()..].parse().unwrap_or(3);
+                    let zone_with_cards = self
+                        .state
+                        .cards()
+                        .iter()
+                        .find(|card| card.zone == CardZone::Zone)
+                        .and_then(|card| card.zone_id.clone());
+                    if let Some(zone_id) = zone_with_cards {
+                        self.perform(TableAction::LookAtTopOfZone { zone_id, count });
+                    }
+                }
                 // `reveal` shows the game's first card as if another player had revealed it to
                 // everyone; `reveal:3` lines up three (the game's first three cards), the later
                 // ones shown only to you.

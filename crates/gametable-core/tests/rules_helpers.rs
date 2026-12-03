@@ -405,6 +405,7 @@ fn builds_loaded_table_state() {
         target_type: SearchTargetType::Zone,
         target_id: "z".into(),
         target_owner_id: None,
+        looked_at_instance_ids: Vec::new(),
     }];
     saved.log = vec![LogEntry::new(1500, "Alice drew a card")];
     saved.current_player_id = Some("saved_bob".into());

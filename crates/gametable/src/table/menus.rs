@@ -55,6 +55,16 @@ pub enum MenuAction {
     },
     SearchPile(String),
     SearchZone(String),
+    /// Looks at the top `count` cards of a zone.
+    LookAtTop {
+        zone_id: String,
+        count: i64,
+    },
+    /// Asks how many cards from the top of a zone to look at.
+    ChooseLookAtTopCount {
+        zone_id: String,
+        cards_in_zone: usize,
+    },
     /// Shuffles one of the player's (or a shared) card zones and wiggles its pile.
     ShuffleZone {
         zone_id: String,
@@ -156,6 +166,13 @@ pub enum TableDialog {
         text: String,
         error: Option<String>,
     },
+    /// How many cards from the top of a zone to look at.
+    LookAtTopCount {
+        zone_id: String,
+        cards_in_zone: usize,
+        text: String,
+        error: Option<String>,
+    },
     SetColors {
         widget_id: String,
         background: u32,
@@ -212,6 +229,39 @@ pub enum TableDialog {
 
 fn card_count_text(count: usize) -> String {
     if count == 1 { "1 card".to_string() } else { format!("{count} cards") }
+}
+
+/// The Look at Top submenu lists 1 to this many cards; "More..." asks for a bigger number.
+const MOST_CARDS_IN_LOOK_AT_TOP_MENU: usize = 10;
+
+/// "Look at Top": 1 card, 2 cards, ... up to the cards in the zone (at most
+/// [`MOST_CARDS_IN_LOOK_AT_TOP_MENU`]), then "More..." when the zone holds more.
+fn look_at_top_menu(zone_id: &str, cards_in_zone: usize) -> Vec<MenuItem<MenuAction>> {
+    let mut items: Vec<MenuItem<MenuAction>> = (1..=cards_in_zone.min(MOST_CARDS_IN_LOOK_AT_TOP_MENU))
+        .map(|count| {
+            MenuItem::new(
+                card_count_text(count),
+                MenuAction::LookAtTop { zone_id: zone_id.to_string(), count: count as i64 },
+            )
+        })
+        .collect();
+    if cards_in_zone > MOST_CARDS_IN_LOOK_AT_TOP_MENU {
+        items.push(MenuItem::new(
+            "More...",
+            MenuAction::ChooseLookAtTopCount { zone_id: zone_id.to_string(), cards_in_zone },
+        ));
+    }
+    items
+}
+
+/// The Look at Top dialog's number: a whole number from 1 to the cards in the zone.
+fn parse_look_at_top_count(text: &str, cards_in_zone: usize) -> Result<i64, String> {
+    let error = || format!("Enter a whole number from 1 to {cards_in_zone}");
+    let count: i64 = trim_lua_whitespace(text).parse().map_err(|_| error())?;
+    if count < 1 || count > cards_in_zone as i64 {
+        return Err(error());
+    }
+    Ok(count)
 }
 
 /// `groupBagRemaining`: a bag's flat contents as (file, quantity) in first-seen order.
@@ -617,6 +667,9 @@ impl TableScreen {
             }
             ItemKind::Zone { zone_id, zone, cards, shared, deck_widget, shuffle_wiggle_key, .. } => {
                 let mut items = vec![MenuItem::new("Search...", MenuAction::SearchZone(zone_id.clone()))];
+                if !cards.is_empty() {
+                    items.push(MenuItem::submenu("Look at Top", look_at_top_menu(zone_id, cards.len())));
+                }
                 if let Some(wiggle_key) = shuffle_wiggle_key
                     && zone.shuffleable
                     && cards.len() > 1
@@ -727,6 +780,11 @@ impl TableScreen {
             }
             MenuAction::SearchPile(root_instance_id) => self.perform(TableAction::StartSearchPile { root_instance_id }),
             MenuAction::SearchZone(zone_id) => self.perform(TableAction::StartSearchZone { zone_id }),
+            MenuAction::LookAtTop { zone_id, count } => self.perform(TableAction::LookAtTopOfZone { zone_id, count }),
+            MenuAction::ChooseLookAtTopCount { zone_id, cards_in_zone } => {
+                let text = MOST_CARDS_IN_LOOK_AT_TOP_MENU.min(cards_in_zone).to_string();
+                self.dialog = Some(TableDialog::LookAtTopCount { zone_id, cards_in_zone, text, error: None });
+            }
             MenuAction::ShuffleZone { zone_id, wiggle_key } => self.shuffle_zone(frame, &zone_id, Some(wiggle_key)),
             MenuAction::FlipCards(instance_ids) => {
                 for instance_id in instance_ids {
@@ -1025,6 +1083,46 @@ impl TableScreen {
                 }
                 (response == DialogResponse::Open || response == DialogResponse::Enter)
                     .then_some(TableDialog::SetValue { widget_id, text, error })
+            }
+            TableDialog::LookAtTopCount { zone_id, cards_in_zone, mut text, mut error } => {
+                let actions = [DialogAction::text("Cancel"), DialogAction::filled("Look")];
+                let spec =
+                    DialogSpec { title: Some("Look at Top"), width: 360.0, actions: &actions, ..DialogSpec::default() };
+                let mut submitted = false;
+                let label = format!("Number of cards (1-{cards_in_zone})");
+                let response = frame.dialog("lookattop:dialog", &spec, |frame, x, y, width| {
+                    let options = TextFieldOptions {
+                        autofocus: true,
+                        select_all_on_focus: true,
+                        error: error.as_deref(),
+                        label_background,
+                        ..TextFieldOptions::label(&label)
+                    };
+                    let field = frame.text_field("lookattop", x, y + 8.0, width, &mut text, &options);
+                    if field.changed {
+                        error = None;
+                    }
+                    submitted = field.submitted;
+                    8.0 + text_field_height(None, error.as_deref())
+                });
+                if submitted || response == DialogResponse::Action(1) {
+                    match parse_look_at_top_count(&text, cards_in_zone) {
+                        Ok(count) => {
+                            self.perform(TableAction::LookAtTopOfZone { zone_id, count });
+                            return None;
+                        }
+                        Err(message) => {
+                            return Some(TableDialog::LookAtTopCount {
+                                zone_id,
+                                cards_in_zone,
+                                text,
+                                error: Some(message),
+                            });
+                        }
+                    }
+                }
+                (response == DialogResponse::Open || response == DialogResponse::Enter)
+                    .then_some(TableDialog::LookAtTopCount { zone_id, cards_in_zone, text, error })
             }
             TableDialog::SetColors { widget_id, mut background, mut text } => {
                 let actions = [DialogAction::text("Cancel"), DialogAction::filled("Set")];
@@ -1385,5 +1483,28 @@ mod tests {
         assert_eq!(grouped, vec![(Some("a.png".to_string()), 2), (Some("b.png".to_string()), 1)]);
         assert_eq!(flatten_bag_contents(&grouped), ["a.png", "a.png", "b.png"]);
         assert_eq!(flatten_bag_contents(&[(None, 3)]), Vec::<String>::new());
+    }
+
+    fn labels(items: &[MenuItem<MenuAction>]) -> Vec<String> {
+        items.iter().map(|item| item.label.clone()).collect()
+    }
+
+    #[test]
+    fn look_at_top_offers_up_to_ten_then_more() {
+        assert_eq!(labels(&look_at_top_menu("deck", 3)), ["1 card", "2 cards", "3 cards"]);
+        let long = labels(&look_at_top_menu("deck", 40));
+        assert_eq!(long.len(), 11);
+        assert_eq!(long[9], "10 cards");
+        assert_eq!(long[10], "More...");
+        assert_eq!(labels(&look_at_top_menu("deck", 10)).last().map(String::as_str), Some("10 cards"));
+    }
+
+    #[test]
+    fn look_at_top_count_must_fit_the_zone() {
+        assert_eq!(parse_look_at_top_count(" 12 ", 40), Ok(12));
+        assert_eq!(parse_look_at_top_count("40", 40), Ok(40));
+        for bad in ["0", "41", "-3", "2.5", "lots", ""] {
+            assert_eq!(parse_look_at_top_count(bad, 40), Err("Enter a whole number from 1 to 40".to_string()), "{bad}");
+        }
     }
 }

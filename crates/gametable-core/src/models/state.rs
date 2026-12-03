@@ -485,6 +485,17 @@ pub struct ActiveSearch {
     pub target_type: SearchTargetType,
     pub target_id: String,
     pub target_owner_id: Option<String>,
+    /// GameTable addition: when looking at the top cards of a zone, the cards that were on top
+    /// when the look began (top first). Empty for a full search. Cards taken out of the zone
+    /// meanwhile simply drop out of the look; no new card takes their place.
+    pub looked_at_instance_ids: Vec<String>,
+}
+
+impl ActiveSearch {
+    /// Whether this is a look at the top cards rather than a search of the whole zone or pile.
+    pub fn is_look_at_top(&self) -> bool {
+        !self.looked_at_instance_ids.is_empty()
+    }
 }
 
 impl ActiveSearch {
@@ -495,6 +506,7 @@ impl ActiveSearch {
             target_type: fields.required_enum("targetType", "ActiveSearch.targetType")?,
             target_id: fields.required_string("targetId")?,
             target_owner_id: fields.optional_string("targetOwnerId")?,
+            looked_at_instance_ids: fields.string_list("lookedAtInstanceIds")?,
         })
     }
 
@@ -504,6 +516,7 @@ impl ActiveSearch {
             .field("targetType", self.target_type.as_json_str())
             .field("targetId", &self.target_id)
             .optional("targetOwnerId", self.target_owner_id.as_ref())
+            .non_empty_list("lookedAtInstanceIds", &self.looked_at_instance_ids, |id| id.as_str().into())
             .finish_value()
     }
 }

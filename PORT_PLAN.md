@@ -831,6 +831,18 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `GAMETABLE_TABLE_SETUP=reveal|reveal:3`. Tests: `card_reveal` unit tests, `tests/card_reveal_host.rs`,
   `reveal_*` in `tests/table_controls.rs`, `a_card_revealed_from_hand_reaches_only_the_players_it_was_shown_to` in
   `tests/server_room_engine.rs`. Checked by capture and tried by hand in practice; not yet with two players.
+- [x] **Look at the top cards of a zone** (2026-12-02): a zone's right-click menu has **Look at Top** > 1 card ...
+  10 cards (as many as the zone holds), plus **More...** past 10, a dialog taking 1 to the zone's card count. It
+  opens the Search window with only those cards, top first, titled "<zone>: Top 3" ("Top Card" for one); drag one
+  out onto the table or into a hand as from Search. It is a search (`ActiveSearch`) carrying the cards that were on
+  top when it began (`lookedAtInstanceIds`, left out of a plain search so older clients see an ordinary search):
+  cards taken out drop out of the look and no new card joins. Others see the zone's eye badge. Log: "Ann looked at
+  the top 3 cards of the Deck." / "the top card", and on closing "Ann finished looking at the top cards." New
+  request `requestLookAtTopOfZone {zoneId, count}` (`Session::look_at_top_of_zone`,
+  `table_actions::start_look_at_top_of_zone`), checked like Search; the Go server and LÖVE hosts ignore it. No
+  reordering or putting cards on the bottom yet. Dev hook: `GAMETABLE_TABLE_SETUP=look:3`. Tests:
+  `tests/look_at_top_host.rs`, `look_at_top_*` menu tests, `look_at_the_top_cards_of_a_deck_and_drag_one_out` in
+  `tests/table_controls.rs`. Checked by capture and tried by hand in practice.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1484,3 +1496,5 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-02: Reveal a card from hand (see "Beyond the port"): right-click a hand card > Reveal to... > Everyone or
   one player; a window with a Dismiss button and the card large on the right, logged by name only when shown to
   everyone.
+- 2026-12-02: Committed reveal (`3d99c44`). Look at the top cards of a zone (see "Beyond the port"): Look at Top >
+  1-10 or More..., the Search window limited to those cards, drag one out.

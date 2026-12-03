@@ -683,6 +683,20 @@ impl TableScreen {
             title = "Pile".to_string();
         }
         cards.sort_by(|first, second| second.z_index.cmp(&first.z_index));
+        let mut title = title;
+        let mut empty_message = "Nothing here to search.";
+        if search.is_look_at_top() {
+            // Only the cards that were on top when the look began, top first; ones taken out
+            // since drop out.
+            let looked_at = &search.looked_at_instance_ids;
+            cards.retain(|card| looked_at.contains(&card.instance_id));
+            cards.sort_by_key(|card| looked_at.iter().position(|id| *id == card.instance_id));
+            title = match looked_at.len() {
+                1 => format!("{title}: Top Card"),
+                count => format!("{title}: Top {count}"),
+            };
+            empty_message = "You've taken every card you looked at.";
+        }
         let (screen_width, screen_height) = frame.ui.screen_size();
         let panel_width = 1280f32.min(screen_width - 40.0);
         let panel_height = 720f32.min(screen_height - frame.ui.content_top - 40.0);
@@ -697,7 +711,7 @@ impl TableScreen {
                 .middle_of(content.height)
                 .centered()
                 .color(Color::rgba(1.0, 1.0, 1.0, 0.54));
-            frame.text("Nothing here to search.", content.x, content.y, options);
+            frame.text(empty_message, content.x, content.y, options);
             return;
         }
         self.draw_card_grid(

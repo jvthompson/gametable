@@ -19,11 +19,11 @@ use std::fmt;
 
 use crate::deck_widget_zones::{is_deck_widget_zone_id, parse_deck_widget_zone_id};
 use crate::models::{
-    BOARD_WIDGET_COUNTER_MAXIMUM, BOARD_WIDGET_COUNTER_MINIMUM, BoardCarry, BoardKind, BoardWidgetInstance,
-    BoardWidgetKind, BoardZonePosition, CardDefinition, CardInstance, CardZone, CustomDie, DeckConfig, DeckEntry,
-    GameDefinition, LogEntry, MAIN_DECK_SUBDECK_NAME, MovedBoard, PlayerInfo, PlayerRole, SearchTargetType, TableState,
-    WidgetSizeOverride, ZoneDefinition, ZoneKind, ZoneWidgetKind, build_standard_deck_cards,
-    replace_board_zone_positions,
+    ActiveSearch, BOARD_WIDGET_COUNTER_MAXIMUM, BOARD_WIDGET_COUNTER_MINIMUM, BoardCarry, BoardKind,
+    BoardWidgetInstance, BoardWidgetKind, BoardZonePosition, CardDefinition, CardInstance, CardZone, CustomDie,
+    DeckConfig, DeckEntry, GameDefinition, LogEntry, MAIN_DECK_SUBDECK_NAME, MovedBoard, PlayerInfo, PlayerRole,
+    SearchTargetType, TableState, WidgetSizeOverride, ZoneDefinition, ZoneKind, ZoneWidgetKind,
+    build_standard_deck_cards, replace_board_zone_positions,
 };
 use crate::pack_generator::select_pack_cards;
 use crate::stack_utils::{root_id_of, stack_of};
@@ -986,6 +986,30 @@ impl Session {
         Ok(())
     }
 
+    /// Looks at the top `count` cards of a zone (GameTable addition): like a search, but only
+    /// those cards show, and they can be dragged out to the table or a hand. Nothing happens for
+    /// an empty zone or a count below 1.
+    pub fn look_at_top_of_zone(
+        &mut self,
+        zone_id: &str,
+        zone_owner_id: Option<&str>,
+        count: i64,
+        searcher_id: Option<&str>,
+    ) -> SessionResult {
+        let acting = searcher_id.unwrap_or(&self.local_player_id).to_string();
+        let zone_name = self.zone_definition(Some(zone_id))?.name.clone();
+        let count = usize::try_from(count).unwrap_or(0);
+        let looked_at = actions::top_card_ids_of_zone(&self.state, zone_id, zone_owner_id, count).len();
+        if looked_at == 0 {
+            return Ok(());
+        }
+        self.state = actions::start_look_at_top_of_zone(&self.state, &acting, zone_id, zone_owner_id, count);
+        let cards = if looked_at == 1 { "the top card".to_string() } else { format!("the top {looked_at} cards") };
+        self.log(&acting, &format!("looked at {cards} of the {zone_name}."));
+        self.notify();
+        Ok(())
+    }
+
     pub fn start_search_pile(&mut self, pile_root_instance_id: &str, searcher_id: Option<&str>) {
         let acting = searcher_id.unwrap_or(&self.local_player_id).to_string();
         self.state = actions::start_search(&self.state, &acting, SearchTargetType::Pile, pile_root_instance_id, None);
@@ -995,9 +1019,13 @@ impl Session {
 
     pub fn stop_search(&mut self, searcher_id: Option<&str>) {
         let acting = searcher_id.unwrap_or(&self.local_player_id).to_string();
-        let was_searching = self.state.searches.iter().any(|search| search.searcher_id == acting);
+        let open_search = self.state.searches.iter().find(|search| search.searcher_id == acting);
+        let was_looking_at_top = open_search.is_some_and(ActiveSearch::is_look_at_top);
+        let was_searching = open_search.is_some();
         self.state = actions::stop_search(&self.state, &acting);
-        if was_searching {
+        if was_looking_at_top {
+            self.log(&acting, "finished looking at the top cards.");
+        } else if was_searching {
             self.log(&acting, "closed their search.");
         }
         self.notify();

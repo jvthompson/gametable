@@ -113,6 +113,9 @@ pub mod game_requests {
     pub const RETURN_TO_ZONE: &str = "requestReturnToZone";
     pub const SHUFFLE_ZONE: &str = "requestShuffleZone";
     pub const START_SEARCH_ZONE: &str = "requestStartSearchZone";
+    /// GameTable addition: `{zoneId, count}` looks at the top `count` cards of a zone (a search
+    /// limited to them). Hosts that don't know it ignore it.
+    pub const LOOK_AT_TOP_OF_ZONE: &str = "requestLookAtTopOfZone";
     pub const START_SEARCH_PILE: &str = "requestStartSearchPile";
     pub const STOP_SEARCH: &str = "requestStopSearch";
     pub const CREATE_WIDGET: &str = "requestCreateWidget";

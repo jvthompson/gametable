@@ -86,7 +86,7 @@ Typed into any chat box (lobby, room, or the in-game chat panel) on a GameTable 
 | Your card | **Send to...** Hand / Discard / a zone (Top, Shuffle Into, Bottom); on the table also **Flip**, **Rotate**, **Give to** a player and **Remove Ownership** (both ask first; not offered for a card in a pile); in your hand also **Reveal to...** Everyone or one player (see below) |
 | A selected card (2+ items selected) | The same actions for every selected card, plus **Create Pile Here** (piles them all at the click, in their current order) |
 | Your pile | Same as a card, plus **Search...** |
-| A zone | **Search...**; **Shuffle Deck** (shuffles it and turns every card face-down) when it holds 2+ cards and can be shuffled; an empty zone that deals a built deck also offers **Load Deck...** |
+| A zone | **Search...**; **Look at Top** 1 to 10 cards, or **More...** to type a bigger number (see below); **Shuffle Deck** (shuffles it and turns every card face-down) when it holds 2+ cards and can be shuffled; an empty zone that deals a built deck also offers **Load Deck...** |
 | Simple Counter | Increment / Decrement / Set Value / Set Colors / Delete |
 | Token | Set Color / Delete |
 | Pack Generator | Open a pack from one of the game's sets / Delete |
@@ -95,6 +95,10 @@ Typed into any chat box (lobby, room, or the in-game chat panel) on a GameTable 
 ### Your hand
 
 Your hand is drawn as a fan of cards along the bottom of the screen, and opponents' hands as fans of card backs. The shape is adjustable in **Settings > Hand**: card size, card spacing, tilt between cards, maximum fan spread, how far the resting fan sits above the hand area, and how much of a hovered card is shown. Changes apply live and are only on your screen.
+
+### Looking at the top cards of a deck
+
+Right-click a zone and pick **Look at Top > 3 cards** (1 to 10, or **More...** for any number up to the cards in it). A window like Search shows just those cards, top first. Drag one onto the table or into your hand to play or draw it; the rest stay on top of the deck in the same order, and no new card joins the look when you take one. Close the window to stop looking. Other players see the eye badge on the zone while you look, and the game log says "looked at the top 3 cards of the *zone*." and "finished looking at the top cards."
 
 ### Revealing a card
 
