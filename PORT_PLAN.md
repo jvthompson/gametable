@@ -816,6 +816,21 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `a_flip_in_a_running_game_is_logged_once_the_coin_lands` in `tests/server_room_engine.rs`. Checked by capture (heads with a profile
   picture, star, tails mid-turn, banner) and tried by hand in practice. Released in `v0.5.0+56` and deployed to
   the new local server.
+- [x] **Reveal a card from hand** (2026-12-02): right-click a card in your hand > **Reveal to...** > Everyone, or one
+  other player by name. The players it was shown to get a window on the left of the screen ("Ann revealed card from
+  hand.", "Shown to everyone" / "Shown only to you", how many more reveals wait) with a strip in the revealer's
+  colour and a Dismiss button, and the card large on the right (the Space preview's placement with the mouse on the
+  left). It stays until dismissed; later reveals queue behind it. The revealer sees no window. The game log says
+  "Ann revealed Luke Skywalker from hand." for everyone, or "Ann revealed a card from hand to Bob." for one player
+  (so the others don't learn the card). New request `requestRevealCardFromHand {instanceId, toPlayerId?}`; the host
+  checks the card is in the sender's hand (`Session::reveal_card_from_hand`, which logs and bumps the revision) and
+  sends `cardRevealed {playerId, playerName, definitionId, toPlayerId?}` to the players it was shown to
+  (`HostEngine::reveal_card_from_hand`; a peer host's own table gets it through
+  `Session::queue_card_reveal_to_show`). The Go server and LÖVE hosts ignore the request. Practice games show the
+  window locally, as the others would see it. Code: `gametable_core::card_reveal`, `table/card_reveal.rs`. Dev hook:
+  `GAMETABLE_TABLE_SETUP=reveal|reveal:3`. Tests: `card_reveal` unit tests, `tests/card_reveal_host.rs`,
+  `reveal_*` in `tests/table_controls.rs`, `a_card_revealed_from_hand_reaches_only_the_players_it_was_shown_to` in
+  `tests/server_room_engine.rs`. Checked by capture and tried by hand in practice; not yet with two players.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1466,3 +1481,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-02: Custom dice checked off: in a two-player game the user rolled custom and regular dice and flipped
   a coin; both players saw every animation and the same results. d20 faces with several glyphs were checked too
   (small, but the Space preview shows them big). Only Discord OAuth, friends and invites remain untested by hand.
+- 2026-12-02: Reveal a card from hand (see "Beyond the port"): right-click a hand card > Reveal to... > Everyone or
+  one player; a window with a Dismiss button and the card large on the right, logged by name only when shown to
+  everyone.

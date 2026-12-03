@@ -74,6 +74,56 @@ async fn deal_draw_filter_spectate_and_previews() {
     assert!(a.latest("tablePing").await.is_none(), "the sender got its own ping back");
 }
 
+/// The game log's messages in a `fullState`.
+fn log_messages(message: &Message) -> Vec<String> {
+    let log = message.payload.get("log").and_then(JsonValue::as_array).cloned().unwrap_or_default();
+    log.iter().filter_map(|entry| entry.get("message").and_then(JsonValue::as_str).map(str::to_string)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_revealed_from_hand_reaches_only_the_players_it_was_shown_to() {
+    let server = start_server().await;
+    server.install_game(STANDARD_52, &standard_52_definition());
+    let (mut a, registered_a) = TestClient::register(&server.address, "a@x.com", "A").await;
+    let (mut b, registered_b) = TestClient::register(&server.address, "b@x.com", "B").await;
+    let (mut c, _) = TestClient::register(&server.address, "c@x.com", "C").await;
+    let (a_id, b_id) = (registered_a.user_text("id"), registered_b.user_text("id"));
+    start_room(&mut a, &mut [&mut b, &mut c], STANDARD_52).await;
+    a.expect("fullState").await;
+    a.send("requestDrawFromZone", object([("zoneId", "deck".into()), ("count", 1.into())])).await;
+    let a_view = parse_full_state(&a.latest("fullState").await.unwrap());
+    let card = a_view.cards.iter().find(|card| card.zone == "hand" && card.owner_id == a_id).expect("A's card");
+
+    // To everyone: B and C both get the card (which their own view of A's hand hides), A doesn't.
+    a.send("requestRevealCardFromHand", object([("instanceId", card.instance_id.as_str().into())])).await;
+    for other in [&mut b, &mut c] {
+        let reveal = other.expect("cardRevealed").await;
+        assert_eq!(reveal.payload.get("playerId").and_then(JsonValue::as_str), Some(a_id.as_str()));
+        assert_eq!(reveal.payload.get("playerName").and_then(JsonValue::as_str), Some("A"));
+        assert_eq!(reveal.payload.get("definitionId").and_then(JsonValue::as_str), Some(card.definition_id.as_str()));
+        assert!(reveal.payload.get("toPlayerId").is_none());
+    }
+    assert!(a.latest("cardRevealed").await.is_none(), "the revealer got its own reveal back");
+    let logged = log_messages(&b.latest("fullState").await.unwrap());
+    assert!(
+        logged.last().is_some_and(|line| line.starts_with("A revealed ") && line.ends_with(" from hand.")),
+        "{logged:?}"
+    );
+
+    // To B only: C never sees it, and the log doesn't name the card.
+    let to_b = object([("instanceId", card.instance_id.as_str().into()), ("toPlayerId", b_id.as_str().into())]);
+    a.send("requestRevealCardFromHand", to_b).await;
+    let reveal = b.expect("cardRevealed").await;
+    assert_eq!(reveal.payload.get("toPlayerId").and_then(JsonValue::as_str), Some(b_id.as_str()));
+    assert!(c.latest("cardRevealed").await.is_none(), "a player it wasn't shown to got it");
+    let logged = log_messages(&c.latest("fullState").await.unwrap());
+    assert_eq!(logged.last().map(String::as_str), Some("A revealed a card from hand to B."));
+
+    // Nobody can reveal a card that isn't in their own hand.
+    b.send("requestRevealCardFromHand", object([("instanceId", card.instance_id.as_str().into())])).await;
+    assert!(a.latest("cardRevealed").await.is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn two_rooms_shuffle_differently() {
     let server = start_server().await;

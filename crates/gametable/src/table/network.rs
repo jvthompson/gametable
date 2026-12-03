@@ -83,6 +83,10 @@ impl TableBackend for NetworkHostBackend {
             TableAction::PingTable { fraction_x, fraction_y } => {
                 self.engine.publish_table_ping(&acting, fraction_x, fraction_y, &mut *server)
             }
+            TableAction::RevealCardFromHand { instance_id, shown_to_player_id } => {
+                self.engine.reveal_card_from_hand(&acting, &instance_id, shown_to_player_id.as_deref(), &mut *server);
+                self.engine.broadcast_if_notified(&mut *server);
+            }
             action => {
                 apply_as_host(&mut self.engine.session, action);
                 self.engine.broadcast_if_notified(&mut *server);

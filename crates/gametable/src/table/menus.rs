@@ -84,6 +84,11 @@ pub enum MenuAction {
         instance_ids: Vec<String>,
         new_owner_id: Option<String>,
     },
+    /// Shows a card in this player's hand to one player, or to everyone when `None`.
+    RevealCardFromHand {
+        instance_id: String,
+        shown_to_player_id: Option<String>,
+    },
     CreatePileAt(f32, f32),
     OpenTokenPicker,
     CreateWidget {
@@ -300,6 +305,9 @@ impl TableScreen {
         if let Some(root) = search_root {
             items.push(MenuItem::new("Search...", MenuAction::SearchPile(root.to_string())));
         }
+        if card.zone == CardZone::Hand && card.owner_id.as_deref() == Some(acting) {
+            items.push(MenuItem::submenu("Reveal to...", self.reveal_menu(&card.instance_id)).icon("visibility"));
+        }
         if can_act && card.zone == CardZone::Table && !self.dice_for_card(card).is_empty() {
             items.push(MenuItem::new("Spawn Dice", MenuAction::SpawnDice(card.clone())).icon("casino"));
         }
@@ -321,6 +329,20 @@ impl TableScreen {
             }
         }
         Some(items)
+    }
+
+    /// "Reveal to...": Everyone, then each other player at the table.
+    fn reveal_menu(&self, instance_id: &str) -> Vec<MenuItem<MenuAction>> {
+        let reveal = |shown_to_player_id: Option<String>| MenuAction::RevealCardFromHand {
+            instance_id: instance_id.to_string(),
+            shown_to_player_id,
+        };
+        let mut items = vec![MenuItem::new("Everyone", reveal(None))];
+        let acting = self.acting_player_id.as_str();
+        for player in self.state.players.iter().filter(|player| player.id != acting && player.connected) {
+            items.push(MenuItem::new(player.name.clone(), reveal(Some(player.id.clone()))));
+        }
+        items
     }
 
     /// Right-click on a selected pile while 2+ items are selected: acts on every selected card.
@@ -718,6 +740,9 @@ impl TableScreen {
                 frame.sounds.play(if clockwise { SoundEffect::Tap } else { SoundEffect::Untap });
             }
             MenuAction::GiveCards { instance_ids, new_owner_id } => self.confirm_give(instance_ids, new_owner_id),
+            MenuAction::RevealCardFromHand { instance_id, shown_to_player_id } => {
+                self.perform(TableAction::RevealCardFromHand { instance_id, shown_to_player_id })
+            }
             MenuAction::CreatePileAt(x, y) => self.create_pile_at(x, y),
             MenuAction::OpenTokenPicker => self.token_picker_open = true,
             MenuAction::CreateWidget { kind, x, y } => {

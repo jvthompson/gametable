@@ -5,7 +5,7 @@
 //! `panels.rs`.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gametable_core::coin::CoinSide;
@@ -361,6 +361,8 @@ pub struct TableScreen {
     pub(super) arrow_drag: Option<crate::table::input::ArrowDrag>,
     /// Table pings whose rings are still expanding (this player's and the others').
     pub(super) table_pings_showing: Vec<crate::table::table_ping::ShowingTablePing>,
+    /// Cards revealed to this player: the front one shows until dismissed, the rest wait.
+    pub(super) card_reveals_showing: VecDeque<crate::table::card_reveal::ShowingCardReveal>,
     pub(super) middle_pan: Option<crate::table::input::MiddlePan>,
     pub(super) click_item: Option<HitItem>,
     pub(super) right_press_item: Option<HitItem>,
@@ -475,6 +477,7 @@ impl TableScreen {
             boards_shown: Vec::new(),
             arrow_drag: None,
             table_pings_showing: Vec::new(),
+            card_reveals_showing: VecDeque::new(),
             middle_pan: None,
             click_item: None,
             right_press_item: None,
@@ -583,6 +586,29 @@ impl TableScreen {
                 }
                 // Rolled once the table has been drawn, so the throw shows.
                 "rolldice" => self.development_roll_dice = true,
+                // `reveal` shows the game's first card as if another player had revealed it to
+                // everyone; `reveal:3` lines up three (the game's first three cards), the later
+                // ones shown only to you.
+                reveal_step if reveal_step == "reveal" || reveal_step.starts_with("reveal:") => {
+                    let count = reveal_step.strip_prefix("reveal:").and_then(|count| count.parse().ok()).unwrap_or(1);
+                    let revealer = self
+                        .state
+                        .players
+                        .iter()
+                        .find(|player| player.id != self.acting_player_id)
+                        .map_or(("development-revealer".to_string(), "Ann".to_string()), |player| {
+                            (player.id.clone(), player.name.clone())
+                        });
+                    for (index, definition) in self.game.cards().iter().take(count).enumerate() {
+                        let reveal = gametable_core::card_reveal::CardReveal {
+                            revealer_id: revealer.0.clone(),
+                            revealer_name: revealer.1.clone(),
+                            definition_id: definition.id.clone(),
+                            shown_to_player_id: (index > 0).then(|| self.acting_player_id.clone()),
+                        };
+                        self.backend.session_mut().queue_card_reveal_to_show(reveal);
+                    }
+                }
                 // Shows the Space preview of the first custom die, as if hovered with Space held.
                 "previewdie" => self.development_preview_die = true,
                 "chat" => {

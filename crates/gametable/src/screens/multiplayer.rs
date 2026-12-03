@@ -1255,6 +1255,12 @@ impl ClientGame {
                 let ping = gametable_core::session::TablePing { player_id, fraction_x, fraction_y };
                 table.backend_mut().session_mut().queue_table_ping_to_show(ping);
             }
+            "cardRevealed" => {
+                let Some(table) = &mut self.table else { return };
+                if let Some(reveal) = gametable_core::card_reveal::CardReveal::from_json(payload) {
+                    table.backend_mut().session_mut().queue_card_reveal_to_show(reveal);
+                }
+            }
             "fullState" => {
                 let Ok(state) = TableState::from_json(payload) else { return };
                 match &mut self.table {

@@ -83,7 +83,7 @@ Typed into any chat box (lobby, room, or the in-game chat panel) on a GameTable 
 | Target | Menu |
 |--------|------|
 | Empty table | **Widgets** (Simple Counter, Token, Pack Generator, Deck Widget when the game has deck-building zones), **Card Library**, and **Pass Turn To** a player (marks their avatar as the current player; cosmetic only) |
-| Your card | **Send to...** Hand / Discard / a zone (Top, Shuffle Into, Bottom); on the table also **Flip**, **Rotate**, **Give to** a player and **Remove Ownership** (both ask first; not offered for a card in a pile) |
+| Your card | **Send to...** Hand / Discard / a zone (Top, Shuffle Into, Bottom); on the table also **Flip**, **Rotate**, **Give to** a player and **Remove Ownership** (both ask first; not offered for a card in a pile); in your hand also **Reveal to...** Everyone or one player (see below) |
 | A selected card (2+ items selected) | The same actions for every selected card, plus **Create Pile Here** (piles them all at the click, in their current order) |
 | Your pile | Same as a card, plus **Search...** |
 | A zone | **Search...**; **Shuffle Deck** (shuffles it and turns every card face-down) when it holds 2+ cards and can be shuffled; an empty zone that deals a built deck also offers **Load Deck...** |
@@ -95,6 +95,10 @@ Typed into any chat box (lobby, room, or the in-game chat panel) on a GameTable 
 ### Your hand
 
 Your hand is drawn as a fan of cards along the bottom of the screen, and opponents' hands as fans of card backs. The shape is adjustable in **Settings > Hand**: card size, card spacing, tilt between cards, maximum fan spread, how far the resting fan sits above the hand area, and how much of a hovered card is shown. Changes apply live and are only on your screen.
+
+### Revealing a card
+
+Right-click a card in your hand and pick **Reveal to... > Everyone**, or one player's name, to show it without playing it. The players you showed it to see "*Your name* revealed card from hand." on the left of the screen and the card large on the right until they click **Dismiss**; reveals that arrive meanwhile wait their turn. The card stays in your hand. The game log names the card when everyone saw it ("revealed *card* from hand.") and only says who saw it otherwise ("revealed a card from hand to *player*.").
 
 ### Board widgets
 

@@ -252,6 +252,11 @@ pub enum TableAction {
         fraction_x: f64,
         fraction_y: f64,
     },
+    /// Shows a card in this player's hand to one player, or to everyone when `None`.
+    RevealCardFromHand {
+        instance_id: String,
+        shown_to_player_id: Option<String>,
+    },
 }
 
 /// Where the table's session lives and where its actions go.
@@ -535,6 +540,13 @@ pub fn request_message(action: &TableAction) -> (&'static str, JsonValue) {
         TableAction::PingTable { fraction_x, fraction_y } => {
             (requests::TABLE_PING, object().with("fx", *fraction_x).with("fy", *fraction_y))
         }
+        TableAction::RevealCardFromHand { instance_id, shown_to_player_id } => {
+            let mut payload = object().with("instanceId", instance_id.as_str());
+            if let Some(shown_to) = shown_to_player_id {
+                payload.insert("toPlayerId", shown_to.as_str());
+            }
+            (requests::REVEAL_CARD_FROM_HAND, payload)
+        }
     };
     (message_type, JsonValue::Object(payload))
 }
@@ -758,5 +770,12 @@ pub fn apply_as_host(session: &mut Session, action: TableAction) {
         | TableAction::PreviewArrowDrag { .. }
         | TableAction::EndArrowDragPreview
         | TableAction::PingTable { .. } => {}
+        // In practice there's nobody else to show it to, so it's shown here, as the others would
+        // see it.
+        TableAction::RevealCardFromHand { instance_id, shown_to_player_id } => {
+            if let Some(reveal) = session.reveal_card_from_hand(&instance_id, acting, shown_to_player_id.as_deref()) {
+                session.queue_card_reveal_to_show(reveal);
+            }
+        }
     }
 }

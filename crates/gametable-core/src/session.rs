@@ -12,6 +12,7 @@
 //!
 //! [`HostEngine`]: crate::host_engine::HostEngine
 
+use crate::card_reveal::{self, CardReveal};
 use crate::coin::{CoinSide, SECONDS_UNTIL_COIN_LANDS};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -103,6 +104,9 @@ pub struct TablePing {
 /// so a session nobody draws (the lobby server's) never piles them up.
 const MAX_WAITING_TABLE_PINGS: usize = 8;
 
+/// How many cards revealed to this player wait for the table screen to show them (oldest dropped).
+const MAX_WAITING_CARD_REVEALS: usize = 8;
+
 /// Work scheduled for later by [`Session::update`].
 #[derive(Debug, Clone, PartialEq)]
 enum TimerAction {
@@ -145,6 +149,7 @@ pub struct Session {
     pub arrow_drag_previews: HashMap<String, ArrowDragPreview>,
     /// Other players' table pings that the table screen hasn't shown yet.
     table_pings_waiting_to_show: Vec<TablePing>,
+    card_reveals_waiting_to_show: Vec<CardReveal>,
 }
 
 /// A widget zone's `widgetKind` -> the kind of the widget it docks.
@@ -230,6 +235,7 @@ impl Session {
             card_drag_previews: HashMap::new(),
             arrow_drag_previews: HashMap::new(),
             table_pings_waiting_to_show: Vec::new(),
+            card_reveals_waiting_to_show: Vec::new(),
         }
     }
 
@@ -244,6 +250,19 @@ impl Session {
     /// The table pings received since the last call, oldest first.
     pub fn take_table_pings_to_show(&mut self) -> Vec<TablePing> {
         std::mem::take(&mut self.table_pings_waiting_to_show)
+    }
+
+    /// Keeps a card revealed to this player until the table screen shows it.
+    pub fn queue_card_reveal_to_show(&mut self, reveal: CardReveal) {
+        if self.card_reveals_waiting_to_show.len() >= MAX_WAITING_CARD_REVEALS {
+            self.card_reveals_waiting_to_show.remove(0);
+        }
+        self.card_reveals_waiting_to_show.push(reveal);
+    }
+
+    /// The cards revealed to this player since the last call, oldest first.
+    pub fn take_card_reveals_to_show(&mut self) -> Vec<CardReveal> {
+        std::mem::take(&mut self.card_reveals_waiting_to_show)
     }
 
     /// Deals a new game: each player's card zones, then widget zones, then shared card zones.
@@ -398,6 +417,39 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// Reveals a card in the acting player's hand to everyone (`shown_to_player_id` `None`) or to
+    /// one other player, and logs it: the card is named only when everyone saw it. Returns what to
+    /// send to the players it was shown to; `None` (and nothing logged) when the card isn't in
+    /// their hand or the other player isn't at the table.
+    pub fn reveal_card_from_hand(
+        &mut self,
+        instance_id: &str,
+        acting_player_id: &str,
+        shown_to_player_id: Option<&str>,
+    ) -> Option<CardReveal> {
+        let card = self.find_card(instance_id)?;
+        if card.zone != CardZone::Hand || card.owner_id.as_deref() != Some(acting_player_id) {
+            return None;
+        }
+        let definition_id = card.definition_id.clone();
+        let card_title = self.definition(&definition_id)?.card_title.clone();
+        let shown_to_player_name = match shown_to_player_id {
+            Some(player_id) if player_id == acting_player_id => return None,
+            Some(player_id) => Some(self.state.player_by_id(player_id)?.name.clone()),
+            None => None,
+        };
+        self.log(acting_player_id, &card_reveal::log_text(&card_title, shown_to_player_name.as_deref()));
+        // Only the log changed, so the revision is bumped here for the entry to reach the players.
+        self.state.revision += 1;
+        self.notify();
+        Some(CardReveal {
+            revealer_id: acting_player_id.to_string(),
+            revealer_name: self.player_name(acting_player_id),
+            definition_id,
+            shown_to_player_id: shown_to_player_id.map(str::to_string),
+        })
     }
 
     /// A `/flip` (GameTable addition): goes into the game log once the coin every player sees has

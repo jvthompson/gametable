@@ -1031,6 +1031,7 @@ impl TableScreen {
     pub fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         self.read_table_from_session();
         self.show_received_table_pings(frame);
+        self.show_received_card_reveals(frame);
         if self.table_rect.is_some() {
             self.table_changed_by_input = false;
             self.process_input(frame);
@@ -1098,6 +1099,9 @@ impl TableScreen {
             frame.overlay(|frame| draw_coin_tosses(frame, &self.coin_tosses));
         }
         frame.overlay(|frame| self.draw_drag_feedback(frame));
+        if !self.card_reveals_showing.is_empty() {
+            frame.overlay(|frame| self.draw_card_reveal(frame));
+        }
         // The card preview renders above everything, chat included.
         frame.overlay(|frame| self.draw_preview(frame));
         if std::mem::take(&mut self.development_load_deck)

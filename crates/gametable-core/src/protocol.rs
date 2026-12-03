@@ -158,6 +158,9 @@ pub mod game_requests {
     /// The host relays it to the other players as `tablePing {playerId, fx, fy}`. Hosts that don't
     /// know it (the Go server, LÖVE hosts) ignore it.
     pub const TABLE_PING: &str = "tablePing";
+    /// GameTable addition: `{instanceId, toPlayerId?}` shows a card in the sender's hand to one
+    /// player, or to everyone without `toPlayerId` (see `card_reveal`).
+    pub const REVEAL_CARD_FROM_HAND: &str = "requestRevealCardFromHand";
 }
 
 /// Wire names of messages every connection type uses, and the authority's game messages.
@@ -170,6 +173,9 @@ pub mod common_messages {
     pub const LOBBY_ROSTER_UPDATE: &str = "lobbyRosterUpdate";
     pub const GAME_DATA: &str = "gameData";
     pub const FULL_STATE: &str = "fullState";
+    /// GameTable addition: `{playerId, playerName, definitionId, toPlayerId?}`, a card revealed
+    /// from a player's hand, sent to the players it was shown to.
+    pub const CARD_REVEALED: &str = "cardRevealed";
     pub const SERVER_INFO: &str = "serverInfo";
 }
 

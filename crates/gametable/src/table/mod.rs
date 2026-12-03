@@ -14,6 +14,7 @@
 //! - `dice`: the 3D dice and result banner `/roll` shows to every player.
 //! - `coin_flip`: the coin and result banner `/flip` shows to every player.
 //! - `table_ping`: Tab + click rings and a knock that draw every player's attention to a spot.
+//! - `card_reveal`: a card another player revealed from their hand, shown until dismissed.
 //! - `card_render`, `selection`, `card_pool_grid`: shared drawing and geometry helpers.
 
 pub mod actions;
@@ -22,6 +23,7 @@ pub mod board_layout;
 pub mod board_zones;
 pub mod card_pool_grid;
 pub mod card_render;
+pub mod card_reveal;
 pub mod coin_flip;
 pub mod custom_dice;
 pub mod dice;

@@ -17,6 +17,7 @@ use crate::models::{
     BoardCarry, BoardKind, BoardWidgetKind, BoardZonePosition, DeckConfig, GameDefinition, MovedBoard, PlayerInfo,
     PlayerRole, TableState, WidgetSizeOverride,
 };
+use crate::protocol::common_messages;
 use crate::session::{ArrowDragPreview, CardDragPreview, Session, SessionError, TablePing};
 use crate::stack_utils::stack_of;
 use crate::state_filter::filter_state_for_recipient;
@@ -689,6 +690,11 @@ impl HostEngine {
                     self.publish_table_ping(client_id, fraction_x, fraction_y, transport);
                 }
             }
+            "requestRevealCardFromHand" => {
+                if let Some(instance_id) = p.text("instanceId") {
+                    self.reveal_card_from_hand(client_id, instance_id, p.text("toPlayerId"), transport);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -782,6 +788,32 @@ impl HostEngine {
         }
         let payload = JsonObject::new().with("playerId", player_id).with("fx", fraction_x).with("fy", fraction_y);
         transport.broadcast("tablePing", payload.into(), self.except_for(player_id).as_deref());
+    }
+
+    /// A player shows a card from their hand: it's logged, and `cardRevealed` goes to the player
+    /// it was shown to, or to everyone but the revealer. A peer host's own table shows a reveal
+    /// meant for it from the session.
+    pub fn reveal_card_from_hand(
+        &mut self,
+        player_id: &str,
+        instance_id: &str,
+        shown_to_player_id: Option<&str>,
+        transport: &mut dyn HostTransport,
+    ) {
+        let Some(reveal) = self.session.reveal_card_from_hand(instance_id, player_id, shown_to_player_id) else {
+            return;
+        };
+        let payload = reveal.to_json();
+        match reveal.shown_to_player_id.clone() {
+            Some(shown_to) if shown_to == self.host_player_id => self.session.queue_card_reveal_to_show(reveal),
+            Some(shown_to) => transport.send_to(&shown_to, common_messages::CARD_REVEALED, payload),
+            None => {
+                if player_id != self.host_player_id {
+                    self.session.queue_card_reveal_to_show(reveal);
+                }
+                transport.broadcast(common_messages::CARD_REVEALED, payload, self.except_for(player_id).as_deref());
+            }
+        }
     }
 
     /// The game definition this engine serves.

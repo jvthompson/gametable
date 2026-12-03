@@ -598,3 +598,39 @@ fn a_rolled_die_is_thrown_for_everyone_then_returns() {
     }
     assert!(table.thrown_custom_dice().is_empty(), "back on the table");
 }
+
+#[test]
+fn reveal_a_card_from_hand_to_everyone_then_dismiss_it() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    hover(&mut harness, &mut table, DECK);
+    key(&mut harness, &mut table, "1");
+    let card = cards_in(&table, CardZone::Hand)[0].clone();
+    let title = table.backend().session().definition(&card.definition_id).unwrap().card_title.clone();
+
+    menu(&mut harness, &mut table, HAND_CARD, &["Reveal to...", "Everyone"]);
+    assert!(log_messages(&table).contains(&format!("Ann revealed {title} from hand.")), "{:?}", log_messages(&table));
+    assert_eq!(cards_in(&table, CardZone::Hand).len(), 1, "the card stays in hand");
+
+    // In practice the window shows here, as the other players would see it, until dismissed.
+    frame(&mut harness, &mut table);
+    let dismiss = harness.region_center("table:cardReveal:dismiss").expect("the reveal window shows");
+    for _ in 0..600 {
+        frame(&mut harness, &mut table);
+    }
+    assert_eq!(table.card_reveals_showing_count(), 1, "it stays until dismissed");
+    click(&mut harness, &mut table, dismiss, 1, 1);
+    assert_eq!(table.card_reveals_showing_count(), 0, "dismissed");
+}
+
+#[test]
+fn reveal_a_card_from_hand_to_one_player_keeps_it_out_of_the_log() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    hover(&mut harness, &mut table, DECK);
+    key(&mut harness, &mut table, "1");
+    menu(&mut harness, &mut table, HAND_CARD, &["Reveal to...", "Bea"]);
+    assert!(log_messages(&table).contains(&"Ann revealed a card from hand to Bea.".to_string()));
+}
