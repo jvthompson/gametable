@@ -1498,3 +1498,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   everyone.
 - 2026-12-02: Committed reveal (`3d99c44`). Look at the top cards of a zone (see "Beyond the port"): Look at Top >
   1-10 or More..., the Search window limited to those cards, drag one out.
+- 2026-12-02: Committed Look at Top (`48370dc`). **Release `v0.5.0+58`** (reveal from hand, look at the top cards):
+  all CI jobs passed; windows 22.7 MB, linux 24.2 MB, macos 38.6 MB. Server deployed with `tools/deploy-server.ps1`:
+  trial passed, backup `~/backups/20261203-022613`, all 14 games loaded and listening 26 s after the restart; an
+  open room with nobody connected ("James Prime's game") was closed by the restart.
