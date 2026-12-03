@@ -321,7 +321,8 @@ mostly portable already; these are the parts that only work on Windows today.
   table with full decks and the PDF rulebook (`runtime/linux/libpdfium.so`, PDFium 8165 from
   bblanchon/pdfium-binaries, with its license) render correctly. libwebp comes from the distribution
   (`/usr/lib/libwebp.so`). Not tried by hand: dragging/resizing the borderless window on Linux.
-- [ ] macOS: can't be tested on this machine; covered by the Phase 11 CI build matrix.
+- [x] macOS: built and tested by the Phase 11 CI build matrix; tried lightly by hand by the user (2026-12-02),
+  generally stable and working as expected.
 
 ### Phase 11 — Integrations + packaging
 Every item gets Windows, macOS and Linux code paths (see Phase 10b).
@@ -360,8 +361,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     LCG's scenario load (7 zones, 11 widgets), token bag draw-by-click and return-by-click, and the token picker.
   - Deck Editor and Game Definition Editor controls (add/remove clicks, Ctrl+R), window chrome (hit-test drag,
     double-click maximize, click-through, F6) checked against the code. The unused `NotPortedYet` stand-in was removed.
-  - Still only testable by hand: Discord OAuth/friends/invites and running on a Mac (the rest was confirmed by the
-    user on 2026-11-17, see the session log).
+  - Still only testable by hand: Discord OAuth/friends/invites (running on a Mac was tried by the user on
+    2026-12-02; the rest was confirmed by the user on 2026-11-17, see the session log).
 
 ### Beyond the port — new GameTable features
 - [x] Card View **Suggest Title** (`data/title_suggestion/`, `screens/gamedef/title_suggestion_dialogs.rs`): a
@@ -713,7 +714,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     `GAMETABLE_CAPTURE_FRAME` also takes a list (`30,70,110`), saving each as `<name>-<frame>.png` from one run.
   - Tests: `dice.rs` parsing and wording, shape geometry and numbering, every die resting on its result, layout and
     timing (`table/dice/`), the server's `/roll 3d6` line, and a practice quick-chat roll in `tests/table_controls.rs`.
-- [ ] **Custom dice** (branch `custom-dice`, 2026-11-29; `gametable-core/src/models/custom_dice.rs`,
+- [x] **Custom dice** (branch `custom-dice`, 2026-11-29; `gametable-core/src/models/custom_dice.rs`,
   `screens/gamedef/custom_dice_tab.rs`, `table/custom_dice.rs`, `table/dice/face_art.rs`). For games like Star Wars
   Destiny, Dice Masters and Dragon Dice.
   - **Definition:** General tab "Uses Custom Dice" (`usesCustomDice`) shows a Custom Dice tab after Tokens.
@@ -756,8 +757,9 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   - Tests: face parsing and JSON (`custom_dice.rs`, `tests/models.rs`), editor (`tests/custom_dice_editor.rs`),
     table (`tests/table_controls.rs`: spawn, double-click roll, Turn to Face, R on a selection, refused copies, the
     throw).
-  - Not yet checked: peer-hosted and server games with two clients (glyph images should travel with the game's
-    files like token images), d20 faces with several glyphs (small), and a real game's dice.
+  - Tried by the user in a two-player game (2026-12-02): custom dice, regular dice and the coin flip all animated
+    for both players and landed on the same result for both. d20 faces with several glyphs are small but readable,
+    and the Space preview shows them big.
 - [x] **Game colors** (2026-11-30): the editor's General tab has a "Game Colors" section above Table Colors: named
   colours (drag to reorder, hex/picker, name, delete, Add Color), saved as `gameColors: [{name, colorHex}]` and left
   out when empty (older clients ignore the key). Every colour field in the game definition editor (Tabletop and
@@ -1455,4 +1457,12 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-02: Steam Deck downloads stalled at 0%% then failed with "Could not connect for downloads: connection
   timed out". The asset channel (and `plain_http`) connected only to the first address the host name resolved to,
   often an unreachable IPv6 one on Linux, while the lobby connection tried IPv4 first and every address. All three
-  now share `connection::connect_to_host`. Not yet re-tested on the Deck.
+  now share `connection::connect_to_host` (released as v0.5.0+57). That wasn't the Deck's problem, though: it used the
+  public address from inside the home network, and the router's loop-back (connections arrive from 192.168.1.254)
+  let the lobby connection through but not the download one. Via 192.168.1.119, and via the public address over a
+  phone hotspot, downloads work. On the server's own network, connect by its LAN address.
+- 2026-12-02: macOS checked off: the user ran the app on a Mac (lightly) and it was generally stable and working as
+  expected.
+- 2026-12-02: Custom dice checked off: in a two-player game the user rolled custom and regular dice and flipped
+  a coin; both players saw every animation and the same results. d20 faces with several glyphs were checked too
+  (small, but the Space preview shows them big). Only Discord OAuth, friends and invites remain untested by hand.
