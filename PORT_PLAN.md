@@ -786,6 +786,10 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   over: every slot emptied, back to the first slot, Starter unticked (`DeckBuilder::clear`), and the card filters and
   search reset. The empty deck counts as saved. With unsaved changes it asks first ("start a new deck"). Tests:
   `deck_editor` unit tests.
+- [x] **Deck editor row menu** (2026-12-05): right-click a card in the deck list for "Move to <deck>" for each of
+  the game's decks (the one shown is greyed out; only offered when the game has more than one deck), then "Remove
+  All Copies". Moving takes every copy and joins any already in the target deck (`DeckBuilder::move_all_copies`,
+  `remove_all_copies`). Left-click on a row still removes one copy. Tests: `deck_editor` unit tests.
 - [x] **Pass Turn To switches seats in practice** (2026-11-30): in a practice game, the table menu's Pass Turn To also
   makes that seat the one being played (`set_active_seat`), as clicking its avatar does; the avatar click still works.
   Server games are unchanged. Test: `pass_turn_marks_the_current_player` in `tests/table_controls.rs`.
@@ -1502,3 +1506,5 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   all CI jobs passed; windows 22.7 MB, linux 24.2 MB, macos 38.6 MB. Server deployed with `tools/deploy-server.ps1`:
   trial passed, backup `~/backups/20261203-022613`, all 14 games loaded and listening 26 s after the restart; an
   open room with nobody connected ("James Prime's game") was closed by the restart.
+- 2026-12-05: Deck editor row menu (see "Beyond the port"): right-click a deck list card > Move to <deck> or
+  Remove All Copies.

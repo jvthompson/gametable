@@ -1,5 +1,6 @@
 //! The deck editor: pick a game, then build a deck from its cards (left-click a card to add a
-//! copy, right-click to remove one) and save or open it in the deck library. Port of
+//! copy, right-click to remove one; right-click a deck list row to move it to another deck or
+//! remove every copy) and save or open it in the deck library. Port of
 //! `src/ui/screens/deck_editor.lua` (`deck_editor_game_select_screen.dart`,
 //! `deck_editor_screen.dart`). A deck here starts empty.
 
@@ -23,7 +24,7 @@ use crate::ui::components::{EDITOR_TOOLBAR_HEIGHT, ToolbarAction};
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
-use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
+use crate::ui::overlays::{ContextMenu, DialogAction, DialogResponse, DialogSpec, MenuItem, MenuResponse};
 use crate::ui::theme::{NEON_CYAN, Weight, fixed, with_alpha};
 use crate::ui::widgets::{ButtonVariant, Choice, ScrollbarStyle};
 
@@ -147,6 +148,30 @@ impl DeckBuilder {
         }
     }
 
+    /// Takes every copy of `id` out of the deck being shown (a GameTable addition).
+    pub fn remove_all_copies(&mut self, id: &str) {
+        if let Some(quantities) = self.quantities_by_slot.get_mut(&self.active_deck_type) {
+            quantities.quantity.remove(id);
+            quantities.order.retain(|existing| existing != id);
+        }
+    }
+
+    /// Moves every copy of `id` from the deck being shown to the deck `target_deck_type`, adding
+    /// to any copies already there (a GameTable addition). The total copies are unchanged, so
+    /// collection limits still hold.
+    pub fn move_all_copies(&mut self, id: &str, target_deck_type: &str) {
+        if target_deck_type == self.active_deck_type || !self.quantities_by_slot.contains_key(target_deck_type) {
+            return;
+        }
+        let Some(copies_moved) = self.active().quantity.get(id).copied() else { return };
+        self.remove_all_copies(id);
+        let target = self.quantities_by_slot.get_mut(target_deck_type).expect("checked above");
+        if !target.quantity.contains_key(id) {
+            target.order.push(id.to_string());
+        }
+        *target.quantity.entry(id.to_string()).or_insert(0) += copies_moved;
+    }
+
     /// `E:buildDeckConfig()`.
     pub fn deck_config(&self) -> DeckConfig {
         let subdecks = self
@@ -266,6 +291,16 @@ pub struct DeckEditor {
     saved_deck: DeckConfig,
     /// Set while the "Unsaved Changes" prompt is shown.
     pending_leave: Option<LeaveAction>,
+    /// The right-click menu of a deck list row, with the card it is for.
+    deck_row_menu: Option<(ContextMenu<DeckRowMenuAction>, String)>,
+}
+
+/// A choice in a deck list row's right-click menu.
+#[derive(Debug, Clone, PartialEq)]
+enum DeckRowMenuAction {
+    /// Move every copy to the deck with this deck type.
+    MoveTo(String),
+    RemoveAllCopies,
 }
 
 /// What the user was doing when the unsaved-changes prompt appeared; carried out on "Discard".
@@ -292,6 +327,7 @@ impl DeckEditor {
         DeckEditor {
             saved_deck: builder.deck_config(),
             pending_leave: None,
+            deck_row_menu: None,
             builder,
             store,
             filters,
@@ -627,11 +663,50 @@ impl DeckEditor {
                 if region.clicked {
                     remove = Some(id.clone());
                 }
+                if region.right_clicked {
+                    let (mouse_x, mouse_y) = frame.ui.mouse();
+                    let menu = ContextMenu::new("de:rowmenu", mouse_x, mouse_y, self.deck_row_menu_items());
+                    self.deck_row_menu = Some((menu, id.clone()));
+                }
             }
         }
         frame.end_scroll("de:deck", active.order.len() as f32 * DECK_ROW_HEIGHT, &ScrollbarStyle::default());
         if let Some(id) = remove {
             self.builder.remove_copy(&id);
+        }
+    }
+
+    /// A deck list row's right-click menu: "Move to" each of the game's decks (the one shown is
+    /// greyed out), then "Remove All Copies".
+    fn deck_row_menu_items(&self) -> Vec<MenuItem<DeckRowMenuAction>> {
+        let mut items = Vec::new();
+        if self.builder.slots.len() > 1 {
+            for slot in &self.builder.slots {
+                let item =
+                    MenuItem::new(format!("Move to {}", slot.label), DeckRowMenuAction::MoveTo(slot.deck_type.clone()))
+                        .disabled(slot.deck_type == self.builder.active_deck_type);
+                items.push(item);
+            }
+            items.push(MenuItem::divider());
+        }
+        items.push(MenuItem::new("Remove All Copies", DeckRowMenuAction::RemoveAllCopies).icon("delete_outline"));
+        items
+    }
+
+    /// Shows the deck list row menu while it is open and carries out the choice.
+    fn show_deck_row_menu(&mut self, frame: &mut Frame) {
+        let Some((menu, card_id)) = &mut self.deck_row_menu else { return };
+        match menu.show(frame) {
+            MenuResponse::Open => {}
+            MenuResponse::Closed => self.deck_row_menu = None,
+            MenuResponse::Selected(action) => {
+                let card_id = card_id.clone();
+                self.deck_row_menu = None;
+                match action {
+                    DeckRowMenuAction::MoveTo(deck_type) => self.builder.move_all_copies(&card_id, &deck_type),
+                    DeckRowMenuAction::RemoveAllCopies => self.builder.remove_all_copies(&card_id),
+                }
+            }
         }
     }
 
@@ -728,6 +803,7 @@ impl Screen for DeckEditor {
         frame.ui.push_clip(x + pool_width + 1.0, body_y, DECK_PANEL_WIDTH, body_height);
         self.draw_deck_panel(frame, x + pool_width + 1.0, body_y, DECK_PANEL_WIDTH, body_height);
         frame.ui.pop_clip();
+        self.show_deck_row_menu(frame);
         frame.overlay(|frame| self.draw_preview(frame));
         if self.rulebook.is_open() {
             let close = frame.overlay(|frame| self.rulebook.draw(frame, None));
@@ -941,6 +1017,74 @@ mod tests {
         assert_eq!(editor.builder.active().total(), 0);
         assert!(!editor.has_unsaved_changes());
         assert_eq!(pops(&harness), 0);
+    }
+
+    #[test]
+    fn moving_and_removing_every_copy() {
+        let mut builder = DeckBuilder::new(Rc::new(game()), None);
+        for id in ["a", "a", "b"] {
+            builder.add_copy(id).unwrap();
+        }
+        builder.active_deck_type = "side".into();
+        builder.add_copy("a").unwrap();
+        builder.active_deck_type = "main_deck".into();
+
+        // Moving joins the copies already in the other deck.
+        builder.move_all_copies("a", "side");
+        assert_eq!(builder.quantities_by_slot["main_deck"].order, ["b"]);
+        assert_eq!(builder.quantities_by_slot["side"].quantity["a"], 3);
+
+        // Moving to the deck shown, an unknown deck or a card not in it changes nothing.
+        let before = builder.deck_config();
+        builder.move_all_copies("b", "main_deck");
+        builder.move_all_copies("b", "nowhere");
+        builder.move_all_copies("c", "side");
+        assert_eq!(builder.deck_config(), before);
+
+        builder.active_deck_type = "side".into();
+        builder.remove_all_copies("a");
+        assert!(builder.quantities_by_slot["side"].order.is_empty());
+        assert_eq!(builder.quantities_by_slot["main_deck"].quantity["b"], 1, "other decks keep their cards");
+    }
+
+    /// Right-clicks a deck list row and picks `label` from its menu.
+    fn choose_from_row_menu(
+        harness: &mut crate::app::harness::UiHarness,
+        editor: &mut DeckEditor,
+        id: &str,
+        label: &str,
+    ) {
+        let mut draw = |frame: &mut Frame| editor.draw(frame, 0.0, 0.0, 1280.0, 720.0);
+        harness.frame(|frame| draw(frame));
+        let (row_x, row_y) = harness.region_center(&format!("de:row:{id}")).expect("the row is drawn");
+        harness.move_mouse(row_x, row_y);
+        harness.frame(|frame| draw(frame));
+        harness.press(row_x, row_y, 2, 1);
+        harness.frame(|frame| draw(frame));
+        harness.release(row_x, row_y, 2);
+        harness.frame(|frame| draw(frame));
+        let index = ["Move to Draw Pile", "Move to Sideboard", "", "Remove All Copies"]
+            .iter()
+            .position(|item| *item == label)
+            .expect("a menu item");
+        harness.click_region(&format!("de:rowmenu:menu1:{}:{label}", index + 1), &mut draw);
+    }
+
+    #[test]
+    fn right_clicking_a_deck_row_moves_or_removes_the_card() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        for id in ["a", "a", "b"] {
+            editor.builder_mut().add_copy(id).unwrap();
+        }
+        choose_from_row_menu(&mut harness, &mut editor, "a", "Move to Sideboard");
+        assert!(editor.deck_row_menu.is_none());
+        assert_eq!(editor.builder.quantities_by_slot["side"].quantity["a"], 2);
+        assert_eq!(editor.builder.active().order, ["b"]);
+
+        choose_from_row_menu(&mut harness, &mut editor, "b", "Remove All Copies");
+        assert_eq!(editor.builder.active().total(), 0);
+        assert_eq!(editor.builder.quantities_by_slot["side"].total(), 2);
     }
 
     #[test]
