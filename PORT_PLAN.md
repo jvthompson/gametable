@@ -1545,3 +1545,8 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-05: Home's corner tools gain a GitHub button left of Support the Author, opening
   https://github.com/jvthompson/gametable. The mark is `assets/github_mark.png` (white, made by
   `tools/make_github_mark.py`) drawn by the new `Frame::image_icon_button`, which tints it like the icon glyphs.
+- 2026-12-05: **Release `v0.5.0+59`** (card tokens from `|CardToken` images, opponents' face-up zone previews,
+  hidden empty Temporary zones, deck list right-click move/remove, the Home GitHub button): all CI jobs passed;
+  windows 22.7 MB, linux 24.2 MB, macos 38.6 MB. Server deployed with `tools/deploy-server.ps1` (core changes:
+  bag-drawn card tokens, the zone `temporary` flag): tests and trial passed, backup `~/backups/20261205-230228`,
+  all 14 games loaded and listening 32 s after the restart.
