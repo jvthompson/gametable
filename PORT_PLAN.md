@@ -1542,3 +1542,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-05: Card tokens from token images (see "Beyond the port"): tokens typed `|CardToken` place as card
   tokens showing their image, flip to the default card back, turn, delete with X and preview with Space; drawn
   from a bag they become card tokens too.
+- 2026-12-05: Home's corner tools gain a GitHub button left of Support the Author, opening
+  https://github.com/jvthompson/gametable. The mark is `assets/github_mark.png` (white, made by
+  `tools/make_github_mark.py`) drawn by the new `Frame::image_icon_button`, which tints it like the icon glyphs.

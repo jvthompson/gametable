@@ -28,7 +28,9 @@ use crate::screens::deck_editor::DeckEditor;
 use crate::screens::edit_player_settings::EditPlayerSettings;
 use crate::screens::game_picker::GameTile;
 use crate::screens::gamedef::{GameDefinitionEditor, GameDefinitionEntry};
-use crate::screens::info_dialogs::{show_controls_dialog, show_support_dialog};
+use crate::screens::info_dialogs::{
+    GITHUB_MARK_IMAGE, GITHUB_REPOSITORY_URL, show_controls_dialog, show_support_dialog,
+};
 use crate::screens::load_saved_game::{LoadSavedGame, OnLoaded};
 use crate::screens::multiplayer::{HostSetup, HostSetupResponse, Join};
 use crate::screens::practice_game::{PracticeGame, build_practice_players};
@@ -763,6 +765,14 @@ impl Home {
         let support_options = IconButtonOptions::tooltip("Support the Author").id("home:support");
         if frame.icon_button("local_cafe", button_x, button_y, &support_options) {
             self.dialog = Some(HomeDialog::Support);
+        }
+        button_x -= 44.0;
+        let github_mark_path = frame.assets_folder.join(GITHUB_MARK_IMAGE).to_string_lossy().into_owned();
+        if let Some(github_mark) = frame.images.get(&github_mark_path) {
+            let github_options = IconButtonOptions::tooltip("GameTable on GitHub");
+            if frame.image_icon_button("home:github", github_mark, button_x, button_y, &github_options) {
+                let _ = sdl3::url::open_url(GITHUB_REPOSITORY_URL);
+            }
         }
     }
 

@@ -4,7 +4,7 @@
 use std::f32::consts::PI;
 
 use crate::app::Frame;
-use crate::graphics::draw_list::Color;
+use crate::graphics::draw_list::{Color, TextureInfo};
 use crate::graphics::tessellation::{ArcMode, DrawMode};
 use crate::ui::context::{Region, RegionOptions};
 use crate::ui::draw::TextOptions;
@@ -244,11 +244,59 @@ impl Frame<'_> {
     pub fn icon_button(&mut self, icon: &str, x: f32, y: f32, options: &IconButtonOptions) -> bool {
         let size = options.size.unwrap_or(40.0);
         let id = options.id.map_or_else(|| self.ui.default_id(icon, x, y), str::to_string);
+        let (clicked, foreground) = self.icon_button_background(&id, x, y, size, options);
+        let icon_size = options.icon_size.unwrap_or((size * 0.6).floor());
+        self.icon_centered(icon, x, y, size, size, icon_size, foreground);
+        clicked
+    }
+
+    /// An [`Frame::icon_button`] showing a single-colour image (white on transparent) instead of
+    /// a Material Icons glyph, tinted the icon colour, for logos the icon font lacks. The image
+    /// fills `icon_size` (default 50% of the button, since glyphs carry their own padding).
+    pub fn image_icon_button(
+        &mut self,
+        id: &str,
+        texture: TextureInfo,
+        x: f32,
+        y: f32,
+        options: &IconButtonOptions,
+    ) -> bool {
+        let size = options.size.unwrap_or(40.0);
+        let (clicked, foreground) = self.icon_button_background(id, x, y, size, options);
+        let image_size = options.icon_size.unwrap_or((size * 0.5).floor());
+        let image_x = self.snap(x + (size - image_size) / 2.0);
+        let image_y = self.snap(y + (size - image_size) / 2.0);
+        let list = self.ui.list();
+        list.set_color(foreground);
+        list.draw_texture(
+            texture,
+            None,
+            image_x,
+            image_y,
+            0.0,
+            image_size / texture.width,
+            image_size / texture.height,
+            0.0,
+            0.0,
+        );
+        clicked
+    }
+
+    /// The clickable circle shared by icon buttons: background and hover halo. Returns whether
+    /// it was clicked and the colour to draw the icon in.
+    fn icon_button_background(
+        &mut self,
+        id: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        options: &IconButtonOptions,
+    ) -> (bool, Color) {
         let disabled = options.disabled;
         let region = if disabled {
             inert()
         } else {
-            self.ui.region(&id, x, y, size, size, RegionOptions::hand().with_tooltip(options.tooltip))
+            self.ui.region(id, x, y, size, size, RegionOptions::hand().with_tooltip(options.tooltip))
         };
         let palette = self.palette();
         let foreground = if disabled { palette.disabled } else { options.color.unwrap_or(palette.on_surface_variant) };
@@ -260,9 +308,7 @@ impl Frame<'_> {
             let color = Color::rgba(foreground.red, foreground.green, foreground.blue, alpha);
             self.circle(DrawMode::Fill, x + size / 2.0, y + size / 2.0, size / 2.0, color);
         }
-        let icon_size = options.icon_size.unwrap_or((size * 0.6).floor());
-        self.icon_centered(icon, x, y, size, size, icon_size, foreground);
-        region.clicked && !disabled
+        (region.clicked && !disabled, foreground)
     }
 
     /// `ui.checkbox(id, x, y, value, opts)`: returns the (possibly toggled) value.
