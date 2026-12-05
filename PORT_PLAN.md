@@ -855,6 +855,20 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `table::screen::temporary_zone_is_hidden` / `Derived::is_empty_temporary_zone_hidden`. Tests:
   `temporary_zones_round_trip_and_a_missing_flag_means_not_temporary` in `gametable-core/tests/models.rs`,
   `screen.rs` unit tests, `tests/table_temporary_zones.rs` through real frames. Not yet tried by hand in the app.
+- [x] **Card tokens from token images** (2026-12-05): a token typed `|CardToken` in the game's token list (e.g.
+  `Experience|CardToken`, any letter case) is placed from the token picker, or from a token bag, as a card token
+  (`BoardWidgetKind::CardToken` with the token's `imagePath`) instead of a round image token. It acts like a card
+  on the table: card-sized (landscape when the image is wider than tall), the image cover-fit like a card face,
+  the owner's border, the card layer's z-order; F flips it (face down shows the game's default card back), Q/E turn
+  it, X deletes it, Space previews it big for every player. It never goes into a hand, deck, pile or zone, and only
+  whoever placed it can move, turn, flip or delete it. The picker shows it as a card; the right-click menu drops
+  Set Color / Update Text for it. The plain coloured Card Token is unchanged. A bag token whose image belongs to a
+  `|CardToken` token becomes a card token owned by the player who placed it (`Session::place_bag_token_on_table`
+  then `table_actions::convert_image_token_to_card_token`). Code: `TokenDefinition::is_card_token`,
+  `GameDefinition::is_card_token_image`, `Frame::draw_image_card_token` / `draw_image_card_token_preview` in
+  `table/card_render.rs`, `TableScreen::card_token_image_path`. CardTable clients see such a token as a blank card
+  token (they ignore its image). Tests: `gametable-core/tests/card_tokens.rs`, `tests/table_card_tokens.rs`. Not
+  yet tried by hand in the app.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -961,6 +975,10 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   pieces. The new game fields (`usesCustomDice`, `customGlyphs`, `customDice`, card `dice`) and widget fields
   (`customDieId`, `rollCount`) are GameTable-only; CardTable ignores them.
   Face text also takes `X` amounts and `^` costs (GameTable-only syntax).
+- Space preview of other players' zones (a deliberate fix requested by the user): CardTable gave another
+  player's zone (docked or on their playmat) only a tooltip item with no `hoverId`, so Space previewed nothing
+  there. GameTable previews its top card when that card is face up; face-down tops stay hidden. Hotkeys still
+  ignore other players' cards (they check ownership).
 
 ## Build and tooling notes
 
@@ -1518,3 +1536,9 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   Remove All Copies.
 - 2026-12-05: Temporary zones (see "Beyond the port"): Temporary toggle in the Zone editor's Dealing section;
   an empty owned Temporary zone off the playmat is hidden from the player area, drops and Send To.
+- 2026-12-05: Space preview works on a face-up top card of another player's zone, docked or on their playmat
+  (`face_up_top_card_id` in `table/view.rs`, also deck widget zones); face-down stays hidden. Covered by
+  `tests/table_opponent_preview.rs`.
+- 2026-12-05: Card tokens from token images (see "Beyond the port"): tokens typed `|CardToken` place as card
+  tokens showing their image, flip to the default card back, turn, delete with X and preview with Space; drawn
+  from a bag they become card tokens too.

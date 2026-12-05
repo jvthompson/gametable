@@ -709,7 +709,8 @@ impl TableScreen {
             }
             ItemKind::Token { widget } if item.interactable => {
                 let mut items = Vec::new();
-                if widget.kind != BoardWidgetKind::ImageToken {
+                // Image tokens, and card tokens made from one, show their image: no colour or text.
+                if widget.kind != BoardWidgetKind::ImageToken && self.card_token_image_path(widget).is_none() {
                     items.push(MenuItem::new("Set Color", MenuAction::SetTokenColor(widget.clone())));
                     items.push(MenuItem::new("Update Text", MenuAction::UpdateText(widget.clone())));
                 }

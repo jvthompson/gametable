@@ -202,34 +202,41 @@ impl Frame<'_> {
     }
 
     fn card_shadow(&mut self, alpha: f32) {
+        self.card_shadow_sized(CARD_WIDTH, CARD_HEIGHT, alpha);
+    }
+
+    /// The card shadow under a `width` x `height` card box (a landscape card token's is wider).
+    fn card_shadow_sized(&mut self, width: f32, height: f32, alpha: f32) {
         let list = self.ui.list();
         list.set_color(Color::rgba(0.0, 0.0, 0.0, 0.18 * alpha));
-        list.rectangle(
-            DrawMode::Fill,
-            0.5,
-            1.5,
-            CARD_WIDTH + 1.0,
-            CARD_HEIGHT + 1.0,
-            CARD_RADIUS + 1.0,
-            CARD_RADIUS + 1.0,
-        );
+        list.rectangle(DrawMode::Fill, 0.5, 1.5, width + 1.0, height + 1.0, CARD_RADIUS + 1.0, CARD_RADIUS + 1.0);
         list.set_color(Color::rgba(0.0, 0.0, 0.0, 0.22 * alpha));
-        list.rectangle(DrawMode::Fill, 1.0, 1.0, CARD_WIDTH, CARD_HEIGHT, CARD_RADIUS, CARD_RADIUS);
+        list.rectangle(DrawMode::Fill, 1.0, 1.0, width, height, CARD_RADIUS, CARD_RADIUS);
     }
 
     fn card_thin_border(&mut self, alpha: f32) {
+        self.card_thin_border_sized(CARD_WIDTH, CARD_HEIGHT, alpha);
+    }
+
+    fn card_thin_border_sized(&mut self, width: f32, height: f32, alpha: f32) {
         let list = self.ui.list();
         list.set_color(Color::rgba(0.0, 0.0, 0.0, 0.26 * alpha));
         list.set_line_width(1.0);
-        list.rectangle(DrawMode::Line, 0.5, 0.5, CARD_WIDTH - 1.0, CARD_HEIGHT - 1.0, CARD_RADIUS, CARD_RADIUS);
+        list.rectangle(DrawMode::Line, 0.5, 0.5, width - 1.0, height - 1.0, CARD_RADIUS, CARD_RADIUS);
     }
 
     /// Draws `path`'s image cover-fit into the base card rect with rounded corners; false when it
     /// isn't loaded.
     fn card_image_cover(&mut self, path: &str) -> bool {
+        self.card_image_cover_sized(path, CARD_WIDTH, CARD_HEIGHT)
+    }
+
+    /// Draws `path`'s image cover-fit into a `width` x `height` box at the origin with the card's
+    /// rounded corners; false when it isn't loaded.
+    fn card_image_cover_sized(&mut self, path: &str, width: f32, height: f32) -> bool {
         let Some(texture) = self.images.get(path) else { return false };
         let (image_width, image_height) = (texture.width, texture.height);
-        let target = CARD_WIDTH / CARD_HEIGHT;
+        let target = width / height;
         let (quad_width, quad_height) = if image_width / image_height > target {
             (image_height * target, image_height)
         } else {
@@ -244,21 +251,11 @@ impl Frame<'_> {
                 (quad_x + quad_width) / image_width,
                 (quad_y + quad_height) / image_height,
             ],
-            size: [CARD_WIDTH, CARD_HEIGHT],
+            size: [width, height],
             radius: CARD_RADIUS,
         });
         let quad = Quad { x: quad_x, y: quad_y, width: quad_width, height: quad_height };
-        list.draw_texture(
-            texture,
-            Some(quad),
-            0.0,
-            0.0,
-            0.0,
-            CARD_WIDTH / quad_width,
-            CARD_HEIGHT / quad_height,
-            0.0,
-            0.0,
-        );
+        list.draw_texture(texture, Some(quad), 0.0, 0.0, 0.0, width / quad_width, height / quad_height, 0.0, 0.0);
         list.set_program(FragmentProgram::Plain);
         true
     }
@@ -555,6 +552,134 @@ impl Frame<'_> {
             .angle(orientation_turns(face.orientation) * 2.0 * std::f32::consts::PI);
             self.draw_card(&card);
             y += box_height + PREVIEW_GAP;
+        }
+    }
+
+    /// An image card token's box before scale: a card, turned landscape when its image is wider
+    /// than tall (portrait until the image has loaded).
+    pub fn image_card_token_size(&mut self, image_path: &str) -> (f32, f32) {
+        match self.images.get(image_path) {
+            Some(texture) if texture.width > texture.height => (CARD_HEIGHT, CARD_WIDTH),
+            _ => (CARD_WIDTH, CARD_HEIGHT),
+        }
+    }
+
+    /// A card token made from a token image (a GameTable addition, for tokens typed `|CardToken`):
+    /// face up, the image cover-fit into the card box like a card face; face down, the game's
+    /// default card back.
+    pub fn draw_image_card_token(&mut self, token: &ImageCardTokenDraw) {
+        let (width, height) = self.image_card_token_size(token.image_path);
+        let list = self.ui.list();
+        list.push();
+        list.translate(token.center_x, token.center_y);
+        list.rotate(token.angle);
+        list.scale(token.scale, token.scale);
+        if token.face_up {
+            list.translate(-width / 2.0, -height / 2.0);
+            self.card_shadow_sized(width, height, token.alpha);
+            self.ui.list().set_color(Color::rgba(1.0, 1.0, 1.0, token.alpha));
+            if !self.card_image_cover_sized(token.image_path, width, height) {
+                // Still loading, or missing: a plain grey card.
+                let list = self.ui.list();
+                list.set_color(Color::rgba(0.85, 0.85, 0.85, token.alpha));
+                list.rectangle(DrawMode::Fill, 0.0, 0.0, width, height, CARD_RADIUS, CARD_RADIUS);
+            }
+            self.card_thin_border_sized(width, height, token.alpha);
+        } else {
+            // The back is a portrait card; a landscape token turns it a quarter to fill its box.
+            let list = self.ui.list();
+            list.push();
+            if width > height {
+                list.rotate(std::f32::consts::FRAC_PI_2);
+            }
+            list.translate(-CARD_WIDTH / 2.0, -CARD_HEIGHT / 2.0);
+            self.draw_card_back_base(token.card_backs, None, token.alpha, None);
+            self.ui.list().pop();
+            self.ui.list().translate(-width / 2.0, -height / 2.0);
+        }
+        let list = self.ui.list();
+        if let Some(tint) = token.tint {
+            list.set_color(Color { alpha: tint.alpha * token.alpha, ..tint });
+            list.rectangle(DrawMode::Fill, 0.0, 0.0, width, height, CARD_RADIUS, CARD_RADIUS);
+        }
+        if let Some(border) = token.border {
+            list.set_color(Color { alpha: border.alpha * token.alpha, ..border });
+            list.set_line_width(2.0);
+            list.rectangle(DrawMode::Line, 1.0, 1.0, width - 2.0, height - 2.0, CARD_RADIUS, CARD_RADIUS);
+            list.set_line_width(1.0);
+        }
+        list.pop();
+    }
+
+    /// The Space preview of an image card token: one big copy, placed like a card's preview
+    /// (70% of the screen tall, at most 42% wide, in the half away from the mouse).
+    pub fn draw_image_card_token_preview(
+        &mut self,
+        image_path: &str,
+        face_up: bool,
+        card_backs: &[CardBackDefinition],
+        screen_width: f32,
+        screen_height: f32,
+        mouse_x: f32,
+    ) {
+        let (width, height) = self.image_card_token_size(image_path);
+        let scale = (screen_height * 0.7 / height).min(screen_width * 0.42 / width);
+        let (preview_width, preview_height) = (width * scale, height * scale);
+        let target_x = if mouse_x < screen_width / 2.0 { screen_width * 0.75 } else { screen_width * 0.25 };
+        let left = (target_x - preview_width / 2.0).min(screen_width - preview_width).max(0.0);
+        let top = (screen_height / 2.0 - preview_height / 2.0).min(screen_height - preview_height).max(0.0);
+        let token = ImageCardTokenDraw {
+            scale,
+            ..ImageCardTokenDraw::new(
+                image_path,
+                face_up,
+                left + preview_width / 2.0,
+                top + preview_height / 2.0,
+                card_backs,
+            )
+        };
+        self.draw_image_card_token(&token);
+    }
+}
+
+/// One image card token to draw (see [`Frame::draw_image_card_token`]).
+#[derive(Clone, Copy)]
+pub struct ImageCardTokenDraw<'a> {
+    /// The token image's full path.
+    pub image_path: &'a str,
+    pub face_up: bool,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub scale: f32,
+    /// Radians.
+    pub angle: f32,
+    /// The owner's colour around the edge.
+    pub border: Option<Color>,
+    pub alpha: f32,
+    /// A colour laid over the token (the selection tint).
+    pub tint: Option<Color>,
+    pub card_backs: &'a [CardBackDefinition],
+}
+
+impl<'a> ImageCardTokenDraw<'a> {
+    pub fn new(
+        image_path: &'a str,
+        face_up: bool,
+        center_x: f32,
+        center_y: f32,
+        card_backs: &'a [CardBackDefinition],
+    ) -> ImageCardTokenDraw<'a> {
+        ImageCardTokenDraw {
+            image_path,
+            face_up,
+            center_x,
+            center_y,
+            scale: 1.0,
+            angle: 0.0,
+            border: None,
+            alpha: 1.0,
+            tint: None,
+            card_backs,
         }
     }
 }

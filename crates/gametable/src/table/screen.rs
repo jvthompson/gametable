@@ -687,6 +687,16 @@ impl TableScreen {
         self.previous_items.iter().map(|item| (item.kind.name(), item.shape.center_x, item.shape.center_y)).collect()
     }
 
+    /// The card under the pointer that holding Space would preview, if any.
+    pub fn hovered_card_instance_id(&self) -> Option<&str> {
+        self.hovered_id.as_deref()
+    }
+
+    /// The card token made from a token image under the pointer, which holding Space would preview.
+    pub fn hovered_image_card_token_instance_id(&self) -> Option<String> {
+        self.hovered_image_card_token().map(|widget| widget.instance_id)
+    }
+
     /// Whether a table dialog (set value, colours, confirm give, ...) is showing.
     pub fn is_dialog_open(&self) -> bool {
         self.dialog.is_some()
@@ -1401,6 +1411,16 @@ impl TableScreen {
         let item = self.hover_item.as_ref()?;
         match &item.kind {
             ItemKind::Token { widget } if item.interactable => Some(widget.clone()),
+            _ => None,
+        }
+    }
+
+    /// The card token made from a token image under the pointer, whoever owns it (Space previews
+    /// it, like a card).
+    pub(super) fn hovered_image_card_token(&self) -> Option<BoardWidgetInstance> {
+        let item = self.hover_item.as_ref()?;
+        match &item.kind {
+            ItemKind::Token { widget } if self.card_token_image_path(widget).is_some() => Some(widget.clone()),
             _ => None,
         }
     }

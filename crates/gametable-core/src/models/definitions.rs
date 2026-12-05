@@ -226,6 +226,20 @@ impl TokenDefinition {
         let token_type = trim_lua_whitespace(after_bar);
         (!token_type.is_empty()).then_some(token_type)
     }
+
+    /// Whether this token is typed `|CardToken`: placed, it is a card token showing its image as
+    /// a card face instead of a round image token.
+    pub fn is_card_token(&self) -> bool {
+        self.token_type().is_some_and(is_card_token_type)
+    }
+}
+
+/// The token type that makes a defined token a card token (any letter case).
+pub const CARD_TOKEN_TYPE: &str = "CardToken";
+
+/// Whether a token type (the part after `|` in a token's name) is [`CARD_TOKEN_TYPE`].
+pub fn is_card_token_type(token_type: &str) -> bool {
+    token_type.eq_ignore_ascii_case(CARD_TOKEN_TYPE)
 }
 
 // ---------------------------------------------------------------------------
@@ -1206,6 +1220,11 @@ impl GameDefinition {
             }
         }
         token_types
+    }
+
+    /// Whether a token image (relative to `_tokens/`) belongs to a token typed `|CardToken`.
+    pub fn is_card_token_image(&self, image_path: &str) -> bool {
+        self.tokens.iter().any(|token| token.image_path.as_deref() == Some(image_path) && token.is_card_token())
     }
 
     pub fn needs_deck_building(&self) -> bool {

@@ -9,7 +9,7 @@ use gametable_core::deck_widget_zones::parse_deck_widget_zone_id;
 use gametable_core::dice::{DiceRoll, parse_roll_command};
 use gametable_core::models::{
     BoardWidgetInstance, BoardWidgetKind, CardDefinition, CardInstance, CardOrientation, CardZone, LogEntry,
-    PlayerRole, SearchTargetType, WidgetSizeOverride, format_elapsed_time,
+    PlayerRole, SearchTargetType, WidgetSizeOverride, format_elapsed_time, is_card_token_type,
 };
 use gametable_core::stack_utils::stack_of;
 use gametable_core::util::{RandomIndexSource, SystemRandom, trim_lua_whitespace};
@@ -18,7 +18,9 @@ use crate::app::Frame;
 use crate::data::save_files::local_now;
 use crate::graphics::draw_list::Color;
 use crate::table::card_pool_grid::{TILE_CARD_HEIGHT, TILE_CARD_WIDTH, TILE_SCALE};
-use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, PreviewFace, orientation_turns, shown_orientation};
+use crate::table::card_render::{
+    CARD_HEIGHT, CARD_WIDTH, CardDraw, ImageCardTokenDraw, PreviewFace, orientation_turns, shown_orientation,
+};
 use crate::table::coin_flip::{CoinFlipAnnouncement, draw_coin_tosses};
 use crate::table::dice::draw_dice_tray;
 use crate::table::input::{DragSource, DragSourceKind};
@@ -228,13 +230,13 @@ impl TableScreen {
             DragSourceKind::Widget(widget) | DragSourceKind::Token(widget) => {
                 self.draw_widget_face(frame, widget, at.0, at.1, scale)
             }
-            DragSourceKind::NewCardToken => self.draw_widget_face(
-                frame,
-                &TableScreen::default_widget(BoardWidgetKind::CardToken),
-                at.0,
-                at.1,
-                scale,
-            ),
+            DragSourceKind::NewCardToken { image_file } => {
+                let widget = BoardWidgetInstance {
+                    image_path: image_file.clone(),
+                    ..TableScreen::default_widget(BoardWidgetKind::CardToken)
+                };
+                self.draw_widget_face(frame, &widget, at.0, at.1, scale)
+            }
             DragSourceKind::Library { definition_id } => {
                 let definition = self.definition(definition_id);
                 let draw = CardDraw::new(
@@ -889,7 +891,7 @@ impl TableScreen {
         enum Entry {
             Color,
             Card,
-            Image { name: String, file: String, path: Option<String> },
+            Image { name: String, file: String, path: Option<String>, is_card_token: bool },
         }
         let mut entries: Vec<Entry> = Vec::new();
         // The plain colour and card tokens only show under "All".
@@ -899,7 +901,8 @@ impl TableScreen {
         }
         for (name, file, path, token_type) in self.defined_token_entries() {
             if self.token_picker_type == "all" || token_type.as_deref() == Some(self.token_picker_type.as_str()) {
-                entries.push(Entry::Image { name, file: file.unwrap_or_default(), path });
+                let is_card_token = token_type.as_deref().is_some_and(is_card_token_type);
+                entries.push(Entry::Image { name, file: file.unwrap_or_default(), path, is_card_token });
             }
         }
         let trailing = format!("{} token{}", entries.len(), if entries.len() == 1 { "" } else { "s" });
@@ -963,6 +966,15 @@ impl TableScreen {
                         1.0,
                     );
                 }
+                Entry::Image { path: Some(path), is_card_token: true, .. } => {
+                    let (card_width, card_height) = frame.image_card_token_size(path);
+                    let scale = ((tile_width - 8.0) / card_width).min((TOKEN_TILE - 8.0) / card_height);
+                    let token = ImageCardTokenDraw {
+                        scale,
+                        ..ImageCardTokenDraw::new(path, true, center_x, center_y, &self.game.card_backs)
+                    };
+                    frame.draw_image_card_token(&token);
+                }
                 Entry::Image { path, .. } => {
                     if let Some(texture) = path.as_deref().and_then(|path| frame.images.get(path)) {
                         let scale = (tile_width / texture.width).min(TOKEN_TILE / texture.height);
@@ -982,7 +994,10 @@ impl TableScreen {
                 let (mouse_x, mouse_y) = frame.ui.mouse();
                 let kind = match entry {
                     Entry::Color => DragSourceKind::NewToken,
-                    Entry::Card => DragSourceKind::NewCardToken,
+                    Entry::Card => DragSourceKind::NewCardToken { image_file: None },
+                    Entry::Image { file, is_card_token: true, .. } => {
+                        DragSourceKind::NewCardToken { image_file: Some(file.clone()) }
+                    }
                     Entry::Image { file, .. } => DragSourceKind::ImageToken { image_file: file.clone() },
                 };
                 self.press_source(DragSource::new(kind, (center_x, center_y), 1.0), mouse_x, mouse_y);
@@ -1000,6 +1015,21 @@ impl TableScreen {
             return;
         }
         if !self.space_down {
+            return;
+        }
+        if let Some(widget) = self.hovered_image_card_token()
+            && let Some(image_path) = self.card_token_image_path(&widget)
+        {
+            let (screen_width, screen_height) = frame.ui.screen_size();
+            let (mouse_x, _) = frame.ui.mouse();
+            frame.draw_image_card_token_preview(
+                &image_path,
+                widget.face_up,
+                &self.game.card_backs,
+                screen_width,
+                screen_height,
+                mouse_x,
+            );
             return;
         }
         let (definition, face_up, orientation) = if let Some(card) = self.hovered_card() {

@@ -953,6 +953,23 @@ pub fn place_bag_token_on_table(
     next
 }
 
+/// Turns a placed image token into a card token owned by `owner_id` (a GameTable addition, for a
+/// token typed `|CardToken` drawn from a bag): card-sized, and in the card layer's z-order on top.
+pub fn convert_image_token_to_card_token(state: &TableState, instance_id: &str, owner_id: &str) -> TableState {
+    let is_image_token =
+        state.widget_by_id(instance_id).is_some_and(|widget| widget.kind == BoardWidgetKind::ImageToken);
+    if !is_image_token {
+        return state.clone();
+    }
+    let front_z = card_layer_next_z_index(state);
+    bumped_with_each_widget_change(state, instance_id, |widget| {
+        widget.kind = BoardWidgetKind::CardToken;
+        widget.owner_id = Some(owner_id.to_string());
+        widget.size_override = None;
+        widget.z_index = front_z;
+    })
+}
+
 /// Refills the bag and clears its revealed tokens.
 pub fn reset_bag(state: &TableState, instance_id: &str, fresh_remaining: &[String]) -> TableState {
     bumped_with_each_widget_change(state, instance_id, |bag| {

@@ -24,7 +24,7 @@ use crate::graphics::draw_list::{Color, FragmentProgram, StencilCompare};
 use crate::graphics::tessellation::DrawMode;
 use crate::table::board_layout::{BoardOnTable, turned_size};
 use crate::table::board_zones::{placed_zone_fraction, placed_zone_world_center};
-use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, PILE_EXTRA, orientation_turns, shown_orientation};
+use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, ImageCardTokenDraw, PILE_EXTRA, orientation_turns, shown_orientation};
 use crate::table::screen::{SHARED_OWNER_KEY, TableScreen, top_card};
 use crate::table::selection::{HitShape, clamp_world_center};
 use crate::ui::components::AvatarSource;
@@ -202,6 +202,13 @@ impl HitItem {
     }
 }
 
+/// The hover id for another player's zone (docked or on a playmat): its top card when that card
+/// is face up, so Space previews it, and none when it is face down, so the card stays hidden.
+/// The hotkeys check ownership themselves, so hovering it never lets you act on it.
+fn face_up_top_card_id(top: Option<&CardInstance>) -> Option<String> {
+    top.filter(|card| card.face_up).map(|card| card.instance_id.clone())
+}
+
 /// A place cards (or, for bags, image tokens) can be dropped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DropZone {
@@ -363,6 +370,15 @@ impl TableScreen {
         Some(join_path(&[self.game.folder_path.as_deref()?, "_tokens", image_path?]))
     }
 
+    /// A card token's full image path when it was made from a token image (a token typed
+    /// `|CardToken`); `None` for the plain coloured card token and every other widget.
+    pub(super) fn card_token_image_path(&self, widget: &BoardWidgetInstance) -> Option<String> {
+        if widget.kind != BoardWidgetKind::CardToken {
+            return None;
+        }
+        self.token_image_path(widget.image_path.as_deref())
+    }
+
     /// An image's own size as a square of its larger side (falls back to the default image token
     /// size while it can't be loaded).
     pub(super) fn native_image_size(&self, frame: &mut Frame, image_path: Option<&str>) -> (f32, f32) {
@@ -378,6 +394,9 @@ impl TableScreen {
 
     /// `V.widgetInstanceSize`: the widget's own size override first.
     pub(super) fn widget_instance_size(&self, frame: &mut Frame, widget: &BoardWidgetInstance) -> (f32, f32) {
+        if let Some(image_path) = self.card_token_image_path(widget) {
+            return frame.image_card_token_size(&image_path);
+        }
         match widget.size_override {
             Some(WidgetSizeOverride::NativeImageSize) => self.native_image_size(frame, widget.image_path.as_deref()),
             Some(WidgetSizeOverride::Multiplier(size)) => (size as f32, size as f32),
@@ -1002,8 +1021,20 @@ impl TableScreen {
         height: f32,
         alpha: f32,
     ) {
-        let flipped = !widget.face_up;
         let angle = widget.rotation_turns as f32 * PI / 2.0;
+        if let Some(image_path) = self.card_token_image_path(widget) {
+            let (base_width, _) = frame.image_card_token_size(&image_path);
+            let token = ImageCardTokenDraw {
+                scale: width / base_width,
+                angle,
+                alpha,
+                border: self.owner_border_color(widget.owner_id.as_deref()),
+                ..ImageCardTokenDraw::new(&image_path, widget.face_up, center_x, center_y, &self.game.card_backs)
+            };
+            frame.draw_image_card_token(&token);
+            return;
+        }
+        let flipped = !widget.face_up;
         let radius = width.min(height) * 0.05;
         let list = frame.ui.list();
         list.push();
@@ -1233,7 +1264,8 @@ impl TableScreen {
                 let item = HitItem::new(kind, shape).tooltip(tooltip).interactable(interactable).hover(hover_id);
                 self.add_item(item);
             } else {
-                self.add_item(HitItem::new(ItemKind::Tooltip, shape).tooltip(tooltip));
+                let hover_id = face_up_top_card_id(top.as_ref());
+                self.add_item(HitItem::new(ItemKind::Tooltip, shape).tooltip(tooltip).hover(hover_id));
             }
             zone_x += zone_width + DECK_SPACING * scale;
         }
@@ -1846,7 +1878,8 @@ impl TableScreen {
             let inset = 8.0 * scale;
             let shape =
                 HitShape::rect(slot.x + inset, slot.y + inset, slot.width - 2.0 * inset, slot.height - 2.0 * inset);
-            self.add_item(HitItem::new(ItemKind::Tooltip, shape).tooltip(tooltip));
+            let hover_id = face_up_top_card_id(top.as_ref());
+            self.add_item(HitItem::new(ItemKind::Tooltip, shape).tooltip(tooltip).hover(hover_id));
         }
     }
 

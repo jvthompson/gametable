@@ -70,7 +70,11 @@ pub enum DragSourceKind {
         image_file: String,
     },
     NewToken,
-    NewCardToken,
+    /// A new card token from the picker: the plain coloured one, or with `image_file` (relative
+    /// to `_tokens/`) one made from a token typed `|CardToken`.
+    NewCardToken {
+        image_file: Option<String>,
+    },
     /// One of the game's custom dice, from the Dice Library.
     NewCustomDie {
         custom_die_id: String,
@@ -945,7 +949,9 @@ impl TableScreen {
             }
             DragSourceKind::NewToken => self.handle_new_widget_drop(BoardWidgetKind::Token, None, x, y),
             DragSourceKind::NewCustomDie { custom_die_id } => self.handle_new_custom_die_drop(custom_die_id, x, y),
-            DragSourceKind::NewCardToken => self.handle_new_widget_drop(BoardWidgetKind::CardToken, None, x, y),
+            DragSourceKind::NewCardToken { image_file } => {
+                self.handle_new_widget_drop(BoardWidgetKind::CardToken, image_file.clone(), x, y)
+            }
             DragSourceKind::RevealedBagToken { widget, slot_id, image_path } => {
                 self.handle_revealed_bag_token_drop(frame, &widget.instance_id, slot_id, image_path, x, y)
             }
