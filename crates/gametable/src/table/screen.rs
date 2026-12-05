@@ -13,7 +13,7 @@ use gametable_core::color::ArgbColor;
 use gametable_core::dice::{DiceRoll, parse_roll_argument};
 use gametable_core::models::{
     BoardKind, BoardWidgetInstance, BoardWidgetKind, BoardZonePosition, CardDefinition, CardInstance, CardZone,
-    GameDefinition, PlayerInfo, Scenario, SearchTargetType, TableState, ZoneDefinition,
+    GameDefinition, PlayerInfo, Scenario, SearchTargetType, TableState, ZoneDefinition, ZoneKind,
 };
 use gametable_core::seat_utils::{compute_hand_row_layout, is_far_mirror_seat};
 use gametable_core::session::{ArrowDragPreview, CardDragPreview};
@@ -167,6 +167,20 @@ impl Derived {
     pub fn is_zone_set_on_table(&self, zone_id: &str) -> bool {
         self.zones_on_table.iter().any(|on_table| on_table.zone.id == zone_id)
     }
+
+    /// Whether this owner's copy of a zone is a Temporary zone left empty in the player area, and
+    /// so is neither drawn nor a target for drops or Send To until it holds cards again.
+    pub fn is_empty_temporary_zone_hidden(&self, owner_id: &str, zone: &ZoneDefinition) -> bool {
+        let card_count = self.zone_cards.get(&(owner_id.to_string(), zone.id.clone())).map_or(0, |cards| cards.len());
+        temporary_zone_is_hidden(zone, self.is_zone_on_board(Some(owner_id), &zone.id), card_count)
+    }
+}
+
+/// A GameTable addition: an owned card zone marked Temporary is only shown in the player area
+/// while it holds a card (e.g. a Leader zone emptied at the start of the game). On a playmat it
+/// always shows.
+pub(super) fn temporary_zone_is_hidden(zone: &ZoneDefinition, is_on_playmat: bool, card_count: usize) -> bool {
+    zone.temporary && !zone.shared && zone.kind == ZoneKind::Card && !is_on_playmat && card_count == 0
 }
 
 /// The highest z-index card of a pile (ties: the earlier card), as `stacks.topOf`.
@@ -1881,5 +1895,32 @@ impl TableScreen {
     /// A zone-relative argb colour as a draw colour.
     pub(super) fn argb(argb: ArgbColor, alpha: f32) -> Color {
         argb_color(argb).with_alpha_multiplied(alpha)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_leader_zone() -> ZoneDefinition {
+        ZoneDefinition { temporary: true, ..ZoneDefinition::new("leader", "Leader") }
+    }
+
+    #[test]
+    fn an_empty_temporary_zone_is_hidden_only_off_the_playmat() {
+        let leader = temporary_leader_zone();
+        assert!(temporary_zone_is_hidden(&leader, false, 0));
+        assert!(!temporary_zone_is_hidden(&leader, false, 1), "shown while it holds a card");
+        assert!(!temporary_zone_is_hidden(&leader, true, 0), "a zone on a playmat always shows");
+    }
+
+    #[test]
+    fn only_temporary_owned_card_zones_are_ever_hidden() {
+        let ordinary = ZoneDefinition::new("deck", "Deck");
+        assert!(!temporary_zone_is_hidden(&ordinary, false, 0));
+        let shared = ZoneDefinition { shared: true, ..temporary_leader_zone() };
+        assert!(!temporary_zone_is_hidden(&shared, false, 0));
+        let counter = ZoneDefinition { kind: ZoneKind::Widget, ..temporary_leader_zone() };
+        assert!(!temporary_zone_is_hidden(&counter, false, 0));
     }
 }

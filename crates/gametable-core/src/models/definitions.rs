@@ -469,6 +469,9 @@ pub struct ZoneDefinition {
     pub deals_built_deck: bool,
     pub deck_type: String,
     pub deck_optional: bool,
+    /// A GameTable addition: at the table, a temporary zone off the playmat is
+    /// only shown while it holds at least one card.
+    pub temporary: bool,
     /// Starting contents.
     pub entries: Vec<DeckEntry>,
     pub face_up: bool,
@@ -505,6 +508,7 @@ impl Default for ZoneDefinition {
             deals_built_deck: false,
             deck_type: MAIN_DECK_SUBDECK_NAME.to_string(),
             deck_optional: false,
+            temporary: false,
             entries: Vec::new(),
             face_up: false,
             shuffleable: true,
@@ -544,6 +548,7 @@ impl ZoneDefinition {
             deals_built_deck: fields.flag_is_exactly_true("dealsBuiltDeck"),
             deck_type: fields.optional_string("deckType")?.unwrap_or(defaults.deck_type),
             deck_optional: fields.flag_is_exactly_true("deckOptional"),
+            temporary: fields.flag_is_exactly_true("temporary"),
             entries: fields.list_of("entries", DeckEntry::from_json)?,
             face_up: fields.flag_is_exactly_true("faceUp"),
             shuffleable: fields.bool_or_default("shuffleable", true)?,
@@ -583,6 +588,7 @@ impl ZoneDefinition {
             .flag_when_true("dealsBuiltDeck", self.deals_built_deck)
             .unless_default("deckType", self.deck_type.as_str(), MAIN_DECK_SUBDECK_NAME)
             .flag_when_true("deckOptional", self.deck_optional)
+            .flag_when_true("temporary", self.temporary)
             .non_empty_list("entries", &self.entries, DeckEntry::to_json)
             .flag_when_true("faceUp", self.face_up)
             .unless_default("shuffleable", self.shuffleable, true)

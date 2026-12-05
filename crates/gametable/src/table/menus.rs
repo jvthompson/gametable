@@ -331,7 +331,8 @@ impl TableScreen {
             send.push(MenuItem::submenu("Discard", TableScreen::placement_menu(instance_ids, &discard)));
         }
         for zone in self.effective_zones() {
-            if zone.kind == ZoneKind::Card && !zone.is_discard_pile {
+            let is_hidden = self.derived.is_empty_temporary_zone_hidden(&self.acting_player_id, zone);
+            if zone.kind == ZoneKind::Card && !zone.is_discard_pile && !is_hidden {
                 send.push(MenuItem::submenu(zone.name.clone(), TableScreen::placement_menu(instance_ids, zone)));
             }
         }

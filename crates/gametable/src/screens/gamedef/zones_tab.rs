@@ -673,6 +673,22 @@ impl ZonesTab {
                     row_y += toggle_height;
                 }
             }
+            row_y += 8.0;
+            let (temporary, toggle_height) = frame.toggle_row(
+                &format!("{id}:temporary"),
+                "Temporary",
+                Some(
+                    "At the table this zone is only shown while it holds cards (zones on a playmat always \
+                     show), e.g. a Leader zone that is emptied at the start of the game",
+                ),
+                x,
+                row_y,
+                width,
+                zone.temporary,
+                false,
+            );
+            zone.temporary = temporary;
+            row_y += toggle_height;
         } else {
             row_y += frame.spaced_group_label("Shared Deck", x, row_y, width);
             let (standard, toggle_height) = frame.toggle_row(

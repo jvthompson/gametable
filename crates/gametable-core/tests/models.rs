@@ -101,6 +101,19 @@ fn zone_definition_defaults_and_field_order() {
 }
 
 #[test]
+fn temporary_zones_round_trip_and_a_missing_flag_means_not_temporary() {
+    let ordinary = ZoneDefinition::from_json(&decode(r#"{"id":"leader","name":"Leader"}"#)).unwrap();
+    assert!(!ordinary.temporary);
+
+    let temporary = ZoneDefinition { temporary: true, deck_optional: true, ..ordinary };
+    let saved = compact(&temporary.to_json());
+    assert_eq!(saved, r#"{"id":"leader","name":"Leader","deckOptional":true,"temporary":true}"#);
+    let reloaded = ZoneDefinition::from_json(&decode(&saved)).unwrap();
+    assert!(reloaded.temporary);
+    assert_eq!(reloaded, temporary);
+}
+
+#[test]
 fn playmat_zone_placements_round_trip_and_are_omitted_when_empty() {
     let plain = GameBoardDefinition::from_json(&decode(r#"{"imagePath":"mat.png"}"#)).unwrap();
     assert!(plain.zone_placements.is_empty());

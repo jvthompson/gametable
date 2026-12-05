@@ -847,6 +847,14 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   reordering or putting cards on the bottom yet. Dev hook: `GAMETABLE_TABLE_SETUP=look:3`. Tests:
   `tests/look_at_top_host.rs`, `look_at_top_*` menu tests, `look_at_the_top_cards_of_a_deck_and_drag_one_out` in
   `tests/table_controls.rs`. Checked by capture and tried by hand in practice.
+- [x] **Temporary zones** (2026-12-05): a **Temporary** toggle in the Zone editor's Dealing section (owned card
+  zones). At the table an owned Temporary zone in the player area is only shown while it holds a card, so e.g. Star
+  Wars Unlimited's Leader and Base zones go away once their cards are played onto the table; on a playmat it always
+  shows. While hidden it takes no drops and is left out of Send To. Saved as `"temporary": true` on the zone (left
+  out when false; older files load as not temporary). Code: `ZoneDefinition::temporary`,
+  `table::screen::temporary_zone_is_hidden` / `Derived::is_empty_temporary_zone_hidden`. Tests:
+  `temporary_zones_round_trip_and_a_missing_flag_means_not_temporary` in `gametable-core/tests/models.rs`,
+  `screen.rs` unit tests, `tests/table_temporary_zones.rs` through real frames. Not yet tried by hand in the app.
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1508,3 +1516,5 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   open room with nobody connected ("James Prime's game") was closed by the restart.
 - 2026-12-05: Deck editor row menu (see "Beyond the port"): right-click a deck list card > Move to <deck> or
   Remove All Copies.
+- 2026-12-05: Temporary zones (see "Beyond the port"): Temporary toggle in the Zone editor's Dealing section;
+  an empty owned Temporary zone off the playmat is hidden from the player area, drops and Send To.

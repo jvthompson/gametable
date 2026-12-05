@@ -1921,10 +1921,12 @@ impl TableScreen {
             let is_local = player.id == self.acting_player_id;
             let rotate = is_top_row && player.id != self.local_player_id;
             let reverse = (count == 2 && index == 0) || (is_top_row && count == 1 && !rotate);
-            // Zones placed on this player's playmat are drawn there instead.
+            // Zones placed on this player's playmat are drawn there instead, and an empty
+            // Temporary zone isn't drawn (or targeted) at all until it holds cards again.
             let mut zones: Vec<ZoneDefinition> = owned_zones
                 .iter()
                 .filter(|zone| !self.derived.is_zone_on_board(Some(&player.id), &zone.id))
+                .filter(|zone| !self.derived.is_empty_temporary_zone_hidden(&player.id, zone))
                 .cloned()
                 .collect();
             if reverse {
