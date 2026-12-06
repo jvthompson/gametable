@@ -228,6 +228,8 @@ pub fn icon_codepoint(name: &str) -> Option<char> {
         "dark_mode" => 0xe51c,
         "crop_square" => 0xe3c6,
         "copy_all" => 0xe2ec,
+        "content_copy" => 0xe14d,
+        "content_paste" => 0xe14f,
         "colorize" => 0xe3b8,
         "chevron_right" => 0xe5cc,
         "chevron_left" => 0xe5cb,

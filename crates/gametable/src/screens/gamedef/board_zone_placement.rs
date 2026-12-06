@@ -126,6 +126,44 @@ fn unplaced_zones(model: &EditorModel, board_index: usize) -> Vec<PlaceableZone>
         .collect()
 }
 
+/// How a paste of copied zone placements went: how many zones were placed or moved, and how
+/// many were left out because they don't fit the board's kind (or no longer exist).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZonePasteOutcome {
+    pub placed_count: usize,
+    pub skipped_count: usize,
+}
+
+/// Places the copied zones on the board where they were on the board they were copied from.
+/// Positions are fractions of the board, so they carry over to a board of another size. A zone
+/// already on the board moves to the copied position (and takes its scale); zones on the board
+/// that weren't copied stay where they are. Zones that don't fit this kind of board are skipped.
+pub fn paste_zone_placements(
+    game: &mut GameDefinition,
+    board_index: usize,
+    copied_placements: &[BoardZonePlacement],
+) -> ZonePasteOutcome {
+    let Some(board_kind) = game.game_boards.get(board_index).map(|board| board.kind) else {
+        return ZonePasteOutcome { placed_count: 0, skipped_count: copied_placements.len() };
+    };
+    let fitting_zone_ids: Vec<String> =
+        placeable_zones(game, board_kind).into_iter().map(|candidate| candidate.zone.id).collect();
+    let board = &mut game.game_boards[board_index];
+    let mut outcome = ZonePasteOutcome { placed_count: 0, skipped_count: 0 };
+    for copied in copied_placements {
+        if !fitting_zone_ids.contains(&copied.zone_id) {
+            outcome.skipped_count += 1;
+            continue;
+        }
+        match board.zone_placements.iter_mut().find(|placement| placement.zone_id == copied.zone_id) {
+            Some(existing) => *existing = copied.clone(),
+            None => board.zone_placements.push(copied.clone()),
+        }
+        outcome.placed_count += 1;
+    }
+    outcome
+}
+
 /// The picker's second line for a zone: what kind it is, and its scenario.
 fn zone_description(candidate: &PlaceableZone) -> String {
     let kind = match (candidate.zone.kind, candidate.zone.widget_kind) {
@@ -569,6 +607,30 @@ mod tests {
         assert_eq!(ids, ["market", "walls"]);
         assert_eq!(zones[1].chip_label, "Scenario: Siege — Walls");
         assert!(zones[1].is_scenario_zone);
+    }
+
+    #[test]
+    fn pasting_places_and_moves_fitting_zones_and_skips_the_rest() {
+        let mut game = game_with_zones();
+        game.zones.push(ZoneDefinition::new("discard", "Discard"));
+        game.game_boards.push(gametable_core::models::GameBoardDefinition::new("a.png"));
+        // The target already has the deck somewhere else, and a zone that wasn't copied.
+        game.game_boards[0].zone_placements =
+            vec![BoardZonePlacement::new("deck", 0.1, 0.1), BoardZonePlacement::new("discard", 0.9, 0.9)];
+        let copied = vec![
+            BoardZonePlacement { scale: 1.5, ..BoardZonePlacement::new("deck", 0.3, 0.4) },
+            BoardZonePlacement::new("market", 0.5, 0.5),
+            BoardZonePlacement::new("gone", 0.5, 0.5),
+        ];
+        let outcome = paste_zone_placements(&mut game, 0, &copied);
+        assert_eq!(outcome, ZonePasteOutcome { placed_count: 1, skipped_count: 2 });
+        assert_eq!(
+            game.game_boards[0].zone_placements,
+            vec![
+                BoardZonePlacement { scale: 1.5, ..BoardZonePlacement::new("deck", 0.3, 0.4) },
+                BoardZonePlacement::new("discard", 0.9, 0.9),
+            ]
+        );
     }
 
     #[test]

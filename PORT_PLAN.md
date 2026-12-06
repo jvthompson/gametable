@@ -545,6 +545,13 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
     again puts them back in the middle. Both previews mark the table's centre with a small white +. The Table
     Preview zooms (wheel at the mouse, zoom buttons, 50%â€“600%; clicking the percentage fits the table again) and
     pans (drag the felt, or the middle button) via `PreviewCamera`.
+  - **Copy Zones / Paste Zones** (2026-12-06): buttons beside Choose Image in a board's detail. Copy Zones
+    remembers where the board's zones sit (kept while the editor is open, never saved); Paste Zones on another
+    board places the same zones in the same spots (`paste_zone_placements` in `board_zone_placement.rs`).
+    Positions are board fractions, so they carry over between boards of different sizes. A zone already on the
+    target moves there and takes the copied scale; zones on the target that weren't copied stay; zones that
+    don't fit the target's kind (player vs shared) are skipped, and the toast says how many. Paste is disabled
+    until something is copied. Tests: a unit test of the paste rules and an editor harness test.
   - Player boards per player (2026-11-20). Besides its every-seat placement, a player board can be placed for
     single players: `GameBoardDefinition.player_placements`, JSON `"playerPlacements": [{player, x, y, rotation,
     toggleable}]` (`player` is the 1-based seat; `x`/`y` the board's centre on the table as the first seat sees
@@ -830,7 +837,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   checks the card is in the sender's hand (`Session::reveal_card_from_hand`, which logs and bumps the revision) and
   sends `cardRevealed {playerId, playerName, definitionId, toPlayerId?}` to the players it was shown to
   (`HostEngine::reveal_card_from_hand`; a peer host's own table gets it through
-  `Session::queue_card_reveal_to_show`). The Go server and LÖVE hosts ignore the request. Practice games show the
+  `Session::queue_card_reveal_to_show`). The Go server and LÃ–VE hosts ignore the request. Practice games show the
   window locally, as the others would see it. Code: `gametable_core::card_reveal`, `table/card_reveal.rs`. Dev hook:
   `GAMETABLE_TABLE_SETUP=reveal|reveal:3`. Tests: `card_reveal` unit tests, `tests/card_reveal_host.rs`,
   `reveal_*` in `tests/table_controls.rs`, `a_card_revealed_from_hand_reaches_only_the_players_it_was_shown_to` in
@@ -843,7 +850,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   cards taken out drop out of the look and no new card joins. Others see the zone's eye badge. Log: "Ann looked at
   the top 3 cards of the Deck." / "the top card", and on closing "Ann finished looking at the top cards." New
   request `requestLookAtTopOfZone {zoneId, count}` (`Session::look_at_top_of_zone`,
-  `table_actions::start_look_at_top_of_zone`), checked like Search; the Go server and LÖVE hosts ignore it. No
+  `table_actions::start_look_at_top_of_zone`), checked like Search; the Go server and LÃ–VE hosts ignore it. No
   reordering or putting cards on the bottom yet. Dev hook: `GAMETABLE_TABLE_SETUP=look:3`. Tests:
   `tests/look_at_top_host.rs`, `look_at_top_*` menu tests, `look_at_the_top_cards_of_a_deck_and_drag_one_out` in
   `tests/table_controls.rs`. Checked by capture and tried by hand in practice.
@@ -1566,3 +1573,5 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   dragged card shows a flip made mid-drag, Tab never picks anything up): all CI jobs passed; windows 22.7 MB,
   linux 24.2 MB, macos 38.6 MB. No server deploy: nothing in `gametable-core` or `gametable-server` changed.
   The `eight_player_UI` branch was merged into main and deleted.
+- 2026-12-06: Game Boards editor: **Copy Zones** / **Paste Zones** buttons copy a board's zone placement onto
+  another board, for games with several similar boards (see Game Boards in "Beyond the port").

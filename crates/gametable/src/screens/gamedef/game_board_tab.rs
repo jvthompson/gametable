@@ -8,7 +8,7 @@
 //! Port of `src/ui/screens/gamedef/playmat_tab.lua`, plus GameTable's additions.
 
 use gametable_core::geometry::{WORLD_HEIGHT, WORLD_WIDTH};
-use gametable_core::models::{BoardKind, CardDefinition, GameBoardDefinition};
+use gametable_core::models::{BoardKind, BoardZonePlacement, CardDefinition, GameBoardDefinition};
 
 use crate::app::Frame;
 use crate::data::display_settings::{SHARED_BOARD_BORDER_COLOR, TableColor};
@@ -16,7 +16,9 @@ use crate::data::file_system::join_path;
 use crate::graphics::draw_list::{Color, StencilCompare};
 use crate::graphics::tessellation::DrawMode;
 use crate::screens::gamedef::EditorModel;
-use crate::screens::gamedef::board_zone_placement::{BoardScreenRect, ZonePlacementEditor};
+use crate::screens::gamedef::board_zone_placement::{
+    BoardScreenRect, ZonePasteOutcome, ZonePlacementEditor, paste_zone_placements,
+};
 use crate::screens::gamedef::common::{PAD, SectionAction, StableKeys, column};
 use crate::screens::gamedef::table_board_placement::{
     PreviewCamera, TableBoardEditor, board_display_name, board_kind_label, board_preview_border, canvas_rect,
@@ -50,6 +52,23 @@ enum ChooserTarget {
     Replace(u64),
 }
 
+/// Zone placements copied from one board with Copy Zones, ready to paste onto another board
+/// (kept while the editor is open, never saved).
+struct CopiedZonePlacements {
+    from_board_name: String,
+    placements: Vec<BoardZonePlacement>,
+}
+
+/// The message shown after pasting zone placements onto a board.
+fn zone_paste_message(outcome: ZonePasteOutcome) -> String {
+    let zones = |count: usize| if count == 1 { "1 zone".to_string() } else { format!("{count} zones") };
+    let mut message = format!("Placed {} on this board", zones(outcome.placed_count));
+    if outcome.skipped_count > 0 {
+        message.push_str(&format!(" ({} didn't fit this kind of board)", zones(outcome.skipped_count)));
+    }
+    message
+}
+
 /// What the detail pane previews.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PreviewMode {
@@ -69,6 +88,7 @@ pub struct GameBoardTab {
     pending_remove: Option<usize>,
     zone_placement: ZonePlacementEditor,
     table_editor: TableBoardEditor,
+    copied_zone_placements: Option<CopiedZonePlacements>,
 }
 
 impl Default for GameBoardTab {
@@ -88,6 +108,7 @@ impl GameBoardTab {
             pending_remove: None,
             zone_placement: ZonePlacementEditor::default(),
             table_editor: TableBoardEditor::default(),
+            copied_zone_placements: None,
         }
     }
 
@@ -311,6 +332,57 @@ impl GameBoardTab {
         (board_rect, canvas.right_clicked)
     }
 
+    /// Copy Zones and Paste Zones: copy where the zones sit on this board, to place the same zones
+    /// in the same spots on another board (games with several similar boards).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_copy_and_paste_zone_buttons(
+        &mut self,
+        frame: &mut Frame,
+        model: &mut EditorModel,
+        index: usize,
+        id: &str,
+        x: f32,
+        y: f32,
+    ) {
+        let board = &model.game.game_boards[index];
+        let copy_id = format!("{id}:copyzones");
+        let copy_options = ButtonOptions::variant(ButtonVariant::Text)
+            .icon("content_copy")
+            .id(&copy_id)
+            .disabled(board.zone_placements.is_empty())
+            .tooltip("Copy where this board's zones are placed");
+        let copy_width = frame.button_width("Copy Zones", &copy_options);
+        if frame.button("Copy Zones", x, y, Some(copy_width), Some(40.0), &copy_options) {
+            let copied = CopiedZonePlacements {
+                from_board_name: board_display_name(board),
+                placements: board.zone_placements.clone(),
+            };
+            let count = copied.placements.len();
+            let zones = if count == 1 { "1 zone".to_string() } else { format!("{count} zones") };
+            frame.ui.toast(&format!("Copied the placement of {zones}"), None);
+            self.copied_zone_placements = Some(copied);
+        }
+
+        let paste_tooltip = match &self.copied_zone_placements {
+            Some(copied) => format!("Place the zones copied from {} on this board", copied.from_board_name),
+            None => "Copy Zones on another board first".to_string(),
+        };
+        let paste_id = format!("{id}:pastezones");
+        let paste_options = ButtonOptions::variant(ButtonVariant::Text)
+            .icon("content_paste")
+            .id(&paste_id)
+            .disabled(self.copied_zone_placements.is_none())
+            .tooltip(&paste_tooltip);
+        let paste_width = frame.button_width("Paste Zones", &paste_options);
+        let paste_x = x + copy_width + 8.0;
+        if frame.button("Paste Zones", paste_x, y, Some(paste_width), Some(40.0), &paste_options)
+            && let Some(copied) = &self.copied_zone_placements
+        {
+            let outcome = paste_zone_placements(&mut model.game, index, &copied.placements);
+            frame.ui.toast(&zone_paste_message(outcome), None);
+        }
+    }
+
     /// `T:drawDetail`: no scroll here; the preview fills whatever space is left.
     #[allow(clippy::too_many_arguments)]
     fn draw_detail(
@@ -346,6 +418,8 @@ impl GameBoardTab {
                 ChooserTarget::Replace(key),
             ));
         }
+        let copy_x = column_x + thumb + 12.0 + choose_width + 8.0;
+        self.draw_copy_and_paste_zone_buttons(frame, model, index, &id, copy_x, row_y);
         let delete_id = format!("{id}:del");
         let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id(&delete_id);
         let delete_width = frame.button_width("Delete Board", &delete_options);
@@ -634,6 +708,31 @@ mod tests {
         harness.click_region("gb:table:menu:menu1:5:Take Off Table", &mut draw);
         assert!(placement(&model, 1).is_none());
         assert!(placement(&model, 0).is_some());
+    }
+
+    #[test]
+    fn copy_zones_from_one_board_and_paste_them_onto_another() {
+        let mut harness = UiHarness::new();
+        let mut model = model_with_one_board();
+        model.game.game_boards[0].zone_placements = vec![BoardZonePlacement::new("deck", 0.25, 0.75)];
+        model.game.game_boards.push(GameBoardDefinition::new("second.png"));
+        let mut tab = GameBoardTab::new();
+        tab.keys.sync(2);
+        let (first_key, second_key) = (tab.keys.key(0), tab.keys.key(1));
+        tab.selected = Some(first_key);
+
+        // Paste Zones is disabled until something is copied.
+        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 0.0, 1280.0, 800.0);
+        harness.frame(|frame| draw(frame));
+        assert!(harness.region_center(&format!("gb:{first_key}:pastezones")).is_none());
+        harness.click_region(&format!("gb:{first_key}:copyzones"), &mut draw);
+        assert!(tab.copied_zone_placements.is_some());
+
+        tab.selected = Some(second_key);
+        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 0.0, 1280.0, 800.0);
+        harness.frame(|frame| draw(frame));
+        harness.click_region(&format!("gb:{second_key}:pastezones"), &mut draw);
+        assert_eq!(model.game.game_boards[1].zone_placements, vec![BoardZonePlacement::new("deck", 0.25, 0.75)]);
     }
 
     #[test]
