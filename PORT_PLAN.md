@@ -1562,3 +1562,7 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   `table/input.rs`). Holding Tab never picks anything up: a Tab + press anywhere on the table pings and starts an
   arrow whatever is under it (before, cards in playmat zones, docked counters and revealed bag tokens were picked
   up instead), and elsewhere (the hand) it does nothing. Covered in `tests/table_controls.rs`.
+- 2026-12-06: **Release `v0.5.0+60`** (practice up to 8 players in two columns with distinct seat colours, the
+  dragged card shows a flip made mid-drag, Tab never picks anything up): all CI jobs passed; windows 22.7 MB,
+  linux 24.2 MB, macos 38.6 MB. No server deploy: nothing in `gametable-core` or `gametable-server` changed.
+  The `eight_player_UI` branch was merged into main and deleted.
