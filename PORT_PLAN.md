@@ -1575,3 +1575,6 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   The `eight_player_UI` branch was merged into main and deleted.
 - 2026-12-06: Game Boards editor: **Copy Zones** / **Paste Zones** buttons copy a board's zone placement onto
   another board, for games with several similar boards (see Game Boards in "Beyond the port").
+- 2026-12-06: **Release `v0.5.0+61`** (Game Boards editor Copy Zones / Paste Zones): all CI jobs passed; windows
+  22.7 MB, linux 24.2 MB, macos 38.6 MB. No server deploy: nothing in `gametable-core` or `gametable-server`
+  changed.
