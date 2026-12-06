@@ -3,7 +3,7 @@
 //! its own release download and executable name.
 
 pub const VERSION_NAME: &str = "0.5.0";
-pub const BUILD: u32 = 60;
+pub const BUILD: u32 = 61;
 /// The Rust build's own repository (the LÖVE app's releases are on `jvthompson/cardtable`).
 pub const RELEASE_REPOSITORY: &str = "jvthompson/gametable";
 
