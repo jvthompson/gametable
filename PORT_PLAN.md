@@ -1550,3 +1550,15 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   windows 22.7 MB, linux 24.2 MB, macos 38.6 MB. Server deployed with `tools/deploy-server.ps1` (core changes:
   bag-drawn card tokens, the zone `temporary` flag): tests and trial passed, backup `~/backups/20261205-230228`,
   all 14 games loaded and listening 32 s after the restart.
+- 2026-12-06: Branch `eight_player_UI` started to work out how 8-player games look in play. First step: Home's
+  Practice Offline "How many decks?" offers 1-8 players as two columns of buttons (1-4 left, 5-8 right) in
+  `draw_player_count` (`screens/home.rs`); Host Game keeps its single 2-4 column. Checked by screenshot, and an
+  8-seat practice game starts (two rows of four seats). `PRACTICE_SEAT_COLORS` (`screens/practice_game.rs`)
+  grows from six to nine: pink, then brown and light grey as spares, so all seven opponents get distinct colours
+  that are easy to see, never white, black or blue grey, whatever your own colour (unit test covers every palette
+  colour; checked by screenshot).
+- 2026-12-06: Flipping a card (F) while dragging it now flips the image under the pointer too: the drag's copies
+  of its cards and card tokens take their face from the table each frame (`refresh_dragged_faces_from_table` in
+  `table/input.rs`). Holding Tab never picks anything up: a Tab + press anywhere on the table pings and starts an
+  arrow whatever is under it (before, cards in playmat zones, docked counters and revealed bag tokens were picked
+  up instead), and elsewhere (the hand) it does nothing. Covered in `tests/table_controls.rs`.

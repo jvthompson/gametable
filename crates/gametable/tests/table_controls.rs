@@ -267,6 +267,72 @@ fn tab_drag_draws_an_arrow() {
 }
 
 #[test]
+fn tab_drag_from_your_own_table_card_draws_an_arrow_without_moving_it() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    play_card(&mut harness, &mut table, PILE_SPOT, false);
+    let before = cards_in(&table, CardZone::Table);
+    assert_eq!(before.len(), 1);
+    harness.hold("tab");
+    drag(&mut harness, &mut table, PILE_SPOT, (900.0, 400.0));
+    harness.let_go("tab");
+    frame(&mut harness, &mut table);
+    assert_eq!(widgets(&table, BoardWidgetKind::Arrow).len(), 1, "an arrow from the card");
+    let after = cards_in(&table, CardZone::Table);
+    assert_eq!((after[0].x, after[0].y), (before[0].x, before[0].y), "the card stays put");
+}
+
+#[test]
+fn tab_press_on_a_hand_card_does_not_pick_it_up() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    hover(&mut harness, &mut table, DECK);
+    key(&mut harness, &mut table, "1");
+    assert_eq!(cards_in(&table, CardZone::Hand).len(), 1);
+    harness.hold("tab");
+    drag(&mut harness, &mut table, HAND_CARD, PILE_SPOT);
+    harness.let_go("tab");
+    frame(&mut harness, &mut table);
+    assert_eq!(cards_in(&table, CardZone::Hand).len(), 1, "the card stays in the hand");
+    assert!(cards_in(&table, CardZone::Table).is_empty());
+}
+
+#[test]
+fn flipping_a_held_card_flips_the_dragged_image_too() {
+    let mut harness = UiHarness::new();
+    let mut table = practice_table();
+    frame(&mut harness, &mut table);
+    hover(&mut harness, &mut table, DECK);
+    key(&mut harness, &mut table, "1");
+    let hand_card = cards_in(&table, CardZone::Hand)[0].clone();
+
+    hover(&mut harness, &mut table, HAND_CARD);
+    harness.press(HAND_CARD.0, HAND_CARD.1, 1, 1);
+    frame(&mut harness, &mut table);
+    for step in 1..=8 {
+        let t = step as f32 / 8.0;
+        harness.move_mouse(HAND_CARD.0 + (PILE_SPOT.0 - HAND_CARD.0) * t, HAND_CARD.1 + (PILE_SPOT.1 - HAND_CARD.1) * t);
+        frame(&mut harness, &mut table);
+    }
+    assert_eq!(table.dragged_card_faces(), [(hand_card.instance_id.clone(), hand_card.face_up)]);
+
+    key(&mut harness, &mut table, "f");
+    frame(&mut harness, &mut table);
+    assert_eq!(
+        table.dragged_card_faces(),
+        [(hand_card.instance_id.clone(), !hand_card.face_up)],
+        "the image under the pointer shows the flipped side"
+    );
+
+    harness.release(PILE_SPOT.0, PILE_SPOT.1, 1);
+    frame(&mut harness, &mut table);
+    frame(&mut harness, &mut table);
+    assert_eq!(cards_in(&table, CardZone::Table)[0].face_up, !hand_card.face_up, "and it lands that way");
+}
+
+#[test]
 fn z_sends_a_stack_to_the_back() {
     let mut harness = UiHarness::new();
     let mut table = practice_table();

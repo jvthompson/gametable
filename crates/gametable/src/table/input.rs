@@ -801,6 +801,56 @@ impl TableScreen {
         self.pending = Some(PendingPress { source, press: (x, y) });
     }
 
+    /// The drag keeps copies of the cards and card tokens it picked up, so a flip (F) while they
+    /// are held changes the table but not those copies. This copies each one's current face from
+    /// the table so the image under the pointer shows the side that will land.
+    pub(super) fn refresh_dragged_faces_from_table(&mut self) {
+        let Some(drag) = self.drag.as_mut() else { return };
+        let state = &self.state;
+        let current_card_face = |card: &mut CardInstance| {
+            if let Some(live_card) = state.card_by_id(&card.instance_id) {
+                card.face_up = live_card.face_up;
+            }
+        };
+        let current_widget_face = |widget: &mut BoardWidgetInstance| {
+            if let Some(live_widget) = state.widget_by_id(&widget.instance_id) {
+                widget.face_up = live_widget.face_up;
+            }
+        };
+        for item in &mut drag.group {
+            match item {
+                PickupItem::Card(card) => current_card_face(card),
+                PickupItem::CardToken(widget) => current_widget_face(widget),
+            }
+        }
+        drag.draw_order.iter_mut().for_each(current_card_face);
+        match &mut drag.source.kind {
+            DragSourceKind::Card(source) | DragSourceKind::Pile(source) => {
+                current_card_face(&mut source.card);
+                source.cards.iter_mut().for_each(current_card_face);
+            }
+            DragSourceKind::CardToken(widget) | DragSourceKind::Widget(widget) | DragSourceKind::Token(widget) => {
+                current_widget_face(widget)
+            }
+            _ => {}
+        }
+    }
+
+    /// Each card being dragged and whether the image under the pointer shows its face (for tests).
+    pub fn dragged_card_faces(&self) -> Vec<(String, bool)> {
+        let Some(drag) = self.drag.as_ref().filter(|drag| drag.started) else { return Vec::new() };
+        let mut faces: Vec<(String, bool)> = drag
+            .group
+            .iter()
+            .filter_map(|item| match item {
+                PickupItem::Card(card) => Some((card.instance_id.clone(), card.face_up)),
+                PickupItem::CardToken(_) => None,
+            })
+            .collect();
+        faces.extend(drag.draw_order.iter().map(|card| (card.instance_id.clone(), card.face_up)));
+        faces
+    }
+
     /// Sends the drag ghost's position to other players (throttled unless `force`).
     pub(super) fn send_card_preview(&mut self, frame: &Frame, force: bool) {
         let Some(drag) = &self.drag else { return };
@@ -1301,6 +1351,19 @@ impl TableScreen {
             }
         }
 
+        // Holding Tab is for pinging the table and drawing arrows, never for picking things up: a
+        // Tab + press anywhere on the table pings the spot (dragging on from the same press draws
+        // an arrow), whatever is under it, even your own cards; anywhere else it does nothing.
+        if free && frame.ui.mouse_pressed(1) && self.tab_down {
+            if item.is_some() && self.is_over_table(mouse_x, mouse_y) {
+                let start = self.screen_to_world(mouse_x, mouse_y);
+                self.ping_table_at(frame, start);
+                self.arrow_drag = Some(ArrowDrag::new(start, (mouse_x, mouse_y)));
+                self.last_preview_at = 0.0;
+            }
+            return;
+        }
+
         // A press on a board's handle (over whatever is under it) starts moving the board.
         if free && frame.ui.mouse_pressed(1) && !self.spectator && self.start_board_drag(mouse_x, mouse_y) {
             return;
@@ -1315,14 +1378,6 @@ impl TableScreen {
                 let center = (item.shape.x + item.shape.width / 2.0, item.shape.y + item.shape.height / 2.0);
                 let grab_offset = (mouse_x - center.0, mouse_y - center.1);
                 self.zone_move = Some(ZoneMoveDrag { owner_key, zone_id, grab_offset });
-                return;
-            }
-            if self.tab_down && is_table_kind(&item.kind) && self.is_over_table(mouse_x, mouse_y) {
-                // Tab + click pings the spot; dragging on from the same press draws an arrow.
-                let start = self.screen_to_world(mouse_x, mouse_y);
-                self.ping_table_at(frame, start);
-                self.arrow_drag = Some(ArrowDrag::new(start, (mouse_x, mouse_y)));
-                self.last_preview_at = 0.0;
                 return;
             }
             match &item.kind {

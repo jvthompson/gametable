@@ -525,25 +525,36 @@ impl Home {
         row_y - y
     }
 
-    /// "How many players?" for hosting (2-4) or "How many decks?" for practice (1-4), with Load a
-    /// Saved Game under the practice counts.
+    /// "How many players?" for hosting (2-4, one column) or "How many decks?" for practice (1-8,
+    /// two columns: 1-4 on the left, 5-8 on the right), with Load a Saved Game under the practice
+    /// counts.
     fn draw_player_count(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, action: HomeAction) -> f32 {
-        let (question, counts): (&str, &[usize]) = match action {
-            HomeAction::Practice => ("How many decks?", &[1, 2, 3, 4]),
-            _ => ("How many players?", &[2, 3, 4]),
+        const BUTTON_HEIGHT: f32 = 48.0;
+        const ROW_SPACING: f32 = 60.0;
+        const COLUMN_GAP: f32 = 12.0;
+        let (question, counts, column_count): (&str, &[usize], usize) = match action {
+            HomeAction::Practice => ("How many decks?", &[1, 2, 3, 4, 5, 6, 7, 8], 2),
+            _ => ("How many players?", &[2, 3, 4], 1),
         };
+        let rows_per_column = counts.len().div_ceil(column_count);
+        let column_width = (width - COLUMN_GAP * (column_count - 1) as f32) / column_count as f32;
         let mut row_y = y;
         frame.text(question, x, row_y, TextOptions::new().bold().width(width).centered());
         row_y += 20.0 + 24.0;
-        for &count in counts {
+        let buttons_top = row_y;
+        for (index, &count) in counts.iter().enumerate() {
+            let column = index / rows_per_column;
+            let row = index % rows_per_column;
+            let button_x = x + column as f32 * (column_width + COLUMN_GAP);
+            let button_y = buttons_top + row as f32 * ROW_SPACING;
             let label = if count == 1 { "1 Player".to_string() } else { format!("{count} Players") };
             let id = format!("home:count{count}");
             let options = ButtonOptions::variant(ButtonVariant::Filled).id(&id);
-            if frame.button(&label, x, row_y, Some(width), Some(48.0), &options) {
+            if frame.button(&label, button_x, button_y, Some(column_width), Some(BUTTON_HEIGHT), &options) {
                 self.choose_player_count(frame, action, count);
             }
-            row_y += 60.0;
         }
+        row_y = buttons_top + rows_per_column as f32 * ROW_SPACING;
         if action == HomeAction::Practice {
             let options = ButtonOptions::text().icon("folder_open").id("home:practice:load");
             if frame.button("Load a Saved Game...", x, row_y, Some(width), Some(40.0), &options) {

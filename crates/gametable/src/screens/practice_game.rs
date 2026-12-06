@@ -15,15 +15,19 @@ use crate::ui::save_name_dialog::{ExistingName, SaveNameDialog, SaveNameResponse
 use gametable_core::models::format_iso_local_timestamp;
 
 /// The colours the other practice seats take, in order: red, green and blue first, then orange,
-/// purple and yellow (a GameTable change: the palette's first swatches are greys, white and black,
-/// which are hard to tell apart on the table).
-const PRACTICE_SEAT_COLORS: [ArgbColor; 6] = [
+/// purple, yellow and pink, with brown and light grey spare for when your own colour is one of
+/// those (a GameTable change: the palette's first swatches are blue grey, white and black, which are hard
+/// to tell apart on the table). Enough for all seven opponents in an 8-player game.
+const PRACTICE_SEAT_COLORS: [ArgbColor; 9] = [
     BOARD_WIDGET_COLOR_PALETTE[3],
     BOARD_WIDGET_COLOR_PALETTE[6],
     BOARD_WIDGET_COLOR_PALETTE[7],
     BOARD_WIDGET_COLOR_PALETTE[4],
     BOARD_WIDGET_COLOR_PALETTE[8],
     BOARD_WIDGET_COLOR_PALETTE[5],
+    BOARD_WIDGET_COLOR_PALETTE[11],
+    BOARD_WIDGET_COLOR_PALETTE[9],
+    BOARD_WIDGET_COLOR_PALETTE[10],
 ];
 
 /// Seat 1 is you; the other seats get the next practice seat colour you aren't using (then any
@@ -234,5 +238,29 @@ mod tests {
         let red_profile = PlayerProfile { color: red, ..profile };
         let players = build_practice_players(&red_profile, 4);
         assert_eq!(players.iter().skip(1).map(|player| player.color).collect::<Vec<_>>(), [green, blue, orange]);
+    }
+
+    #[test]
+    fn eight_practice_seats_never_use_white_black_or_blue_grey() {
+        let (white, black, blue_grey) = (0xFFFFFFFF, 0xFF000000, 0xFF455A64);
+        let (orange, purple, yellow, pink) = (0xFFF57C00, 0xFF7B1FA2, 0xFFFBC02D, 0xFFEC407A);
+        let profile = PlayerProfile { name: "Ann".into(), color: blue_grey, avatar_path: None };
+        let players = build_practice_players(&profile, 8);
+        let opponent_colors: Vec<_> = players.iter().skip(1).map(|player| player.color).collect();
+        assert_eq!(opponent_colors[3..], [orange, purple, yellow, pink]);
+
+        // Whatever the player's own colour, all seven opponents get distinct, easy-to-see colours.
+        for &own_color in &BOARD_WIDGET_COLOR_PALETTE {
+            let profile = PlayerProfile { color: own_color, ..profile.clone() };
+            let players = build_practice_players(&profile, 8);
+            let mut colors: Vec<_> = players.iter().map(|player| player.color).collect();
+            let opponent_colors = colors.split_off(1);
+            assert!(!opponent_colors.iter().any(|color| [white, black, blue_grey].contains(color)));
+            assert!(!opponent_colors.contains(&own_color));
+            let mut unique = opponent_colors.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(unique.len(), 7);
+        }
     }
 }

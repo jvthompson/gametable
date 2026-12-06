@@ -167,6 +167,7 @@ impl TableScreen {
             return;
         }
         self.update_drag_scale(frame);
+        self.refresh_dragged_faces_from_table();
         let Some(drag) = self.drag.clone() else { return };
         let (mouse_x, mouse_y) = frame.ui.mouse();
         let at = (mouse_x + drag.grab.0, mouse_y + drag.grab.1);

@@ -42,7 +42,7 @@ fn main() {
                 }
                 Err(_) => Join::new(None, None, false),
             })),
-            // `GAMETABLE_GAME=<game id>` (default standard_52), `GAMETABLE_PLAYERS=<1-4>` (default 2).
+            // `GAMETABLE_GAME=<game id>` (default standard_52), `GAMETABLE_PLAYERS=<1-8>` (default 2).
             Ok("practice") => app.push_with_frame(|frame| {
                 let wanted = std::env::var("GAMETABLE_GAME").unwrap_or_else(|_| "standard_52".to_string());
                 let player_count =
