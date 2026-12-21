@@ -1,5 +1,5 @@
-//! The Zones tab: a reorderable zone list and the selected zone's settings. Settings that can't
-//! apply to the zone as configured are hidden rather than greyed out (their values are kept).
+//! The Zones page: a reorderable zone list and the selected zone's settings as cards. Settings that
+//! can't apply to the zone as configured are hidden (their values are kept).
 //! Port of `src/ui/screens/gamedef/zones_tab.lua` (`widgets/zones_tab.dart`).
 //!
 //! The counter and token bag fields are shared with the Scenarios tab's zones.
@@ -13,21 +13,19 @@ use gametable_core::uuid::new_v4_uuid;
 use crate::app::Frame;
 use crate::data::file_system::join_path;
 use crate::screens::gamedef::EditorModel;
-use crate::screens::gamedef::common::{
-    FIELD_HEIGHT, GAP, PAD, SectionAction, StableKeys, ToggleRow, TypedText, column, orientation_choices,
-};
+use crate::screens::gamedef::common::{FIELD_HEIGHT, GAP, PAD, StableKeys, ToggleRow, TypedText, orientation_choices};
 use crate::screens::token_choosers::{ChooserResponse, STEPPER_WIDTH, TokenChooser, token_folder_images};
-use crate::ui::components::{Reorder, move_item};
-use crate::ui::context::RegionOptions;
+use crate::ui::components::move_item;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
-use crate::ui::panel::{Pane, clamp_selection};
+use crate::ui::master_detail::{DETAIL_HEADER_HEIGHT, FormLayout, ListRow, MasterList, RowAction, RowLeading};
+use crate::ui::panel::clamp_selection;
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::with_alpha;
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, ScrollbarStyle};
 
 const LIST_WIDTH: f32 = 300.0;
-const ROW_HEIGHT: f32 = 56.0;
 const ENTRY_ROW_HEIGHT: f32 = 48.0;
 
 pub(super) fn kind_choices() -> [Choice<ZoneKind>; 2] {
@@ -430,102 +428,100 @@ pub struct ZonesTab {
     keys: StableKeys,
     selected: Option<u64>,
     chooser: Option<(TokenChooser, u64, ZonePick)>,
-    pending_remove: Option<usize>,
 }
 
 impl ZonesTab {
-    fn draw_list(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
-        let palette = frame.palette();
-        frame.fill_rect(x, y, width, height, 0.0, palette.surface_container);
-        let action = SectionAction { label: "Add Zone", icon: Some("add"), id: "zt:add", disabled: false };
-        let (header_height, add) = frame.section_header(
-            "zt:list",
-            "Zones",
-            x + 16.0,
-            y + 12.0,
-            width - 32.0,
-            Some(model.game.zones.len()),
-            None,
-            Some(action),
-        );
-        if add {
-            model.game.zones.push(ZoneDefinition::new(new_v4_uuid(), "New Zone"));
-            self.keys.sync(model.game.zones.len());
-            self.selected = Some(self.keys.key(model.game.zones.len() - 1));
+    fn draw_list(&mut self, frame: &mut Frame, model: &mut EditorModel, rect: Rect) {
+        let rows: Vec<ListRow> = model
+            .game
+            .zones
+            .iter()
+            .enumerate()
+            .map(|(index, zone)| ListRow {
+                key: self.keys.key(index),
+                title: zone.name.clone(),
+                subtitle: badges_of(zone),
+                leading: RowLeading::Icon(if zone.kind == ZoneKind::Card { "layers" } else { "widgets" }),
+                badge: None,
+                can_duplicate: true,
+            })
+            .collect();
+        let list = MasterList {
+            id: "zt",
+            title: "Zones",
+            add_label: "Add",
+            info: None,
+            rows: &rows,
+            selected: self.selected,
+            reorderable: true,
+            add_disabled: false,
+        };
+        let response = frame.master_list(&list, rect, |_, _, _, _| 0.0);
+        if response.add_clicked {
+            self.select_new_zone(model, ZoneDefinition::new(new_v4_uuid(), "New Zone"));
         }
-        let list_y = y + 12.0 + header_height + 8.0;
-        let offset = frame.begin_scroll("zt:list", x, list_y, width, y + height - list_y);
-        let reorder = Reorder::begin(frame, "zt:zones");
-        let mut row_y = list_y - offset;
-        for index in 0..model.game.zones.len() {
-            let key = self.keys.key(index);
-            let zone = &model.game.zones[index];
-            let (row_x, row_width) = (x + 8.0, width - 16.0);
-            let is_selected = self.selected == Some(key);
-            let region = frame.ui.region(
-                &format!("zt:row:{key}"),
-                row_x + 40.0,
-                row_y,
-                row_width - 40.0,
-                ROW_HEIGHT,
-                RegionOptions::hand(),
-            );
-            if is_selected {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, palette.secondary_container);
-            } else if region.hovered {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, with_alpha(palette.on_surface, 0.05));
-            }
-            reorder.handle(frame, index, row_x, row_y + (ROW_HEIGHT - 40.0) / 2.0, row_y, ROW_HEIGHT);
-            let foreground = if is_selected { palette.on_secondary_container } else { palette.on_surface };
-            let icon = if zone.kind == ZoneKind::Card { "layers" } else { "widgets" };
-            let icon_color = if is_selected { foreground } else { palette.on_surface_variant };
-            frame.icon(icon, row_x + 42.0, row_y + (ROW_HEIGHT - 20.0) / 2.0, 20.0, icon_color);
-            let text_x = row_x + 72.0;
-            let name = if zone.name.is_empty() { "(unnamed zone)" } else { zone.name.as_str() };
-            let mut name_options =
-                TextOptions::new().width(row_x + row_width - 8.0 - text_x).ellipsis().color(foreground);
-            if is_selected {
-                name_options = name_options.medium();
-            }
-            frame.text(name, text_x, row_y + 9.0, name_options);
-            let options = TextOptions::new()
-                .width(row_x + row_width - 8.0 - text_x)
-                .ellipsis()
-                .size(12.0)
-                .color(palette.on_surface_variant);
-            frame.text(&badges_of(zone), text_x, row_y + 30.0, options);
-            if region.clicked {
-                self.selected = Some(key);
-                frame.ui.blur();
-            }
-            row_y += ROW_HEIGHT + 2.0;
+        if let Some(key) = response.clicked {
+            self.selected = Some(key);
         }
-        if let Some((from, to)) = reorder.finish(frame, x + 8.0, width - 16.0) {
+        if let Some((from, to)) = response.moved {
             move_item(&mut model.game.zones, from, to);
             self.keys.moved(from, to);
         }
-        frame.end_scroll(
-            "zt:list",
-            model.game.zones.len() as f32 * (ROW_HEIGHT + 2.0) + 12.0,
-            &ScrollbarStyle::default(),
-        );
+        if let Some((key, action)) = response.row_action
+            && let Some(index) = self.keys.index_of(key)
+        {
+            match action {
+                RowAction::Duplicate => {
+                    let mut copy = model.game.zones[index].clone();
+                    copy.id = new_v4_uuid();
+                    copy.name = format!("{} Copy", copy.name);
+                    self.select_new_zone(model, copy);
+                }
+                RowAction::Delete => self.remove_zone(frame, model, index),
+            }
+        }
     }
 
-    /// The card-zone settings below the Zone Type picker. Returns the height used.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_card_zone_fields(
+    /// Development hook: selects the first card zone with something to show (one that deals a
+    /// built deck, else any card zone).
+    pub fn select_card_zone_for_development(&mut self, model: &EditorModel) {
+        self.keys.sync(model.game.zones.len());
+        let position = model
+            .game
+            .zones
+            .iter()
+            .position(|zone| zone.kind == ZoneKind::Card && zone.deals_built_deck)
+            .or_else(|| model.game.zones.iter().position(|zone| zone.kind == ZoneKind::Card));
+        if let Some(index) = position {
+            self.selected = Some(self.keys.key(index));
+        }
+    }
+
+    /// Adds a zone at the end of the list and selects it.
+    fn select_new_zone(&mut self, model: &mut EditorModel, zone: ZoneDefinition) {
+        model.game.zones.push(zone);
+        self.keys.sync(model.game.zones.len());
+        self.selected = Some(self.keys.key(model.game.zones.len() - 1));
+    }
+
+    fn remove_zone(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize) {
+        let removed = model.game.zones.remove(index);
+        self.keys.removed(index);
+        let count = model.game.zones.len();
+        self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
+        frame.ui.toast(&format!("Deleted zone \"{}\". Undo with Ctrl+Z.", removed.name), None);
+    }
+
+    /// Ownership toggles and the zone's orientation. Returns the height used.
+    fn draw_ownership_fields(
         frame: &mut Frame,
-        card_choices: &[Choice<String>],
         zone: &mut ZoneDefinition,
         id: &str,
         x: f32,
         y: f32,
         width: f32,
     ) -> f32 {
-        let palette = frame.palette();
         let mut row_y = y;
-
-        row_y += frame.spaced_group_label("Ownership", x, row_y, width);
         let shared = zone.shared;
         let mut visible = zone.visible_to_all;
         let mut shared_value = zone.shared;
@@ -550,7 +546,24 @@ impl ZonesTab {
         zone.shared = shared_value;
         zone.visible_to_all = visible;
 
-        row_y += frame.spaced_group_label("Behavior", x, row_y, width);
+        row_y += GAP;
+        let options = DropdownOptions { label: Some("Zone Orientation"), ..DropdownOptions::default() };
+        zone.orientation = frame.dropdown(
+            &format!("{id}:orient"),
+            x,
+            row_y,
+            (width - GAP) / 2.0,
+            &orientation_choices(),
+            zone.orientation,
+            &options,
+        );
+        row_y += FIELD_HEIGHT;
+        row_y - y
+    }
+
+    /// The behaviour toggles. Returns the height used.
+    fn draw_behavior_fields(frame: &mut Frame, zone: &mut ZoneDefinition, id: &str, x: f32, y: f32, width: f32) -> f32 {
+        let shared = zone.shared;
         let (mut face_up, mut shuffleable, mut auto_shuffle, mut discard, mut flippable) =
             (zone.face_up, zone.shuffleable, zone.auto_shuffle, zone.is_discard_pile, zone.flippable);
         let mut rows = vec![
@@ -595,153 +608,164 @@ impl ZonesTab {
                 disabled: false,
             });
         }
-        row_y += frame.toggle_grid(&mut rows, x, row_y, width);
+        let used = frame.toggle_grid(&mut rows, x, y, width);
         drop(rows);
         (zone.face_up, zone.shuffleable, zone.auto_shuffle, zone.is_discard_pile, zone.flippable) =
             (face_up, shuffleable, auto_shuffle, discard, flippable);
+        used
+    }
 
-        row_y += frame.spaced_group_label("Display", x, row_y, width);
-        let options = DropdownOptions { label: Some("Zone Orientation"), ..DropdownOptions::default() };
-        zone.orientation = frame.dropdown(
-            &format!("{id}:orient"),
+    /// Dealing settings of an owned zone. Returns the height used.
+    fn draw_dealing_fields(frame: &mut Frame, zone: &mut ZoneDefinition, id: &str, x: f32, y: f32, width: f32) -> f32 {
+        let mut row_y = y;
+        let (deals, toggle_height) = frame.toggle_row(
+            &format!("{id}:deals"),
+            "Deals Built Deck",
+            Some("Receives the player's own loaded deck at game start (owned zones only)"),
             x,
             row_y,
-            (width - GAP) / 2.0,
-            &orientation_choices(),
-            zone.orientation,
-            &options,
+            width,
+            zone.deals_built_deck,
+            false,
         );
-        row_y += FIELD_HEIGHT + 8.0;
-
-        if !zone.shared {
-            row_y += frame.spaced_group_label("Dealing", x, row_y, width);
-            let (deals, toggle_height) = frame.toggle_row(
-                &format!("{id}:deals"),
-                "Deals Built Deck",
-                Some("Receives the player's own loaded deck at game start (owned zones only)"),
+        zone.deals_built_deck = deals;
+        row_y += toggle_height;
+        if zone.deals_built_deck {
+            row_y += 8.0;
+            let wide = width >= 560.0;
+            let deck_width = if wide { (width - 32.0) / 2.0 } else { width };
+            deck_type_field(
+                frame,
+                &format!("{id}:deckTypeText"),
+                &format!("{id}:decktype"),
+                "Deck Type",
+                Some("Which subdeck (by name) this zone loads from a chosen deck file -- defaults to main_deck"),
+                &mut zone.deck_type,
                 x,
                 row_y,
-                width,
-                zone.deals_built_deck,
-                false,
+                deck_width,
             );
-            zone.deals_built_deck = deals;
-            row_y += toggle_height;
-            if zone.deals_built_deck {
-                row_y += 8.0;
-                let wide = width >= 560.0;
-                let deck_width = if wide { (width - 32.0) / 2.0 } else { width };
-                deck_type_field(
-                    frame,
-                    &format!("{id}:deckTypeText"),
-                    &format!("{id}:decktype"),
-                    "Deck Type",
-                    Some("Which subdeck (by name) this zone loads from a chosen deck file -- defaults to main_deck"),
-                    &mut zone.deck_type,
+            let optional_help = "A chosen deck may leave this zone's subdeck empty or missing (deals empty instead \
+                                 of being rejected)";
+            if wide {
+                let (optional, _) = frame.toggle_row(
+                    &format!("{id}:optional"),
+                    "Deck Optional",
+                    Some(optional_help),
+                    x + deck_width + 32.0,
+                    row_y + 2.0,
+                    deck_width,
+                    zone.deck_optional,
+                    false,
+                );
+                zone.deck_optional = optional;
+                row_y += FIELD_HEIGHT;
+            } else {
+                row_y += FIELD_HEIGHT + 4.0;
+                let (optional, toggle_height) = frame.toggle_row(
+                    &format!("{id}:optional"),
+                    "Deck Optional",
+                    Some(optional_help),
                     x,
                     row_y,
-                    deck_width,
+                    width,
+                    zone.deck_optional,
+                    false,
                 );
-                let optional_help = "A chosen deck may leave this zone's subdeck empty or missing (deals empty instead \
-                                     of being rejected)";
-                if wide {
-                    let (optional, _) = frame.toggle_row(
-                        &format!("{id}:optional"),
-                        "Deck Optional",
-                        Some(optional_help),
-                        x + deck_width + 32.0,
-                        row_y + 2.0,
-                        deck_width,
-                        zone.deck_optional,
-                        false,
-                    );
-                    zone.deck_optional = optional;
-                    row_y += FIELD_HEIGHT;
-                } else {
-                    row_y += FIELD_HEIGHT + 4.0;
-                    let (optional, toggle_height) = frame.toggle_row(
-                        &format!("{id}:optional"),
-                        "Deck Optional",
-                        Some(optional_help),
-                        x,
-                        row_y,
-                        width,
-                        zone.deck_optional,
-                        false,
-                    );
-                    zone.deck_optional = optional;
-                    row_y += toggle_height;
-                }
+                zone.deck_optional = optional;
+                row_y += toggle_height;
             }
-            row_y += 8.0;
-            let (temporary, toggle_height) = frame.toggle_row(
-                &format!("{id}:temporary"),
-                "Temporary",
-                Some(
-                    "At the table this zone is only shown while it holds cards (zones on a playmat always \
-                     show), e.g. a Leader zone that is emptied at the start of the game",
-                ),
-                x,
-                row_y,
-                width,
-                zone.temporary,
-                false,
-            );
-            zone.temporary = temporary;
-            row_y += toggle_height;
-        } else {
-            row_y += frame.spaced_group_label("Shared Deck", x, row_y, width);
-            let (standard, toggle_height) = frame.toggle_row(
-                &format!("{id}:standard"),
-                "Standard 52-Card Deck",
-                Some("Deal one of each traditional playing card automatically"),
-                x,
-                row_y,
-                width,
-                zone.standard_deck,
-                false,
-            );
-            zone.standard_deck = standard;
-            row_y += toggle_height + 8.0;
-            let side_width = 40.0 + 200.0;
-            let deck_name_width = if zone.standard_deck { 0.0 } else { width - side_width - 24.0 };
-            if !zone.standard_deck {
-                let field_id = format!("{id}:deckname");
-                let mut text = zone.deck_name.clone().unwrap_or_default();
-                let options = TextFieldOptions { trailing_width: 28.0, ..TextFieldOptions::label("Deck Name") };
-                frame.text_field(&field_id, x, row_y, deck_name_width, &mut text, &options);
-                frame.info_icon(
-                    &format!("{field_id}:info"),
-                    x + deck_name_width - 30.0,
-                    row_y + (FIELD_HEIGHT - 18.0) / 2.0,
-                    "Loads this deck from the Deck Library's folder for this game",
-                );
-                if text != zone.deck_name.clone().unwrap_or_default() {
-                    zone.deck_name = (!text.is_empty()).then_some(text);
-                }
-            }
-            let side_x = if zone.standard_deck { x } else { x + deck_name_width + 24.0 };
-            frame.text(
-                "Side",
-                side_x,
-                row_y + 4.0,
-                TextOptions::new().middle_of(40.0).color(palette.on_surface_variant),
-            );
-            zone.side = frame.segmented(
-                &format!("{id}:side"),
-                side_x + 40.0,
-                row_y + 4.0,
-                side_width - 40.0,
-                &side_choices(),
-                zone.side,
-                None,
-                false,
-            );
-            row_y += FIELD_HEIGHT;
         }
+        row_y += 8.0;
+        let (temporary, toggle_height) = frame.toggle_row(
+            &format!("{id}:temporary"),
+            "Temporary",
+            Some(
+                "At the table this zone is only shown while it holds cards (zones on a playmat always show), e.g. a \
+                 Leader zone that is emptied at the start of the game",
+            ),
+            x,
+            row_y,
+            width,
+            zone.temporary,
+            false,
+        );
+        zone.temporary = temporary;
+        row_y += toggle_height;
+        row_y - y
+    }
 
-        // Starting contents, ignored when another source fills the zone.
-        row_y += frame.spaced_group_label("Starting Contents", x, row_y, width);
+    /// The deck a shared zone deals, and which side it sits on. Returns the height used.
+    fn draw_shared_deck_fields(
+        frame: &mut Frame,
+        zone: &mut ZoneDefinition,
+        id: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+    ) -> f32 {
+        let palette = frame.palette();
+        let mut row_y = y;
+        let (standard, toggle_height) = frame.toggle_row(
+            &format!("{id}:standard"),
+            "Standard 52-Card Deck",
+            Some("Deal one of each traditional playing card automatically"),
+            x,
+            row_y,
+            width,
+            zone.standard_deck,
+            false,
+        );
+        zone.standard_deck = standard;
+        row_y += toggle_height + 8.0;
+        let side_width = 40.0 + 200.0;
+        let stacked = width < side_width + 24.0 + 220.0;
+        if !zone.standard_deck {
+            let field_id = format!("{id}:deckname");
+            let mut text = zone.deck_name.clone().unwrap_or_default();
+            let deck_name_width = if stacked { width } else { width - side_width - 24.0 };
+            let options = TextFieldOptions { trailing_width: 28.0, ..TextFieldOptions::label("Deck Name") };
+            frame.text_field(&field_id, x, row_y, deck_name_width, &mut text, &options);
+            frame.info_icon(
+                &format!("{field_id}:info"),
+                x + deck_name_width - 30.0,
+                row_y + (FIELD_HEIGHT - 18.0) / 2.0,
+                "Loads this deck from the Deck Library's folder for this game",
+            );
+            if text != zone.deck_name.clone().unwrap_or_default() {
+                zone.deck_name = (!text.is_empty()).then_some(text);
+            }
+            if stacked {
+                row_y += FIELD_HEIGHT + GAP;
+            }
+        }
+        let side_x = if zone.standard_deck || stacked { x } else { x + width - side_width };
+        frame.text("Side", side_x, row_y + 4.0, TextOptions::new().middle_of(40.0).color(palette.on_surface_variant));
+        zone.side = frame.segmented(
+            &format!("{id}:side"),
+            side_x + 40.0,
+            row_y + 4.0,
+            side_width - 40.0,
+            &side_choices(),
+            zone.side,
+            None,
+            false,
+        );
+        row_y += FIELD_HEIGHT;
+        row_y - y
+    }
+
+    /// Starting contents, ignored when another source fills the zone. Returns the height used.
+    fn draw_contents_fields(
+        frame: &mut Frame,
+        card_choices: &[Choice<String>],
+        zone: &mut ZoneDefinition,
+        id: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+    ) -> f32 {
+        let palette = frame.palette();
         let has_deck_name = zone.deck_name.as_deref().is_some_and(|name| !name.is_empty());
         let why = if !zone.shared && zone.deals_built_deck {
             Some("Ignored while Deals Built Deck is on.")
@@ -753,29 +777,86 @@ impl ZonesTab {
             None
         };
         if let Some(why) = why {
-            frame.text(why, x, row_y, TextOptions::new().middle_of(32.0).color(palette.on_surface_variant));
-            return row_y + 32.0 - y;
+            frame.text(why, x, y, TextOptions::new().middle_of(32.0).color(palette.on_surface_variant));
+            return 32.0;
         }
-        row_y += draw_card_entries(frame, card_choices, &mut zone.entries, id, x, row_y, width);
-        row_y - y
+        draw_card_entries(frame, card_choices, &mut zone.entries, id, x, y, width)
     }
 
+    /// The Shared toggle and the widget's kind, side and fields. Returns the height used.
     #[allow(clippy::too_many_arguments)]
-    fn draw_detail(
-        &mut self,
+    fn draw_widget_fields(
         frame: &mut Frame,
-        model: &mut EditorModel,
-        index: usize,
+        zone: &mut ZoneDefinition,
+        id: &str,
+        folder: &str,
+        bag_images: &[(String, String)],
+        game_colors: &[GameColor],
         x: f32,
         y: f32,
         width: f32,
-        height: f32,
-    ) {
+        pick: &mut Option<ZonePick>,
+    ) -> f32 {
+        let palette = frame.palette();
+        let mut row_y = y;
+        let (shared, toggle_height) = frame.toggle_row(
+            &format!("{id}:shared"),
+            "Shared",
+            Some("One public widget for everyone, instead of one private widget per player"),
+            x,
+            row_y,
+            width,
+            zone.shared,
+            false,
+        );
+        zone.shared = shared;
+        row_y += toggle_height + GAP;
+        let half_width = (width - GAP) / 2.0;
+        let options = DropdownOptions { label: Some("Widget Type"), ..DropdownOptions::default() };
+        zone.widget_kind = frame.dropdown(
+            &format!("{id}:wkind"),
+            x,
+            row_y,
+            half_width,
+            &widget_kind_choices(),
+            zone.widget_kind,
+            &options,
+        );
+        if zone.shared {
+            let side_x = x + half_width + GAP;
+            frame.text(
+                "Side",
+                side_x,
+                row_y + 4.0,
+                TextOptions::new().middle_of(40.0).color(palette.on_surface_variant),
+            );
+            zone.side = frame.segmented(
+                &format!("{id}:side"),
+                side_x + 40.0,
+                row_y + 4.0,
+                half_width - 40.0,
+                &side_choices(),
+                zone.side,
+                None,
+                false,
+            );
+        }
+        row_y += FIELD_HEIGHT + GAP;
+        if zone.widget_kind == ZoneWidgetKind::TokenBag {
+            row_y += draw_token_bag_fields(frame, folder, bag_images, zone, id, x, row_y, width, pick);
+        } else {
+            row_y += draw_counter_fields(frame, folder, game_colors, zone, id, x, row_y, width, pick);
+        }
+        row_y - y
+    }
+
+    fn draw_detail(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize, rect: Rect) {
         let key = self.keys.key(index);
         let id = format!("zt:{key}");
-        let offset = frame.begin_scroll("zt:detail", x, y, width, height);
-        let (column_x, column_width) = column(x, width);
-        let mut row_y = y + PAD - offset;
+        let scroll_id = "zt:detail";
+        let offset = frame.begin_scroll(scroll_id, rect.x, rect.y, rect.width, rect.height);
+        let (x, width) = (rect.x + PAD, rect.width - 2.0 * PAD);
+        let mut row_y = rect.y + PAD - offset;
         let card_choices: Vec<Choice<String>> =
             model.game.cards().iter().map(|card| Choice::new(card.id.clone(), card.card_title.clone())).collect();
         let bag_images = bag_token_images(&model.game, &model.folder_path);
@@ -783,165 +864,147 @@ impl ZonesTab {
         let folder = model.folder_path.clone();
         let zone = &mut model.game.zones[index];
 
-        let name = if zone.name.is_empty() { "(unnamed zone)".to_string() } else { zone.name.clone() };
-        let options = TextOptions::new().size(20.0).medium().middle_of(40.0).width(column_width - 160.0).ellipsis();
-        frame.text(&name, column_x, row_y, options);
-        let delete_id = format!("{id}:del");
-        let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id(&delete_id);
-        let delete_width = frame.button_width("Delete Zone", &delete_options);
-        if frame.button(
-            "Delete Zone",
-            column_x + column_width - delete_width,
-            row_y,
-            Some(delete_width),
-            Some(40.0),
-            &delete_options,
-        ) {
-            self.pending_remove = Some(index);
-        }
-        row_y += 40.0 + 16.0;
+        let title = if zone.name.is_empty() { "(unnamed zone)".to_string() } else { zone.name.clone() };
+        let delete = frame.detail_header(&id, x, row_y, width, &title, "Delete");
+        row_y += DETAIL_HEADER_HEIGHT;
 
-        let half_width = (column_width - GAP) / 2.0;
-        frame.text_field(
-            &format!("{id}:name"),
-            column_x,
-            row_y,
-            half_width,
-            &mut zone.name,
-            &TextFieldOptions::label("Zone Name"),
-        );
-        frame.text_field(
-            &format!("{id}:id"),
-            column_x + half_width + GAP,
-            row_y,
-            half_width,
-            &mut zone.id,
-            &TextFieldOptions::label("Zone ID"),
-        );
-        row_y += FIELD_HEIGHT + 16.0;
-        zone.kind = frame.segmented(
-            &format!("{id}:kind"),
-            column_x,
-            row_y,
-            column_width.min(320.0),
-            &kind_choices(),
-            zone.kind,
-            None,
-            false,
-        );
-        row_y += 40.0 + 8.0;
-
-        if zone.kind == ZoneKind::Card {
-            row_y += ZonesTab::draw_card_zone_fields(frame, &card_choices, zone, &id, column_x, row_y, column_width);
-        } else {
-            let mut pick = None;
-            row_y += frame.spaced_group_label("Ownership", column_x, row_y, column_width);
-            let (shared, toggle_height) = frame.toggle_row(
-                &format!("{id}:shared"),
-                "Shared",
-                Some("One public widget for everyone, instead of one private widget per player"),
-                column_x,
-                row_y,
-                column_width,
-                zone.shared,
-                false,
-            );
-            zone.shared = shared;
-            row_y += toggle_height + 8.0;
-            row_y += frame.spaced_group_label("Widget", column_x, row_y, column_width) + 8.0;
-            let options = DropdownOptions { label: Some("Widget Type"), ..DropdownOptions::default() };
-            zone.widget_kind = frame.dropdown(
-                &format!("{id}:wkind"),
-                column_x,
-                row_y,
-                half_width,
-                &widget_kind_choices(),
-                zone.widget_kind,
-                &options,
-            );
-            if zone.shared {
-                let palette = frame.palette();
-                let side_x = column_x + half_width + GAP;
-                frame.text(
-                    "Side",
-                    side_x,
-                    row_y + 4.0,
-                    TextOptions::new().middle_of(40.0).color(palette.on_surface_variant),
+        let mut layout = FormLayout::new(x, row_y, width, 440.0, 2, 16.0);
+        let (card_x, card_y, card_width) = layout.next_card();
+        let height =
+            frame.form_card(&format!("{id}:zone"), card_x, card_y, card_width, Some("Zone"), |frame, x, y, width| {
+                let half_width = (width - GAP) / 2.0;
+                frame.text_field(
+                    &format!("{id}:name"),
+                    x,
+                    y,
+                    half_width,
+                    &mut zone.name,
+                    &TextFieldOptions::label("Zone Name"),
                 );
-                zone.side = frame.segmented(
-                    &format!("{id}:side"),
-                    side_x + 40.0,
-                    row_y + 4.0,
-                    half_width - 40.0,
-                    &side_choices(),
-                    zone.side,
+                frame.text_field(
+                    &format!("{id}:id"),
+                    x + half_width + GAP,
+                    y,
+                    half_width,
+                    &mut zone.id,
+                    &TextFieldOptions::label("Zone ID"),
+                );
+                let used = FIELD_HEIGHT + GAP;
+                zone.kind = frame.segmented(
+                    &format!("{id}:kind"),
+                    x,
+                    y + used,
+                    width.min(320.0),
+                    &kind_choices(),
+                    zone.kind,
                     None,
                     false,
                 );
-            }
-            row_y += FIELD_HEIGHT + GAP;
-            if zone.widget_kind == ZoneWidgetKind::TokenBag {
-                row_y += draw_token_bag_fields(
-                    frame,
-                    &folder,
-                    &bag_images,
-                    zone,
-                    &id,
-                    column_x,
-                    row_y,
-                    column_width,
-                    &mut pick,
-                );
-            } else {
-                row_y += draw_counter_fields(
-                    frame,
-                    &folder,
-                    &game_colors,
-                    zone,
-                    &id,
-                    column_x,
-                    row_y,
-                    column_width,
-                    &mut pick,
-                );
-            }
-            if let Some(pick) = pick {
-                self.chooser = Some((pick.chooser(&model.game, &folder), key, pick));
-            }
+                used + 40.0
+            });
+        layout.finish_card(height);
+
+        let mut pick = None;
+        if zone.kind == ZoneKind::Card {
+            let (card_x, card_y, card_width) = layout.next_card();
+            let height = frame.form_card(
+                &format!("{id}:own"),
+                card_x,
+                card_y,
+                card_width,
+                Some("Ownership"),
+                |frame, x, y, width| ZonesTab::draw_ownership_fields(frame, zone, &id, x, y, width),
+            );
+            layout.finish_card(height);
+
+            let (card_x, card_y, card_width) = layout.next_card();
+            let height = frame.form_card(
+                &format!("{id}:beh"),
+                card_x,
+                card_y,
+                card_width,
+                Some("Behavior"),
+                |frame, x, y, width| ZonesTab::draw_behavior_fields(frame, zone, &id, x, y, width),
+            );
+            layout.finish_card(height);
+
+            let (card_x, card_y, card_width) = layout.next_card();
+            let title = if zone.shared { "Shared deck" } else { "Dealing" };
+            let height = frame.form_card(
+                &format!("{id}:deal"),
+                card_x,
+                card_y,
+                card_width,
+                Some(title),
+                |frame, x, y, width| {
+                    if zone.shared {
+                        ZonesTab::draw_shared_deck_fields(frame, zone, &id, x, y, width)
+                    } else {
+                        ZonesTab::draw_dealing_fields(frame, zone, &id, x, y, width)
+                    }
+                },
+            );
+            layout.finish_card(height);
+
+            let (card_x, card_y, card_width) = layout.next_card();
+            let height = frame.form_card(
+                &format!("{id}:contents"),
+                card_x,
+                card_y,
+                card_width,
+                Some("Starting contents"),
+                |frame, x, y, width| ZonesTab::draw_contents_fields(frame, &card_choices, zone, &id, x, y, width),
+            );
+            layout.finish_card(height);
+        } else {
+            let (card_x, card_y, card_width) = layout.next_card();
+            let height = frame.form_card(
+                &format!("{id}:widget"),
+                card_x,
+                card_y,
+                card_width,
+                Some("Widget"),
+                |frame, x, y, width| {
+                    ZonesTab::draw_widget_fields(
+                        frame,
+                        zone,
+                        &id,
+                        &folder,
+                        &bag_images,
+                        &game_colors,
+                        x,
+                        y,
+                        width,
+                        &mut pick,
+                    )
+                },
+            );
+            layout.finish_card(height);
         }
-        row_y += PAD;
-        frame.end_scroll("zt:detail", row_y + offset - y, &ScrollbarStyle::default());
+        if let Some(pick) = pick {
+            self.chooser = Some((pick.chooser(&model.game, &folder), key, pick));
+        }
+        row_y = layout.bottom() + PAD;
+        frame.end_scroll(scroll_id, row_y + offset - rect.y, &ScrollbarStyle::default());
+        if delete {
+            self.remove_zone(frame, model, index);
+        }
     }
 
     pub fn draw(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
         self.keys.sync(model.game.zones.len());
-        self.pending_remove = None;
         let keys: Vec<u64> = (0..model.game.zones.len()).map(|index| self.keys.key(index)).collect();
         clamp_selection(&mut self.selected, &keys);
-        let selected_index = self.selected.and_then(|key| self.keys.index_of(key));
-        frame.list_detail(
-            x,
-            y,
-            width,
-            height,
-            LIST_WIDTH,
-            selected_index.is_some(),
-            "Add a zone to get started",
-            |frame, pane| match pane {
-                Pane::List(rect) => self.draw_list(frame, model, rect.x, rect.y, rect.width, rect.height),
-                Pane::Detail(rect) => {
-                    if let Some(index) = selected_index {
-                        self.draw_detail(frame, model, index, rect.x, rect.y, rect.width, rect.height);
-                    }
-                }
-            },
-        );
-        if let Some(index) = self.pending_remove.take() {
-            model.game.zones.remove(index);
-            self.keys.removed(index);
-            let count = model.game.zones.len();
-            self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
+        let (list_rect, detail_rect) = frame.split_panes("zt", x, y, width, height, LIST_WIDTH);
+        frame.ui.push_clip(list_rect.x, list_rect.y, list_rect.width, list_rect.height);
+        self.draw_list(frame, model, list_rect);
+        frame.ui.pop_clip();
+        frame.ui.push_clip(detail_rect.x, detail_rect.y, detail_rect.width, detail_rect.height);
+        match self.selected.and_then(|key| self.keys.index_of(key)) {
+            Some(index) => self.draw_detail(frame, model, index, detail_rect),
+            None => frame.empty_detail(detail_rect, "Add a zone to get started"),
         }
+        frame.ui.pop_clip();
         if let Some((chooser, key, pick)) = &mut self.chooser {
             match chooser.show(frame) {
                 ChooserResponse::Open => {}

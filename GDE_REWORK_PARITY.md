@@ -40,9 +40,9 @@ Split into four rail pages (the contents are unchanged for now; Colors shows its
 - [~] Table Preview: players 1-6, zoom/pan (wheel, drag, middle button, fit), add to table, add for player N, place separately, belongs to (give), turn 90 degrees, can be toggled (F12), locked to centre, take off table, dimmed other-seat copies, seat labels, badges, empty-state messages, selection sync with the list
 
 ## Zones
-- [~] Add, delete, reorder, select, badges, Card/Widget kind
-- [~] Card zone: name, id, Shared, Visible To All, Face Up, Shuffleable, Auto Shuffle, Is Discard Pile, Flippable, Orientation, Deals Built Deck (+ Deck Type, Deck Optional), Temporary, Standard 52 Deck, Deck Name, Side, starting contents (card dropdown, quantity stepper, add/remove, "ignored while" notes)
-- [~] Widget zone: Shared, Widget Type, Side, Counter (image, starting value/colour/text colour), Token Bag (image, Returnable, token entries with quantity)
+- [x] Add, delete (Undo toast), reorder, select, badges, Card/Widget kind; (NEW) duplicate, search, row menu, draggable divider
+- [x] Card zone (as cards: Zone, Ownership, Behavior, Dealing or Shared deck, Starting contents): name, id, Shared, Visible To All, Face Up, Shuffleable, Auto Shuffle, Is Discard Pile, Flippable, Orientation, Deals Built Deck (+ Deck Type, Deck Optional), Temporary, Standard 52 Deck, Deck Name, Side, starting contents (card dropdown, quantity stepper, add/remove, "ignored while" notes)
+- [x] Widget zone: Shared, Widget Type, Side, Counter (image, starting value/colour/text colour), Token Bag (image, Returnable, token entries with quantity)
 
 ## Sets
 - [x] Add Set from a folder (shrink / WebP options, background job with progress and Cancel, duplicate-id toast), reorder, select

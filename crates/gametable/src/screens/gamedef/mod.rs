@@ -423,6 +423,7 @@ impl GameDefinitionEditor {
                     self.cards_tab.select_first(&self.model);
                     self.game_board_tab.select_first(&self.model);
                 }
+                "cardzone" => self.zones_tab.select_card_zone_for_development(&self.model),
                 "suggest" => self.cards_tab.open_suggest_title_for_development(),
                 "shrinkart" => self.cards_tab.open_shrink_card_art_for_development(&self.model),
                 "towebp" => self.cards_tab.open_convert_to_webp_for_development(&self.model),
