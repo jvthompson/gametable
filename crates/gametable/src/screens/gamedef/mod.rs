@@ -69,7 +69,7 @@ use self::history::UndoHistory;
 use self::save_to_zip_dialog::SaveToZipFlow;
 use self::scenario_tab::ScenarioTab;
 use self::sets_tab::SetsTab;
-use self::settings_tab::SettingsTab;
+use self::settings_tab::{GeneralSection, SettingsTab};
 use self::tokens_tab::TokensTab;
 use self::zones_tab::ZonesTab;
 
@@ -195,7 +195,10 @@ fn show_open_picker(frame: &mut Frame, picker: &mut Option<FilePicker>) -> Optio
 /// A page of the editor, chosen from the navigation rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
-    General,
+    Overview,
+    Colors,
+    CardBacks,
+    Tags,
     Boards,
     Zones,
     Sets,
@@ -209,7 +212,10 @@ impl Page {
     /// The rail's id for the page.
     fn id(self) -> &'static str {
         match self {
-            Page::General => "general",
+            Page::Overview => "overview",
+            Page::Colors => "colors",
+            Page::CardBacks => "backs",
+            Page::Tags => "tags",
             Page::Boards => "boards",
             Page::Zones => "zones",
             Page::Sets => "sets",
@@ -222,7 +228,10 @@ impl Page {
 
     fn from_id(id: &str) -> Option<Page> {
         [
-            Page::General,
+            Page::Overview,
+            Page::Colors,
+            Page::CardBacks,
+            Page::Tags,
             Page::Boards,
             Page::Zones,
             Page::Sets,
@@ -242,6 +251,8 @@ impl Page {
         match lowered.as_str() {
             "game boards" | "playmats" => Some(Page::Boards),
             "custom dice" => Some(Page::CustomDice),
+            "general" => Some(Page::Overview),
+            "card backs" => Some(Page::CardBacks),
             other => Page::from_id(other),
         }
     }
@@ -329,7 +340,7 @@ impl GameDefinitionEditor {
             saved_game: game.clone(),
             history: UndoHistory::new(game.clone()),
             model: EditorModel { folder_path, game, card_keys },
-            page: Page::General,
+            page: Page::Overview,
             rail_collapsed: None,
             settings_tab: SettingsTab::default(),
             game_board_tab: GameBoardTab::new(),
@@ -461,7 +472,15 @@ impl GameDefinitionEditor {
             RailEntry { id: page.id(), icon, label, badge, dimmed: !self.page_is_on(page) }
         };
         vec![
-            RailGroup { title: "Game", entries: vec![entry(Page::General, "settings", "General", None)] },
+            RailGroup {
+                title: "Game",
+                entries: vec![
+                    entry(Page::Overview, "settings", "Overview", None),
+                    entry(Page::Colors, "palette", "Colors", Some(game.game_colors.len())),
+                    entry(Page::CardBacks, "flip_to_back", "Card Backs", Some(game.card_backs.len())),
+                    entry(Page::Tags, "label", "Tags", Some(game.tag_groups.len())),
+                ],
+            },
             RailGroup {
                 title: "Table",
                 entries: vec![
@@ -722,13 +741,19 @@ impl GameDefinitionEditor {
         let mut row_y = y + (height / 3.0).floor();
         frame.text(title, column_x, row_y, TextOptions::new().size(20.0).medium().width(column_width).centered());
         row_y += 36.0;
-        let description_options =
-            TextOptions::new().width(column_width).centered().color(palette.on_surface_variant);
+        let description_options = TextOptions::new().width(column_width).centered().color(palette.on_surface_variant);
         frame.text(description, column_x, row_y, description_options);
         row_y += frame.text_height(description, column_width, 14.0, Weight::Regular) + 20.0;
         let options = ButtonOptions::default().id("gde:turnon");
         let button_width = frame.button_width(button_label, &options);
-        if frame.button(button_label, column_x + (column_width - button_width) / 2.0, row_y, Some(button_width), None, &options) {
+        if frame.button(
+            button_label,
+            column_x + (column_width - button_width) / 2.0,
+            row_y,
+            Some(button_width),
+            None,
+            &options,
+        ) {
             match page {
                 Page::Tokens => self.model.game.uses_tokens = true,
                 Page::CustomDice => self.model.game.uses_custom_dice = true,
@@ -894,7 +919,15 @@ impl Screen for GameDefinitionEditor {
         if self.page_is_on(self.page) {
             let model = &mut self.model;
             match self.page {
-                Page::General => self.settings_tab.draw(frame, model, page_x, body_y, page_width, body_height),
+                Page::Overview | Page::Colors | Page::CardBacks | Page::Tags => {
+                    let section = match self.page {
+                        Page::Overview => GeneralSection::Overview,
+                        Page::Colors => GeneralSection::Colors,
+                        Page::CardBacks => GeneralSection::CardBacks,
+                        _ => GeneralSection::Tags,
+                    };
+                    self.settings_tab.draw(frame, model, section, page_x, body_y, page_width, body_height)
+                }
                 Page::Boards => self.game_board_tab.draw(frame, model, page_x, body_y, page_width, body_height),
                 Page::Zones => self.zones_tab.draw(frame, model, page_x, body_y, page_width, body_height),
                 Page::Sets => self.sets_tab.draw(frame, model, page_x, body_y, page_width, body_height),

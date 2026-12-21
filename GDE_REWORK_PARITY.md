@@ -25,6 +25,7 @@ Items marked (NEW) are additions from the rework scope, not parity.
 - [ ] (NEW) Problems page, safe renames, autosave recovery, Ctrl+K jump, remembered UI state, progress tray, text-measuring layout
 
 ## General (Overview, Colors, Card Backs, Tags)
+Split into four rail pages (the contents are unchanged for now; Colors shows its two lists side by side).
 - [~] Game name field
 - [~] Toggles: Contains Scenarios, Uses Tokens, Uses Custom Dice, Same Table Orientation For Everyone (with explanations)
 - [~] Card backs: add (image picker, name from file), replace image, clear image, rename, orientation (portrait/left/right), delete, reorder, first = default, Scenario Card Back dropdown (only when a card is a scenario card)

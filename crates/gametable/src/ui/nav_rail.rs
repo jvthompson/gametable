@@ -90,10 +90,20 @@ impl Frame<'_> {
         let mut row_y = y + GROUP_GAP - offset;
         for group in groups {
             if collapsed {
-                self.fill_rect(x + 14.0, row_y + GROUP_TITLE_HEIGHT / 2.0, width - 28.0 - 1.0, 1.0, 0.0, palette.outline_variant);
+                self.fill_rect(
+                    x + 14.0,
+                    row_y + GROUP_TITLE_HEIGHT / 2.0,
+                    width - 28.0 - 1.0,
+                    1.0,
+                    0.0,
+                    palette.outline_variant,
+                );
             } else {
-                let title_options =
-                    TextOptions::new().size(11.0).bold().color(palette.on_surface_variant).middle_of(GROUP_TITLE_HEIGHT);
+                let title_options = TextOptions::new()
+                    .size(11.0)
+                    .bold()
+                    .color(palette.on_surface_variant)
+                    .middle_of(GROUP_TITLE_HEIGHT);
                 self.text(&group.title.to_uppercase(), x + ENTRY_INSET + 10.0, row_y, title_options);
             }
             row_y += GROUP_TITLE_HEIGHT;
@@ -131,7 +141,13 @@ impl Frame<'_> {
             );
         }
         let icon = if collapsed { "last_page" } else { "first_page" };
-        self.icon(icon, x + ENTRY_INSET + 12.0, toggle_y + (TOGGLE_HEIGHT - 20.0) / 2.0, 20.0, palette.on_surface_variant);
+        self.icon(
+            icon,
+            x + ENTRY_INSET + 12.0,
+            toggle_y + (TOGGLE_HEIGHT - 20.0) / 2.0,
+            20.0,
+            palette.on_surface_variant,
+        );
         if !collapsed {
             let options = TextOptions::new().color(palette.on_surface_variant).middle_of(TOGGLE_HEIGHT);
             self.text(label, x + ENTRY_INSET + 44.0, toggle_y, options);
@@ -171,7 +187,8 @@ impl Frame<'_> {
         }
         let fade = if entry.dimmed { 0.5 } else { 1.0 };
         let foreground = with_alpha(if selected { palette.on_secondary_container } else { palette.on_surface }, fade);
-        let icon_color = with_alpha(if selected { palette.on_secondary_container } else { palette.on_surface_variant }, fade);
+        let icon_color =
+            with_alpha(if selected { palette.on_secondary_container } else { palette.on_surface_variant }, fade);
         let icon_x = if collapsed { entry_x + (entry_width - 20.0) / 2.0 } else { entry_x + 12.0 };
         self.icon(entry.icon, icon_x, y + (ENTRY_HEIGHT - 20.0) / 2.0, 20.0, icon_color);
         if collapsed {
