@@ -124,6 +124,7 @@ impl TokensTab {
             rows: &rows,
             selected: self.selected,
             reorderable: true,
+            add_disabled: false,
         };
         let tokens = &mut model.game.tokens;
         let folder = model.folder_path.clone();

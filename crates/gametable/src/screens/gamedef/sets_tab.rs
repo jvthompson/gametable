@@ -22,19 +22,19 @@ use crate::graphics::webp;
 use crate::screens::file_picker::{FilePicker, FilePickerResponse, PickerMode};
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::card_art_job::CardArtJob;
-use crate::screens::gamedef::common::{FIELD_HEIGHT, GAP, PAD, SectionAction, StableKeys, TypedText, column};
+use crate::screens::gamedef::common::{FIELD_HEIGHT, GAP, PAD, StableKeys, TypedText};
 use crate::screens::gamedef::shrink_card_art_dialog::MAX_CARD_ART_HEIGHT;
-use crate::ui::components::{Reorder, move_item};
-use crate::ui::context::RegionOptions;
+use crate::ui::components::move_item;
+use crate::ui::context::Rect;
 use crate::ui::draw::TextOptions;
-use crate::ui::overlays::{ConfirmResponse, DialogAction, DialogResponse, DialogSpec};
-use crate::ui::panel::{Pane, clamp_selection};
+use crate::ui::master_detail::{DETAIL_HEADER_HEIGHT, FormLayout, ListRow, MasterList, RowAction, RowLeading};
+use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
+use crate::ui::panel::clamp_selection;
 use crate::ui::text_field::TextFieldOptions;
-use crate::ui::theme::{Weight, with_alpha};
-use crate::ui::widgets::{ButtonOptions, ButtonVariant, ScrollbarStyle, ToggleOptions};
+use crate::ui::theme::{Weight, fixed};
+use crate::ui::widgets::{ScrollbarStyle, ToggleOptions};
 
 const LIST_WIDTH: f32 = 300.0;
-const ROW_HEIGHT: f32 = 56.0;
 
 /// A picked set folder, waiting for the user to choose how its images are imported.
 struct PickedSetFolder {
@@ -65,8 +65,6 @@ pub struct SetsTab {
     picked_folder: Option<PickedSetFolder>,
     import_choices: ImportChoices,
     set_being_added: Option<SetBeingAdded>,
-    /// The set awaiting the Remove Set confirmation.
-    confirm_delete: Option<u64>,
 }
 
 fn count_cards_in_set(game: &GameDefinition, set_id: &str) -> usize {
@@ -201,95 +199,79 @@ impl SetsTab {
         }
     }
 
-    fn draw_list(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
-        let palette = frame.palette();
-        frame.fill_rect(x, y, width, height, 0.0, palette.surface_container);
-        let add_label = "Add Set...";
-        let action = SectionAction { label: add_label, icon: Some("add"), id: "st:add", disabled: self.busy };
-        let (header_height, add) = frame.section_header(
-            "st:list",
-            "Sets",
-            x + 16.0,
-            y + 12.0,
-            width - 32.0,
-            Some(model.game.sets.len()),
-            Some(
-                "Add Set picks a folder of card images: its name becomes the set's ID, its images are copied into \
-                 this game's folder, and one card is created per image.",
-            ),
-            Some(action),
-        );
-        if add {
-            self.folder_picker =
-                Some(FilePicker::new(frame, PickerMode::Folder, Some("Choose a folder of card images"), None, None));
-        }
-        if self.busy {
-            let button_width = frame.button_width(add_label, &ButtonOptions::default().icon("add"));
-            frame.spinner(x + width - 16.0 - button_width - 24.0, y + 12.0 + 20.0, 10.0, None);
-        }
-        let list_y = y + 12.0 + header_height + 8.0;
-        let offset = frame.begin_scroll("st:list", x, list_y, width, y + height - list_y);
-        let reorder = Reorder::begin(frame, "st:sets");
+    fn draw_list(&mut self, frame: &mut Frame, model: &mut EditorModel, rect: Rect) {
         let mut counts = std::collections::HashMap::<&str, usize>::new();
         for card in model.game.cards() {
             if let Some(set_id) = card.set_id.as_deref() {
                 *counts.entry(set_id).or_insert(0) += 1;
             }
         }
-        let mut row_y = list_y - offset;
-        for index in 0..model.game.sets.len() {
-            let key = self.keys.key(index);
-            let set = &model.game.sets[index];
-            let count = counts.get(set.id.as_str()).copied().unwrap_or(0);
-            let (row_x, row_width) = (x + 8.0, width - 16.0);
-            let is_selected = self.selected == Some(key);
-            let region = frame.ui.region(
-                &format!("st:row:{key}"),
-                row_x + 40.0,
-                row_y,
-                row_width - 40.0,
-                ROW_HEIGHT,
-                RegionOptions::hand(),
-            );
-            if is_selected {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, palette.secondary_container);
-            } else if region.hovered {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, with_alpha(palette.on_surface, 0.05));
-            }
-            reorder.handle(frame, index, row_x, row_y + (ROW_HEIGHT - 40.0) / 2.0, row_y, ROW_HEIGHT);
-            let foreground = if is_selected { palette.on_secondary_container } else { palette.on_surface };
-            let text_x = row_x + 48.0;
-            let name = if set.name.is_empty() { "(unnamed set)" } else { set.name.as_str() };
-            let mut name_options =
-                TextOptions::new().width(row_x + row_width - 8.0 - text_x).ellipsis().color(foreground);
-            if is_selected {
-                name_options = name_options.medium();
-            }
-            frame.text(name, text_x, row_y + 9.0, name_options);
-            let subtitle = format!("{} · {count}{}", set.id, if count == 1 { " card" } else { " cards" });
-            let options = TextOptions::new()
-                .width(row_x + row_width - 8.0 - text_x)
-                .ellipsis()
-                .size(12.0)
-                .color(palette.on_surface_variant);
-            frame.text(&subtitle, text_x, row_y + 30.0, options);
-            if region.clicked {
-                self.selected = Some(key);
-                frame.ui.blur();
-            }
-            row_y += ROW_HEIGHT + 2.0;
+        let rows: Vec<ListRow> = model
+            .game
+            .sets
+            .iter()
+            .enumerate()
+            .map(|(index, set)| {
+                let count = counts.get(set.id.as_str()).copied().unwrap_or(0);
+                ListRow {
+                    key: self.keys.key(index),
+                    title: set.name.clone(),
+                    subtitle: format!("{} · {count}{}", set.id, if count == 1 { " card" } else { " cards" }),
+                    leading: RowLeading::None,
+                    badge: None,
+                    can_duplicate: false,
+                }
+            })
+            .collect();
+        let list = MasterList {
+            id: "st",
+            title: "Sets",
+            add_label: "Add Set...",
+            info: Some(
+                "Add Set picks a folder of card images: its name becomes the set's ID, its images are copied into \
+                 this game's folder, and one card is created per image.",
+            ),
+            rows: &rows,
+            selected: self.selected,
+            reorderable: true,
+            add_disabled: self.busy,
+        };
+        let response = frame.master_list(&list, rect, |_, _, _, _| 0.0);
+        if response.add_clicked {
+            self.folder_picker =
+                Some(FilePicker::new(frame, PickerMode::Folder, Some("Choose a folder of card images"), None, None));
         }
-        if let Some((from, to)) = reorder.finish(frame, x + 8.0, width - 16.0) {
+        if let Some(key) = response.clicked {
+            self.selected = Some(key);
+        }
+        if let Some((from, to)) = response.moved {
             move_item(&mut model.game.sets, from, to);
             self.keys.moved(from, to);
         }
-        if model.game.sets.is_empty() {
-            frame.text("No sets yet.", x + 16.0, row_y, TextOptions::new().color(palette.on_surface_variant));
+        if let Some((key, RowAction::Delete)) = response.row_action
+            && let Some(index) = self.keys.index_of(key)
+        {
+            self.delete_set(frame, model, index);
         }
-        frame.end_scroll(
-            "st:list",
-            model.game.sets.len() as f32 * (ROW_HEIGHT + 2.0) + 12.0,
-            &ScrollbarStyle::default(),
+    }
+
+    /// Removes the set and its cards from the game (no files are touched, so Undo brings it back).
+    fn delete_set(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize) {
+        let set = model.game.sets.remove(index);
+        self.keys.removed(index);
+        let in_set: Vec<bool> =
+            model.game.cards().iter().map(|card| card.set_id.as_deref() == Some(set.id.as_str())).collect();
+        let removed_cards = in_set.iter().filter(|&&is_in_set| is_in_set).count();
+        model.game.cards_mut().retain(|card| card.set_id.as_deref() != Some(set.id.as_str()));
+        model.card_keys.retain(|card_index| !in_set[card_index]);
+        let count = model.game.sets.len();
+        self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
+        frame.ui.toast(
+            &format!(
+                "Deleted set \"{}\" and its {removed_cards} card(s). No files were deleted. Undo with Ctrl+Z.",
+                set.name
+            ),
+            None,
         );
     }
 
@@ -339,112 +321,95 @@ impl SetsTab {
         FIELD_HEIGHT + 8.0
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_detail(
-        &mut self,
-        frame: &mut Frame,
-        model: &mut EditorModel,
-        index: usize,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    ) {
+    fn draw_detail(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize, rect: Rect) {
         let palette = frame.palette();
         let key = self.keys.key(index);
         let id = format!("st:{key}");
-        let offset = frame.begin_scroll("st:detail", x, y, width, height);
-        let (column_x, column_width) = column(x, width);
-        let mut row_y = y + PAD - offset;
+        let scroll_id = "st:detail";
+        let offset = frame.begin_scroll(scroll_id, rect.x, rect.y, rect.width, rect.height);
+        let (x, width) = (rect.x + PAD, rect.width - 2.0 * PAD);
+        let mut row_y = rect.y + PAD - offset;
         let set_id = model.game.sets[index].id.clone();
         let count = count_cards_in_set(&model.game, &set_id);
         let rarities = rarity_tags(&model.game.tag_groups);
         let has_rarity = !rarities.is_empty() && set_has_rarity(&model.game, &set_id, &rarities);
         let set = &mut model.game.sets[index];
 
-        let name = if set.name.is_empty() { "(unnamed set)".to_string() } else { set.name.clone() };
-        let options = TextOptions::new().size(20.0).medium().middle_of(40.0).width(column_width - 160.0).ellipsis();
-        frame.text(&name, column_x, row_y, options);
-        let delete_id = format!("{id}:del");
-        let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id(&delete_id);
-        let delete_width = frame.button_width("Delete Set", &delete_options);
-        if frame.button(
-            "Delete Set",
-            column_x + column_width - delete_width,
-            row_y,
-            Some(delete_width),
-            Some(40.0),
-            &delete_options,
-        ) {
-            self.confirm_delete = Some(key);
-        }
-        row_y += 40.0 + 16.0;
+        let title = if set.name.is_empty() { "(unnamed set)".to_string() } else { set.name.clone() };
+        let delete = frame.detail_header(&id, x, row_y, width, &title, "Delete");
+        row_y += DETAIL_HEADER_HEIGHT;
 
-        let info_width = 160.0;
-        let field_width = column_width - info_width - GAP;
-        frame.text_field(
-            &format!("{id}:name"),
-            column_x,
-            row_y,
-            field_width,
-            &mut set.name,
-            &TextFieldOptions::label("Set Name"),
-        );
-        let info_x = column_x + field_width + GAP;
-        frame.text(
-            &set.id,
-            info_x,
-            row_y + 4.0,
-            TextOptions::new().width(info_width).ellipsis().color(palette.on_surface_variant),
-        );
-        let count_text = format!("{count}{}", if count == 1 { " card" } else { " cards" });
-        let options = TextOptions::new().width(info_width).size(12.0).color(palette.on_surface_variant);
-        frame.text(&count_text, info_x, row_y + 24.0, options);
-        row_y += FIELD_HEIGHT + 16.0;
+        let mut layout = FormLayout::new(x, row_y, width, 420.0, 2, 16.0);
+        let (card_x, card_y, card_width) = layout.next_card();
+        let height =
+            frame.form_card(&format!("{id}:set"), card_x, card_y, card_width, Some("Set"), |frame, x, y, width| {
+                frame.text_field(
+                    &format!("{id}:name"),
+                    x,
+                    y,
+                    width,
+                    &mut set.name,
+                    &TextFieldOptions::label("Set Name"),
+                );
+                let mut used = FIELD_HEIGHT + GAP;
+                let id_line = format!("ID: {} (from its folder, can't be changed)", set.id);
+                let options = TextOptions::new().width(width).color(palette.on_surface_variant);
+                frame.text(&id_line, x, y + used, options);
+                used += 22.0;
+                let count_text = format!("{count}{} in this set", if count == 1 { " card" } else { " cards" });
+                let options = TextOptions::new().width(width).color(palette.on_surface_variant);
+                frame.text(&count_text, x, y + used, options);
+                used + 22.0
+            });
+        layout.finish_card(height);
 
-        if has_rarity {
-            row_y += 20.0;
-            frame.group_label("Pack Settings", column_x, row_y, column_width - 24.0);
-            frame.info_icon(
-                &format!("{id}:packinfo"),
-                column_x + column_width - 22.0,
-                row_y + 1.0,
-                "A value of 1 or more guarantees that many cards of that rarity in the pack. A fractional part (e.g. \
-                 0.5, or the .5 in 1.5) is the chance of one additional card of that rarity, on top of the rest of \
-                 the pack. No rarities configured: 10 random cards, rarities ignored.",
-            );
-            row_y += 20.0 + 10.0;
-            for tag in &rarities {
-                row_y +=
-                    SetsTab::draw_pack_row(frame, set, tag, &format!("{id}:pack:{tag}"), column_x, row_y, column_width);
-            }
+        let (card_x, card_y, card_width) = layout.next_card();
+        let height =
+            frame.form_card(&format!("{id}:pack"), card_x, card_y, card_width, Some("Pack settings"), |frame, x, y, width| {
+                let intro = "Cards per pack, by rarity. A value of 1 or more guarantees that many cards of that rarity; \
+                             a fractional part (0.5, or the .5 in 1.5) is the chance of one more. With no rarities, a \
+                             pack is 10 random cards.";
+                let options = TextOptions::new().width(width).size(12.0).color(palette.on_surface_variant);
+                frame.text(intro, x, y, options);
+                let mut used = frame.text_height(intro, width, 12.0, Weight::Regular) + GAP;
+                if rarities.is_empty() {
+                    let note = "This game has no rarities. Make a tag group named Rarity on the Tags page to set how \
+                                many cards of each rarity a pack holds.";
+                    frame.text(note, x, y + used, TextOptions::new().width(width));
+                    return used + frame.text_height(note, width, 14.0, Weight::Regular);
+                }
+                if !has_rarity {
+                    let note = "None of this set's cards has a rarity tag yet, so these values have no effect.";
+                    frame.text(note, x, y + used, TextOptions::new().width(width).color(fixed::ORANGE));
+                    used += frame.text_height(note, width, 14.0, Weight::Regular) + GAP;
+                }
+                for tag in &rarities {
+                    used += SetsTab::draw_pack_row(frame, set, tag, &format!("{id}:pack:{tag}"), x, y + used, width);
+                }
+                used
+            });
+        layout.finish_card(height);
+        row_y = layout.bottom() + PAD;
+        frame.end_scroll(scroll_id, row_y + offset - rect.y, &ScrollbarStyle::default());
+        if delete {
+            self.delete_set(frame, model, index);
         }
-        row_y += PAD;
-        frame.end_scroll("st:detail", row_y + offset - y, &ScrollbarStyle::default());
     }
 
     pub fn draw(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
         self.keys.sync(model.game.sets.len());
         let keys: Vec<u64> = (0..model.game.sets.len()).map(|index| self.keys.key(index)).collect();
         clamp_selection(&mut self.selected, &keys);
-        let selected_index = self.selected.and_then(|key| self.keys.index_of(key));
-        frame.list_detail(
-            x,
-            y,
-            width,
-            height,
-            LIST_WIDTH,
-            selected_index.is_some(),
-            "Add a set to get started",
-            |frame, pane| match pane {
-                Pane::List(rect) => self.draw_list(frame, model, rect.x, rect.y, rect.width, rect.height),
-                Pane::Detail(rect) => {
-                    if let Some(index) = selected_index {
-                        self.draw_detail(frame, model, index, rect.x, rect.y, rect.width, rect.height);
-                    }
-                }
-            },
-        );
+        let (list_rect, detail_rect) = frame.split_panes("st", x, y, width, height, LIST_WIDTH);
+        frame.ui.push_clip(list_rect.x, list_rect.y, list_rect.width, list_rect.height);
+        self.draw_list(frame, model, list_rect);
+        frame.ui.pop_clip();
+        frame.ui.push_clip(detail_rect.x, detail_rect.y, detail_rect.width, detail_rect.height);
+        match self.selected.and_then(|key| self.keys.index_of(key)) {
+            Some(index) => self.draw_detail(frame, model, index, detail_rect),
+            None => frame.empty_detail(detail_rect, "Add a set to get started"),
+        }
+        frame.ui.pop_clip();
         self.show_dialogs(frame, model);
     }
 
@@ -469,34 +434,6 @@ impl SetsTab {
         if let Some(adding) = &mut self.set_being_added {
             let title = format!("Adding Set \"{}\"", adding.id);
             adding.job.show_progress(frame, "st:importprogress", &title);
-        }
-        let Some(key) = self.confirm_delete else { return };
-        let Some(index) = self.keys.index_of(key) else {
-            self.confirm_delete = None;
-            return;
-        };
-        let set = model.game.sets[index].clone();
-        let count = count_cards_in_set(&model.game, &set.id);
-        let message = format!(
-            "Remove \"{}\" and its {count} card(s) from this game definition? This will not delete any files on disk.",
-            set.name
-        );
-        match frame.confirm_dialog("removeset", "Remove Set", &message, "Remove", false) {
-            ConfirmResponse::Open => {}
-            ConfirmResponse::Cancelled => self.confirm_delete = None,
-            ConfirmResponse::Confirmed => {
-                self.confirm_delete = None;
-                model.game.sets.remove(index);
-                self.keys.removed(index);
-                let in_set: Vec<bool> =
-                    model.game.cards().iter().map(|card| card.set_id.as_deref() == Some(set.id.as_str())).collect();
-                model.game.cards_mut().retain(|card| card.set_id.as_deref() != Some(set.id.as_str()));
-                model.card_keys.retain(|card_index| !in_set[card_index]);
-                if self.selected == Some(key) {
-                    let count = model.game.sets.len();
-                    self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
-                }
-            }
         }
     }
 }

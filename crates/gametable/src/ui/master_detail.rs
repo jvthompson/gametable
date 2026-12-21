@@ -63,6 +63,8 @@ pub struct MasterList<'a> {
     pub selected: Option<u64>,
     /// Reordering is off for lists whose order doesn't matter.
     pub reorderable: bool,
+    /// The Add button is greyed (something is running).
+    pub add_disabled: bool,
 }
 
 /// What happened in the list this frame.
@@ -209,7 +211,7 @@ impl Frame<'_> {
             label: list.add_label,
             icon: Some("add"),
             id: &format!("{}:add", list.id),
-            disabled: false,
+            disabled: list.add_disabled,
         };
         let (header_height, add_clicked) = self.section_header(
             &format!("{}:header", list.id),

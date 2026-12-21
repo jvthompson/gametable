@@ -45,8 +45,8 @@ Split into four rail pages (the contents are unchanged for now; Colors shows its
 - [~] Widget zone: Shared, Widget Type, Side, Counter (image, starting value/colour/text colour), Token Bag (image, Returnable, token entries with quantity)
 
 ## Sets
-- [~] Add Set from a folder (shrink / WebP options, background job with progress and Cancel, duplicate-id toast), reorder, select
-- [~] Set name, read-only id and count, Pack Settings per rarity (0 removes), delete with confirmation (removes the set's cards, not files)
+- [x] Add Set from a folder (shrink / WebP options, background job with progress and Cancel, duplicate-id toast), reorder, select
+- [x] Set name, read-only id and count, Pack Settings per rarity (0 removes; now always shown, with a note when the game has no rarities or the set's cards carry none), delete removes the set's cards (not files) with an Undo toast instead of a confirmation (NEW: search, row menu, draggable divider)
 
 ## Cards
 - [~] Add Card (single-set auto-assignment), Shrink Card Art, Convert to WebP (apply, immediate save, delete originals)
