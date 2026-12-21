@@ -1,0 +1,235 @@
+//! Safe renames: when an id is changed in the editor (a zone's or a card's), whatever refers to the
+//! old id is pointed at the new one, so nothing is left behind as an orphan. It runs once an edit
+//! has settled, by comparing the game before the edit with the game after it, so ids typed one
+//! letter at a time never leave references in between.
+//!
+//! Only ids that are unambiguous are followed: a renamed id must have been unique before and be
+//! unique after, and neither may be blank. Anything else is left for the Problems page to report.
+
+use gametable_core::models::{DeckEntry, GameDefinition};
+
+/// How many references each kind of rename updated.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RenameReport {
+    pub zone_references: usize,
+    pub card_references: usize,
+}
+
+impl RenameReport {
+    pub fn is_empty(&self) -> bool {
+        self.zone_references == 0 && self.card_references == 0
+    }
+
+    /// The toast text, e.g. "Updated 3 references to renamed zones."
+    pub fn message(&self) -> String {
+        let total = self.zone_references + self.card_references;
+        let kinds = match (self.zone_references > 0, self.card_references > 0) {
+            (true, true) => "zones and cards",
+            (true, false) => "zones",
+            _ => "cards",
+        };
+        let references = if total == 1 { "reference" } else { "references" };
+        format!("Updated {total} {references} to renamed {kinds}.")
+    }
+}
+
+/// An id that moved from `old` to `new` and can be followed.
+fn renamed_ids<'a>(before_ids: &[&'a str], after_ids: &[&'a str]) -> Vec<(&'a str, &'a str)> {
+    if before_ids.len() != after_ids.len() {
+        return Vec::new();
+    }
+    let count = |ids: &[&str], wanted: &str| ids.iter().filter(|id| **id == wanted).count();
+    before_ids
+        .iter()
+        .zip(after_ids)
+        .filter(|(old, new)| old != new)
+        .filter(|(old, new)| {
+            !old.is_empty() && !new.is_empty() && count(before_ids, old) == 1 && count(after_ids, new) == 1
+        })
+        // The old id must not be in use by another item now.
+        .filter(|(old, _)| count(after_ids, old) == 0)
+        .map(|(old, new)| (*old, *new))
+        .collect()
+}
+
+fn rename_in_entries(entries: &mut [DeckEntry], old: &str, new: &str) -> usize {
+    let mut updated = 0;
+    for entry in entries.iter_mut().filter(|entry| entry.definition_id == old) {
+        entry.definition_id = new.to_string();
+        updated += 1;
+    }
+    updated
+}
+
+/// Points references at the ids that `after` renamed relative to `before`. Returns how many
+/// references were updated.
+pub fn update_references_to_renamed_ids(before: &GameDefinition, after: &mut GameDefinition) -> RenameReport {
+    let mut report = RenameReport::default();
+
+    // Game zones: boards place them by id.
+    let before_zone_ids: Vec<&str> = before.zones.iter().map(|zone| zone.id.as_str()).collect();
+    let after_zone_ids: Vec<String> = after.zones.iter().map(|zone| zone.id.clone()).collect();
+    let after_zone_refs: Vec<&str> = after_zone_ids.iter().map(String::as_str).collect();
+    let renamed_zones: Vec<(String, String)> = renamed_ids(&before_zone_ids, &after_zone_refs)
+        .into_iter()
+        .map(|(old, new)| (old.to_string(), new.to_string()))
+        .collect();
+    for (old, new) in &renamed_zones {
+        for board in &mut after.game_boards {
+            for placement in board.zone_placements.iter_mut().filter(|placement| placement.zone_id == *old) {
+                placement.zone_id = new.clone();
+                report.zone_references += 1;
+            }
+        }
+    }
+
+    // Each scenario's own zones: its placements, and boards that place its zones.
+    let mut scenario_renames: Vec<(String, String)> = Vec::new();
+    for scenario in &mut after.scenarios {
+        let Some(earlier) = before.scenarios.iter().find(|candidate| candidate.id == scenario.id) else { continue };
+        let before_ids: Vec<&str> = earlier.zones.iter().map(|zone| zone.id.as_str()).collect();
+        let after_ids: Vec<String> = scenario.zones.iter().map(|zone| zone.id.clone()).collect();
+        let after_refs: Vec<&str> = after_ids.iter().map(String::as_str).collect();
+        for (old, new) in renamed_ids(&before_ids, &after_refs) {
+            for placement in scenario.zone_placements.iter_mut().filter(|placement| placement.zone_id == old) {
+                placement.zone_id = new.to_string();
+                report.zone_references += 1;
+            }
+            scenario_renames.push((old.to_string(), new.to_string()));
+        }
+    }
+    for (old, new) in &scenario_renames {
+        for board in &mut after.game_boards {
+            for placement in board.zone_placements.iter_mut().filter(|placement| placement.zone_id == *old) {
+                placement.zone_id = new.clone();
+                report.zone_references += 1;
+            }
+        }
+    }
+
+    // Cards: scenarios place them, decks list them, zones start with them.
+    let before_card_ids: Vec<&str> = before.cards().iter().map(|card| card.id.as_str()).collect();
+    let after_card_ids: Vec<String> = after.cards().iter().map(|card| card.id.clone()).collect();
+    let after_card_refs: Vec<&str> = after_card_ids.iter().map(String::as_str).collect();
+    let renamed_cards: Vec<(String, String)> = renamed_ids(&before_card_ids, &after_card_refs)
+        .into_iter()
+        .map(|(old, new)| (old.to_string(), new.to_string()))
+        .collect();
+    for (old, new) in &renamed_cards {
+        for zone in &mut after.zones {
+            report.card_references += rename_in_entries(&mut zone.entries, old, new);
+        }
+        for scenario in &mut after.scenarios {
+            for placement in scenario.placements.iter_mut().filter(|placement| placement.definition_id == *old) {
+                placement.definition_id = new.clone();
+                report.card_references += 1;
+            }
+            for deck in &mut scenario.decks {
+                report.card_references += rename_in_entries(&mut deck.entries, old, new);
+            }
+            for zone in &mut scenario.zones {
+                report.card_references += rename_in_entries(&mut zone.entries, old, new);
+            }
+        }
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gametable_core::models::{
+        BoardZonePlacement, CardDefinition, GameBoardDefinition, Scenario, ScenarioPlacement, ZoneDefinition,
+    };
+
+    fn game_with_a_placed_zone() -> GameDefinition {
+        let mut game = GameDefinition::new("game", "Game");
+        game.zones.push(ZoneDefinition::new("deck", "Deck"));
+        let mut board = GameBoardDefinition::new("mat.png");
+        board.zone_placements.push(BoardZonePlacement::new("deck", 0.5, 0.5));
+        game.game_boards.push(board);
+        game
+    }
+
+    #[test]
+    fn renaming_a_zone_moves_its_board_placements() {
+        let before = game_with_a_placed_zone();
+        let mut after = before.clone();
+        after.zones[0].id = "draw_pile".to_string();
+        let report = update_references_to_renamed_ids(&before, &mut after);
+        assert_eq!(report.zone_references, 1);
+        assert_eq!(after.game_boards[0].zone_placements[0].zone_id, "draw_pile");
+    }
+
+    #[test]
+    fn an_id_that_collides_with_another_zone_is_left_alone() {
+        let mut before = game_with_a_placed_zone();
+        before.zones.push(ZoneDefinition::new("discard", "Discard"));
+        let mut after = before.clone();
+        after.zones[0].id = "discard".to_string();
+        let report = update_references_to_renamed_ids(&before, &mut after);
+        assert!(report.is_empty());
+        assert_eq!(after.game_boards[0].zone_placements[0].zone_id, "deck");
+    }
+
+    #[test]
+    fn a_blank_id_is_not_followed() {
+        let before = game_with_a_placed_zone();
+        let mut after = before.clone();
+        after.zones[0].id.clear();
+        assert!(update_references_to_renamed_ids(&before, &mut after).is_empty());
+    }
+
+    #[test]
+    fn renaming_a_scenario_zone_moves_its_placements() {
+        let mut before = GameDefinition::new("game", "Game");
+        let mut scenario = Scenario::new("s", "Scenario");
+        scenario.zones.push(ZoneDefinition::new("villain", "Villain"));
+        scenario.zone_placements.push(gametable_core::models::ScenarioZonePlacement::new("villain", 0.5, 0.5));
+        before.scenarios.push(scenario);
+        let mut after = before.clone();
+        after.scenarios[0].zones[0].id = "boss".to_string();
+        let report = update_references_to_renamed_ids(&before, &mut after);
+        assert_eq!(report.zone_references, 1);
+        assert_eq!(after.scenarios[0].zone_placements[0].zone_id, "boss");
+    }
+
+    #[test]
+    fn renaming_a_card_moves_scenario_placements_and_zone_entries() {
+        let mut before = GameDefinition::new("game", "Game");
+        before.cards_mut().push(CardDefinition::new("card_a", "Card"));
+        let mut scenario = Scenario::new("s", "Scenario");
+        scenario.placements.push(ScenarioPlacement::new("card_a", 0.5, 0.5));
+        before.scenarios.push(scenario);
+        let mut zone = ZoneDefinition::new("deck", "Deck");
+        zone.entries.push(DeckEntry::new("card_a", 2));
+        before.zones.push(zone);
+        let mut after = before.clone();
+        after.cards_mut()[0].id = "card_b".to_string();
+        let report = update_references_to_renamed_ids(&before, &mut after);
+        assert_eq!(report.card_references, 2);
+        assert_eq!(after.scenarios[0].placements[0].definition_id, "card_b");
+        assert_eq!(after.zones[0].entries[0].definition_id, "card_b");
+    }
+
+    #[test]
+    fn a_card_id_that_was_already_duplicated_is_not_followed() {
+        let mut before = GameDefinition::new("game", "Game");
+        before.cards_mut().push(CardDefinition::new("same", "One"));
+        before.cards_mut().push(CardDefinition::new("same", "Two"));
+        let mut scenario = Scenario::new("s", "Scenario");
+        scenario.placements.push(ScenarioPlacement::new("same", 0.5, 0.5));
+        before.scenarios.push(scenario);
+        let mut after = before.clone();
+        after.cards_mut()[0].id = "different".to_string();
+        assert!(update_references_to_renamed_ids(&before, &mut after).is_empty());
+    }
+
+    #[test]
+    fn the_message_names_what_was_updated() {
+        let report = RenameReport { zone_references: 3, card_references: 0 };
+        assert_eq!(report.message(), "Updated 3 references to renamed zones.");
+        let both = RenameReport { zone_references: 1, card_references: 2 };
+        assert_eq!(both.message(), "Updated 3 references to renamed zones and cards.");
+    }
+}

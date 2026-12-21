@@ -56,6 +56,11 @@ impl<State: Clone + PartialEq> UndoHistory<State> {
         true
     }
 
+    /// The state at the last commit.
+    pub fn committed(&self) -> &State {
+        &self.committed
+    }
+
     /// Whether `current` has edits not yet recorded as a step.
     pub fn has_uncommitted_changes(&self, current: &State) -> bool {
         *current != self.committed

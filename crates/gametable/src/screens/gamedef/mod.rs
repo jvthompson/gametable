@@ -20,6 +20,7 @@ pub mod game_board_tab;
 pub mod history;
 pub mod list_picker_dialog;
 pub mod problems;
+pub mod renames;
 pub mod save_to_zip_dialog;
 pub mod scenario_tab;
 pub mod sets_tab;
@@ -68,6 +69,7 @@ use self::dialogs::ToolDialog;
 use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
 use self::problems::{Problem, ProblemPage, Severity, find_problems};
+use self::renames::update_references_to_renamed_ids;
 use self::save_to_zip_dialog::SaveToZipFlow;
 use self::scenario_tab::ScenarioTab;
 use self::sets_tab::SetsTab;
@@ -660,7 +662,15 @@ impl GameDefinitionEditor {
     /// step.
     fn commit_finished_edit(&mut self, frame: &mut Frame) {
         let in_the_middle_of_an_edit = frame.ui.focus.is_some() || frame.ui.active.is_some() || frame.ui.mouse_down(1);
-        if !in_the_middle_of_an_edit && self.history.commit(&self.model.game, "Edit") {
+        if in_the_middle_of_an_edit || !self.history.has_uncommitted_changes(&self.model.game) {
+            return;
+        }
+        // An id renamed in this edit: whatever referred to the old id follows it.
+        let report = update_references_to_renamed_ids(self.history.committed(), &mut self.model.game);
+        if !report.is_empty() {
+            frame.ui.toast(&report.message(), None);
+        }
+        if self.history.commit(&self.model.game, "Edit") {
             self.problems = find_problems(&self.model.game);
         }
     }
