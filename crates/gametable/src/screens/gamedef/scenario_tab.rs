@@ -48,9 +48,10 @@ use crate::table::selection::half_extents;
 use crate::table::view::IMAGE_TOKEN_SIZE;
 use crate::ui::card_filter_bar::CardFilterState;
 use crate::ui::components::{Reorder, argb_color, move_item};
-use crate::ui::context::RegionOptions;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
+use crate::ui::master_detail::{ListRow, MasterList, RowAction, RowLeading};
 use crate::ui::overlays::{ContextMenu, MenuItem, MenuResponse};
 use crate::ui::panel::{Pane, clamp_selection};
 use crate::ui::text_field::TextFieldOptions;
@@ -58,6 +59,8 @@ use crate::ui::theme::{Weight, fixed, with_alpha};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
 
 const ROW_HEIGHT: f32 = 56.0;
+/// The scenario header: name, guide and view switch in one row.
+const HEADER_HEIGHT: f32 = 56.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ScenarioView {
@@ -173,14 +176,12 @@ pub struct ScenarioTab {
     placement_click: (f64, f64),
     hovered_id: Option<String>,
     hovered_placement_face: Option<(String, bool, CardOrientation)>,
-    duplicate_menu: Option<ContextMenu<usize>>,
     placement_menu: Option<ContextMenu<AddToCanvas>>,
     size_menu: Option<ContextMenu<TokenSizeChoice>>,
     /// The Set Scale dialog, open for a placed widget.
     scaling: Option<(ScaledWidget, WidgetScaleDialog)>,
     guide_import: Option<(FileImport, u64)>,
     chooser: Option<(TokenChooser, ChooserTarget)>,
-    pending_remove: Option<usize>,
     pending_zone_remove: Option<(u64, usize)>,
     /// The Card Placement canvas's zoom and pan (GameTable addition, as the Table Preview's).
     placement_camera: PreviewCamera,
@@ -217,13 +218,11 @@ impl ScenarioTab {
             placement_click: (0.0, 0.0),
             hovered_id: None,
             hovered_placement_face: None,
-            duplicate_menu: None,
             placement_menu: None,
             size_menu: None,
             scaling: None,
             guide_import: None,
             chooser: None,
-            pending_remove: None,
             pending_zone_remove: None,
             placement_camera: PreviewCamera::default(),
             placement_pan: None,
@@ -307,111 +306,63 @@ impl ScenarioTab {
     // Scenario list / detail
     // -----------------------------------------------------------------------
 
-    fn draw_scenario_list(
-        &mut self,
-        frame: &mut Frame,
-        model: &mut EditorModel,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    ) {
-        let palette = frame.palette();
-        frame.fill_rect(x, y, width, height, 0.0, palette.surface_container);
-        let (header_height, _) = frame.section_header(
-            "scen:list",
-            "Scenarios",
-            x + 16.0,
-            y + 12.0,
-            width - 32.0,
-            Some(model.game.scenarios.len()),
-            None,
-            None,
-        );
-        let (button_x, button_width) = (x + 16.0, width - 32.0);
-        let mut button_y = y + 12.0 + header_height + 4.0;
-        let add = ButtonOptions::variant(ButtonVariant::Tonal).icon("add").id("scen:add");
-        if frame.button("Add Scenario", button_x, button_y, Some(button_width), Some(40.0), &add) {
+    fn draw_scenario_list(&mut self, frame: &mut Frame, model: &mut EditorModel, rect: Rect) {
+        let rows: Vec<ListRow> = model
+            .game
+            .scenarios
+            .iter()
+            .enumerate()
+            .map(|(index, scenario)| ListRow {
+                key: self.keys.key(index),
+                title: scenario.name.clone(),
+                subtitle: format!("{} zone(s) · {} placed", scenario.zones.len(), scenario.placements.len()),
+                leading: RowLeading::Icon("folder"),
+                badge: None,
+                can_duplicate: true,
+            })
+            .collect();
+        let list = MasterList {
+            id: "scen",
+            title: "Scenarios",
+            add_label: "Add",
+            info: None,
+            rows: &rows,
+            selected: self.selected,
+            reorderable: true,
+            add_disabled: false,
+        };
+        let response = frame.master_list(&list, rect, |_, _, _, _| 0.0);
+        if response.add_clicked {
             model.game.scenarios.push(Scenario::new(new_v4_uuid(), "New Scenario"));
             self.keys.sync(model.game.scenarios.len());
             self.selected = Some(self.keys.key(model.game.scenarios.len() - 1));
         }
-        button_y += 40.0 + 8.0;
-        let duplicate = ButtonOptions::variant(ButtonVariant::Outlined)
-            .icon("copy_all")
-            .id("scen:dup")
-            .disabled(model.game.scenarios.is_empty());
-        if frame.button("Duplicate Scenario...", button_x, button_y, Some(button_width), Some(40.0), &duplicate) {
-            let items = model
-                .game
-                .scenarios
-                .iter()
-                .enumerate()
-                .map(|(index, scenario)| {
-                    let name = if scenario.name.is_empty() { "(unnamed scenario)" } else { scenario.name.as_str() };
-                    MenuItem::new(name, index)
-                })
-                .collect();
-            self.duplicate_menu = Some(ContextMenu::new("scen:dupmenu", button_x, button_y + 40.0 + 4.0, items));
+        if let Some(key) = response.clicked {
+            self.selected = Some(key);
         }
-        let list_y = button_y + 40.0 + 12.0;
-        let offset = frame.begin_scroll("scen:list:scroll", x, list_y, width, y + height - list_y);
-        let reorder = Reorder::begin(frame, "scen:scenarios");
-        let mut row_y = list_y - offset;
-        for index in 0..model.game.scenarios.len() {
-            let key = self.keys.key(index);
-            let scenario = &model.game.scenarios[index];
-            let (row_x, row_width) = (x + 8.0, width - 16.0);
-            let is_selected = self.selected == Some(key);
-            let region = frame.ui.region(
-                &format!("scen:row:{key}"),
-                row_x + 40.0,
-                row_y,
-                row_width - 40.0,
-                ROW_HEIGHT,
-                RegionOptions::hand(),
-            );
-            if is_selected {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, palette.secondary_container);
-            } else if region.hovered {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, with_alpha(palette.on_surface, 0.05));
-            }
-            reorder.handle(frame, index, row_x, row_y + (ROW_HEIGHT - 40.0) / 2.0, row_y, ROW_HEIGHT);
-            let foreground = if is_selected { palette.on_secondary_container } else { palette.on_surface };
-            let icon_color = if is_selected { foreground } else { palette.on_surface_variant };
-            frame.icon("folder", row_x + 42.0, row_y + (ROW_HEIGHT - 20.0) / 2.0, 20.0, icon_color);
-            let text_x = row_x + 72.0;
-            let name = if scenario.name.is_empty() { "(unnamed scenario)" } else { scenario.name.as_str() };
-            let mut name_options =
-                TextOptions::new().width(row_x + row_width - 8.0 - text_x).ellipsis().color(foreground);
-            if is_selected {
-                name_options = name_options.medium();
-            }
-            frame.text(name, text_x, row_y + 9.0, name_options);
-            let subtitle = format!("{} zone(s) · {} placed", scenario.zones.len(), scenario.placements.len());
-            let options = TextOptions::new()
-                .width(row_x + row_width - 8.0 - text_x)
-                .ellipsis()
-                .size(12.0)
-                .color(palette.on_surface_variant);
-            frame.text(&subtitle, text_x, row_y + 30.0, options);
-            if region.clicked {
-                self.selected = Some(key);
-                frame.ui.blur();
-            }
-            row_y += ROW_HEIGHT + 2.0;
-        }
-        if let Some((from, to)) = reorder.finish(frame, x + 8.0, width - 16.0) {
+        if let Some((from, to)) = response.moved {
             move_item(&mut model.game.scenarios, from, to);
             self.keys.moved(from, to);
         }
-        frame.end_scroll(
-            "scen:list:scroll",
-            model.game.scenarios.len() as f32 * (ROW_HEIGHT + 2.0) + 12.0,
-            &ScrollbarStyle::default(),
-        );
+        if let Some((key, action)) = response.row_action
+            && let Some(index) = self.keys.index_of(key)
+        {
+            match action {
+                RowAction::Duplicate => self.duplicate_scenario(model, index),
+                RowAction::Delete => self.remove_scenario(frame, model, index),
+            }
+        }
     }
 
+    fn remove_scenario(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize) {
+        let removed = model.game.scenarios.remove(index);
+        self.keys.removed(index);
+        let count = model.game.scenarios.len();
+        self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
+        frame.ui.toast(&format!("Deleted scenario \"{}\". Undo with Ctrl+Z.", removed.name), None);
+    }
+
+    /// The one-row header: the scenario's name, its guide, and the switch between the three views.
     #[allow(clippy::too_many_arguments)]
     fn draw_scenario_detail(
         &mut self,
@@ -425,82 +376,66 @@ impl ScenarioTab {
     ) {
         let palette = frame.palette();
         let key = self.keys.key(index);
-        let (column_x, column_width) = column(x, width);
-        let mut row_y = y + PAD;
-        let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id("scen:del");
-        let delete_width = frame.button_width("Delete Scenario", &delete_options);
+        frame.fill_rect(x, y, width, HEADER_HEIGHT, 0.0, palette.surface);
+        frame.fill_rect(x, y + HEADER_HEIGHT, width, 1.0, 0.0, palette.outline_variant);
+        let field_y = y + (HEADER_HEIGHT - 40.0) / 2.0;
         let scenario = &mut model.game.scenarios[index];
-        frame.text_field(
-            "scen:name",
-            column_x,
-            row_y,
-            column_width - delete_width - GAP,
-            &mut scenario.name,
-            &TextFieldOptions::label("Scenario Name"),
-        );
-        if frame.button(
-            "Delete Scenario",
-            column_x + column_width - delete_width,
-            row_y,
-            Some(delete_width),
-            Some(FIELD_HEIGHT),
-            &delete_options,
-        ) {
-            self.pending_remove = Some(index);
-        }
-        row_y += FIELD_HEIGHT + 16.0;
 
-        let choose_label = if scenario.guide_path.is_some() { "Change Guide..." } else { "Choose Guide..." };
-        let choose_options = ButtonOptions::variant(ButtonVariant::Outlined).id("scen:guide:choose");
+        // Right to left: the view switch, then the guide, then the name takes what is left.
+        let view_width = (width * 0.4).clamp(300.0, 420.0);
+        let view_x = x + width - 12.0 - view_width;
+        self.view =
+            frame.segmented("scen:view", view_x, y + 10.0, view_width, &view_choices(), self.view, Some(36.0), false);
+
+        let guide_width = (view_x - x - 12.0 - 16.0) * 0.45;
+        let guide_x = view_x - 16.0 - guide_width;
+        let name_width = (guide_x - x - 12.0 - 16.0).max(120.0);
+        let name_options = TextFieldOptions { height: Some(40.0), ..TextFieldOptions::label("Scenario Name") };
+        frame.text_field("scen:name", x + 12.0, field_y, name_width, &mut scenario.name, &name_options);
+
+        let guide_path = scenario.guide_path.clone();
+        let has_guide = guide_path.is_some();
+        let choose_label = if has_guide { "Change" } else { "Guide..." };
+        let choose_options = ButtonOptions::variant(ButtonVariant::Outlined)
+            .icon("insert_drive_file")
+            .id("scen:guide:choose")
+            .tooltip(guide_path.as_deref().unwrap_or("Choose a Scenario Guide (PDF or Markdown)"));
         let choose_width = frame.button_width(choose_label, &choose_options);
-        let clear_width = if scenario.guide_path.is_some() { 40.0 } else { 0.0 };
-        frame.icon("insert_drive_file", column_x, row_y + 10.0, 20.0, palette.on_surface_variant);
-        let color = if scenario.guide_path.is_some() { palette.on_surface } else { palette.on_surface_variant };
-        let options = TextOptions::new()
-            .width(column_width - 28.0 - choose_width - clear_width - 16.0)
-            .middle_of(FIELD_HEIGHT)
-            .ellipsis()
-            .color(color);
-        frame.text(
-            scenario.guide_path.as_deref().unwrap_or("No Scenario Guide assigned"),
-            column_x + 28.0,
-            row_y,
-            options,
-        );
-        if scenario.guide_path.is_some()
-            && frame.icon_button(
+        let clear_width = if has_guide { 36.0 } else { 0.0 };
+        if let Some(guide) = guide_path.as_deref() {
+            let name_x = guide_x;
+            let text_width = (guide_width - choose_width - clear_width - 8.0).max(0.0);
+            let options = TextOptions::new().width(text_width).middle_of(HEADER_HEIGHT).ellipsis();
+            frame.text(guide, name_x, y, options);
+            if frame.icon_button(
                 "close",
-                column_x + column_width - choose_width - clear_width,
-                row_y + 4.0,
-                &IconButtonOptions::tooltip("Clear Scenario Guide").id("scen:guide:clear"),
-            )
-        {
-            scenario.guide_path = None;
+                guide_x + guide_width - choose_width - clear_width,
+                y + (HEADER_HEIGHT - 36.0) / 2.0,
+                &IconButtonOptions::tooltip("Clear Scenario Guide").id("scen:guide:clear").size(36.0, 20.0),
+            ) {
+                scenario.guide_path = None;
+            }
+        } else {
+            let options = TextOptions::new()
+                .width(guide_width - choose_width - 8.0)
+                .middle_of(HEADER_HEIGHT)
+                .ellipsis()
+                .color(palette.on_surface_variant);
+            frame.text("No guide", guide_x, y, options);
         }
         if frame.button(
             choose_label,
-            column_x + column_width - choose_width,
-            row_y,
+            guide_x + guide_width - choose_width,
+            y + (HEADER_HEIGHT - 36.0) / 2.0,
             Some(choose_width),
-            Some(FIELD_HEIGHT),
+            Some(36.0),
             &choose_options,
         ) {
             let destination = join_path(&[&model.folder_path, "_scenarios"]);
             self.guide_import = Some((FileImport::document(frame, destination), key));
         }
-        row_y += FIELD_HEIGHT + 16.0;
-        self.view = frame.segmented(
-            "scen:view",
-            column_x,
-            row_y,
-            column_width.min(480.0),
-            &view_choices(),
-            self.view,
-            Some(40.0),
-            false,
-        );
-        row_y += 40.0 + 16.0;
 
+        let row_y = y + HEADER_HEIGHT + 1.0;
         frame.ui.push_clip(x, row_y, width, y + height - row_y);
         let body_height = y + height - row_y;
         match self.view {
@@ -1998,52 +1933,34 @@ impl ScenarioTab {
 
     pub fn draw(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
         self.keys.sync(model.game.scenarios.len());
-        self.pending_remove = None;
+        self.pending_zone_remove = None;
         self.hovered_id = None;
         self.hovered_placement_face = None;
         let keys: Vec<u64> = (0..model.game.scenarios.len()).map(|index| self.keys.key(index)).collect();
         clamp_selection(&mut self.selected, &keys);
-        let selected_index = self.selected_index();
-        frame.list_detail(
-            x,
-            y,
-            width,
-            height,
-            300.0,
-            selected_index.is_some(),
-            "Add a scenario to get started",
-            |frame, pane| match pane {
-                Pane::List(rect) => self.draw_scenario_list(frame, model, rect.x, rect.y, rect.width, rect.height),
-                Pane::Detail(rect) => {
-                    if let Some(index) = selected_index {
-                        self.draw_scenario_detail(frame, model, index, rect.x, rect.y, rect.width, rect.height);
-                    }
-                }
-            },
-        );
-        if let Some(index) = self.pending_remove.take() {
-            model.game.scenarios.remove(index);
-            self.keys.removed(index);
-            let count = model.game.scenarios.len();
-            self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
+        let (list_rect, detail_rect) = frame.split_panes("scen", x, y, width, height, 280.0);
+        frame.ui.push_clip(list_rect.x, list_rect.y, list_rect.width, list_rect.height);
+        self.draw_scenario_list(frame, model, list_rect);
+        frame.ui.pop_clip();
+        frame.ui.push_clip(detail_rect.x, detail_rect.y, detail_rect.width, detail_rect.height);
+        match self.selected_index() {
+            Some(index) => self.draw_scenario_detail(
+                frame,
+                model,
+                index,
+                detail_rect.x,
+                detail_rect.y,
+                detail_rect.width,
+                detail_rect.height,
+            ),
+            None => frame.empty_detail(detail_rect, "Add a scenario to get started"),
         }
+        frame.ui.pop_clip();
         frame.overlay(|frame| self.draw_preview(frame, model));
         self.show_dialogs(frame, model);
     }
 
     fn show_dialogs(&mut self, frame: &mut Frame, model: &mut EditorModel) {
-        if let Some(menu) = &mut self.duplicate_menu {
-            match menu.show(frame) {
-                MenuResponse::Open => {}
-                MenuResponse::Closed => self.duplicate_menu = None,
-                MenuResponse::Selected(index) => {
-                    self.duplicate_menu = None;
-                    if index < model.game.scenarios.len() {
-                        self.duplicate_scenario(model, index);
-                    }
-                }
-            }
-        }
         if let Some((import, key)) = &mut self.guide_import {
             let key = *key;
             match import.show(frame) {
