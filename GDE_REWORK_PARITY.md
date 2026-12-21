@@ -22,7 +22,8 @@ Items marked (NEW) are additions from the rework scope, not parity.
 - [x] (NEW) Ctrl+S saves
 - [ ] (NEW) Convert to WebP / Shrink / imports labelled "can't be undone"; confirmation only for those
 - [ ] (NEW) Delete shows an Undo toast; "used by" text
-- [ ] (NEW) Problems page, safe renames, autosave recovery, Ctrl+K jump, remembered UI state, progress tray, text-measuring layout
+- [x] (NEW) Problems page (rail badge with a count; duplicate zone ids, orphaned board and scenario placements, missing cards in scenarios, bad glyph ids, dice faces that don't read, cards in no set, duplicate card ids, missing card backs or dice, unnamed or duplicate tokens, card backs without an image; each has a button to the fixing page). Missing image files are not checked yet
+- [ ] (NEW) Safe renames, autosave recovery, Ctrl+K jump, remembered UI state, progress tray, text-measuring layout
 
 ## General (Overview, Colors, Card Backs, Tags)
 Split into four rail pages (the contents are unchanged for now; Colors shows its two lists side by side).

@@ -19,6 +19,7 @@ pub mod extra_data_suggestion_dialogs;
 pub mod game_board_tab;
 pub mod history;
 pub mod list_picker_dialog;
+pub mod problems;
 pub mod save_to_zip_dialog;
 pub mod scenario_tab;
 pub mod sets_tab;
@@ -66,6 +67,7 @@ use self::custom_dice_tab::CustomDiceTab;
 use self::dialogs::ToolDialog;
 use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
+use self::problems::{Problem, ProblemPage, Severity, find_problems};
 use self::save_to_zip_dialog::SaveToZipFlow;
 use self::scenario_tab::ScenarioTab;
 use self::sets_tab::SetsTab;
@@ -206,6 +208,7 @@ enum Page {
     Tokens,
     CustomDice,
     Scenarios,
+    Problems,
 }
 
 impl Page {
@@ -223,6 +226,7 @@ impl Page {
             Page::Tokens => "tokens",
             Page::CustomDice => "dice",
             Page::Scenarios => "scenarios",
+            Page::Problems => "problems",
         }
     }
 
@@ -239,6 +243,7 @@ impl Page {
             Page::Tokens,
             Page::CustomDice,
             Page::Scenarios,
+            Page::Problems,
         ]
         .into_iter()
         .find(|page| page.id() == id)
@@ -303,6 +308,8 @@ pub struct GameDefinitionEditor {
     rail_collapsed: Option<bool>,
     /// Steps for Undo and Redo, over everything saved in `gamedef.json`.
     history: UndoHistory<GameDefinition>,
+    /// What is wrong with the game, refreshed after each finished edit.
+    problems: Vec<Problem>,
     settings_tab: SettingsTab,
     game_board_tab: GameBoardTab,
     zones_tab: ZonesTab,
@@ -339,6 +346,7 @@ impl GameDefinitionEditor {
             cards_tab: CardViewTab::new(&game),
             saved_game: game.clone(),
             history: UndoHistory::new(game.clone()),
+            problems: find_problems(&game),
             model: EditorModel { folder_path, game, card_keys },
             page: Page::Overview,
             rail_collapsed: None,
@@ -504,6 +512,16 @@ impl GameDefinitionEditor {
                     entry(Page::Scenarios, "map", "Scenarios", Some(game.scenarios.len())),
                 ],
             },
+            RailGroup {
+                title: "Check",
+                entries: vec![RailEntry {
+                    id: Page::Problems.id(),
+                    icon: "warning_amber",
+                    label: "Problems",
+                    badge: (!self.problems.is_empty()).then(|| RailBadge::Problems(self.problems.len())),
+                    dimmed: false,
+                }],
+            },
         ]
     }
 
@@ -623,6 +641,7 @@ impl GameDefinitionEditor {
         if let Some(previous) = self.history.undo(&self.model.game) {
             self.model.game = previous;
             self.model.card_keys.sync(self.model.game.cards().len());
+            self.problems = find_problems(&self.model.game);
             frame.ui.blur();
         }
     }
@@ -631,6 +650,7 @@ impl GameDefinitionEditor {
         if let Some(next) = self.history.redo() {
             self.model.game = next;
             self.model.card_keys.sync(self.model.game.cards().len());
+            self.problems = find_problems(&self.model.game);
             frame.ui.blur();
         }
     }
@@ -640,8 +660,8 @@ impl GameDefinitionEditor {
     /// step.
     fn commit_finished_edit(&mut self, frame: &mut Frame) {
         let in_the_middle_of_an_edit = frame.ui.focus.is_some() || frame.ui.active.is_some() || frame.ui.mouse_down(1);
-        if !in_the_middle_of_an_edit {
-            self.history.commit(&self.model.game, "Edit");
+        if !in_the_middle_of_an_edit && self.history.commit(&self.model.game, "Edit") {
+            self.problems = find_problems(&self.model.game);
         }
     }
 
@@ -716,6 +736,76 @@ impl GameDefinitionEditor {
             }
         }
         clicked
+    }
+
+    fn page_for_problem(target: ProblemPage) -> Page {
+        match target {
+            ProblemPage::Zones => Page::Zones,
+            ProblemPage::Boards => Page::Boards,
+            ProblemPage::Scenarios => Page::Scenarios,
+            ProblemPage::CustomDice => Page::CustomDice,
+            ProblemPage::Cards => Page::Cards,
+            ProblemPage::Tokens => Page::Tokens,
+            ProblemPage::CardBacks => Page::CardBacks,
+        }
+    }
+
+    /// The Problems page: each problem with a button to the page that can fix it. Returns the page
+    /// to go to when a button is clicked.
+    fn draw_problems_page(
+        &mut self,
+        frame: &mut Frame,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> Option<ProblemPage> {
+        let palette = frame.palette();
+        let scroll_id = "gde:problems";
+        let offset = frame.begin_scroll(scroll_id, x, y, width, height);
+        let content_width = (width - 2.0 * common::PAD).min(900.0);
+        let content_x = x + common::PAD;
+        let mut row_y = y + common::PAD - offset;
+        frame.text("Problems", content_x, row_y, TextOptions::new().size(18.0).medium());
+        row_y += 28.0;
+        let intro = "Things that will misbehave in play. Each one has a button to the page where it can be fixed.";
+        frame.text(intro, content_x, row_y, TextOptions::new().width(content_width).color(palette.on_surface_variant));
+        row_y += 36.0;
+        let mut go_to = None;
+        if self.problems.is_empty() {
+            frame.icon("check", content_x, row_y, 24.0, palette.primary);
+            frame.text("No problems found.", content_x + 32.0, row_y, TextOptions::new().middle_of(24.0));
+            row_y += 40.0;
+        }
+        let problems = self.problems.clone();
+        for (index, problem) in problems.iter().enumerate() {
+            let button_label = problem.page.label();
+            let button_id = format!("gde:problem:{index}");
+            let button_options = ButtonOptions::variant(ButtonVariant::Outlined).id(&button_id);
+            let button_width = frame.button_width(button_label, &button_options);
+            let text_width = content_width - button_width - 48.0;
+            let text_height = frame.text_height(&problem.message, text_width, 14.0, Weight::Regular);
+            let row_height = text_height.max(36.0) + 20.0;
+            let color =
+                if problem.severity == Severity::Error { palette.error } else { crate::ui::theme::fixed::ORANGE };
+            frame.dot(content_x + 6.0, row_y + row_height / 2.0, 5.0, color);
+            frame.text(&problem.message, content_x + 24.0, row_y + 10.0, TextOptions::new().width(text_width));
+            let button_y = row_y + (row_height - 36.0) / 2.0;
+            if frame.button(
+                button_label,
+                content_x + content_width - button_width,
+                button_y,
+                Some(button_width),
+                Some(36.0),
+                &button_options,
+            ) {
+                go_to = Some(problem.page);
+            }
+            frame.fill_rect(content_x, row_y + row_height - 1.0, content_width, 1.0, 0.0, palette.outline_variant);
+            row_y += row_height;
+        }
+        frame.end_scroll(scroll_id, row_y + common::PAD + offset - y, &crate::ui::widgets::ScrollbarStyle::default());
+        go_to
     }
 
     /// The page for a feature that is switched off: what it is for, and a button to turn it on.
@@ -957,6 +1047,11 @@ impl Screen for GameDefinitionEditor {
                     body_height,
                 ),
                 Page::Cards => self.cards_tab.draw(frame, model, page_x, body_y, page_width, body_height),
+                Page::Problems => {
+                    if let Some(target) = self.draw_problems_page(frame, page_x, body_y, page_width, body_height) {
+                        self.page = Self::page_for_problem(target);
+                    }
+                }
             }
         } else {
             self.draw_feature_off(frame, self.page, page_x, body_y, page_width, body_height);
