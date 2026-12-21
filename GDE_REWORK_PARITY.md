@@ -34,10 +34,10 @@ Split into four rail pages (the contents are unchanged for now; Colors shows its
 - [~] Tag groups: add (no empty/duplicate), rename (cascades to cards), delete, reorder, collapse; tags: add (duplicate error), remove, drag-reorder
 
 ## Boards
-- [~] Add board (image from `_playmats`), reorder, select, delete, replace image, Kind (Player/Shared), Scale (10-200%)
-- [~] Board Preview: reference card, centre marker, zone add (right-click, list picker), drag, drag off board to remove, x button, Set Scale (widget zones, 25-400%), not-fitting and deleted zone warnings, scenario zones on shared boards
-- [~] Copy Zones / Paste Zones (with outcome toasts)
-- [~] Table Preview: players 1-6, zoom/pan (wheel, drag, middle button, fit), add to table, add for player N, place separately, belongs to (give), turn 90 degrees, can be toggled (F12), locked to centre, take off table, dimmed other-seat copies, seat labels, badges, empty-state messages, selection sync with the list
+- [x] Add board (image from `_playmats`), reorder, select, delete (Undo toast), replace image, Kind (Player/Shared), Scale (10-200%) — now in a right-hand inspector; (NEW) duplicate board, search, row menu, 'on table' badge
+- [x] Board Preview (toolbar: Add zone..., Copy Zones, Paste Zones; right-click still works): reference card, centre marker, zone add (right-click, list picker), drag, drag off board to remove, x button, Set Scale (widget zones, 25-400%), not-fitting and deleted zone warnings, scenario zones on shared boards
+- [x] Copy Zones / Paste Zones (with outcome toasts)
+- [x] Table Preview (toolbar: Add to table...; inspector: Put on table, Turn 90, Take off, Can be toggled, Locked to centre; right-click menus unchanged): players 1-6, zoom/pan (wheel, drag, middle button, fit), add to table, add for player N, place separately, belongs to (give), turn 90 degrees, can be toggled (F12), locked to centre, take off table, dimmed other-seat copies, seat labels, badges, empty-state messages, selection sync with the list
 
 ## Zones
 - [x] Add, delete (Undo toast), reorder, select, badges, Card/Widget kind; (NEW) duplicate, search, row menu, draggable divider

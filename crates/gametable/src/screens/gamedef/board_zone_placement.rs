@@ -203,6 +203,27 @@ pub(super) fn placed_zone_label(name: &str, scale: f64) -> String {
 
 pub const ADD_ZONE_DIALOG: &str = "gb:zones:add";
 
+/// The picker listing the zones that fit the board and aren't on it yet.
+fn add_zone_picker(model: &EditorModel, board_index: usize) -> ListPickerDialog {
+    let entries: Vec<PickerEntry> = unplaced_zones(model, board_index)
+        .into_iter()
+        .map(|candidate| {
+            let entry = PickerEntry::new(candidate.zone.id.clone(), candidate.zone.name.clone());
+            entry.detail(zone_description(&candidate))
+        })
+        .collect();
+    let empty = match model.game.game_boards.get(board_index).map(|board| board.kind) {
+        Some(BoardKind::Shared) => "Add shared zones or scenario zones to place them on a shared board.",
+        _ => "Add player zones (not shared) on the Zones page to place them here.",
+    };
+    ListPickerDialog::new(ADD_ZONE_DIALOG, "Add Zone", empty, entries)
+}
+
+/// Whether the board has any zone left that could be placed on it.
+pub fn has_unplaced_zones(model: &EditorModel, board_index: usize) -> bool {
+    !unplaced_zones(model, board_index).is_empty()
+}
+
 impl ZonePlacementEditor {
     /// The Board Preview was right-clicked at `(screen_x, screen_y)`: offers "Add Zone...", which
     /// places the picked zone there when that is on the board (in the board's middle otherwise).
@@ -226,6 +247,13 @@ impl ZonePlacementEditor {
         self.menu = Some(ContextMenu::new("gb:zones:menu", screen_x, screen_y, items));
     }
 
+    /// Opens the "Add Zone" picker (the toolbar's button); the picked zone goes in the board's
+    /// middle.
+    pub fn open_add_zone_picker(&mut self, model: &EditorModel, board_index: usize) {
+        self.add_at = (0.5, 0.5);
+        self.picker = Some(add_zone_picker(model, board_index));
+    }
+
     /// Shows the open menu and zone picker, and places a picked zone.
     pub fn show_menu_and_picker(&mut self, frame: &mut Frame, model: &mut EditorModel, board_index: usize) {
         if let Some(menu) = &mut self.menu {
@@ -234,20 +262,7 @@ impl ZonePlacementEditor {
                 MenuResponse::Closed => self.menu = None,
                 MenuResponse::Selected(ZoneMenuAction::AddZone) => {
                     self.menu = None;
-                    let entries: Vec<PickerEntry> = unplaced_zones(model, board_index)
-                        .into_iter()
-                        .map(|candidate| {
-                            let entry = PickerEntry::new(candidate.zone.id.clone(), candidate.zone.name.clone());
-                            entry.detail(zone_description(&candidate))
-                        })
-                        .collect();
-                    let empty = match model.game.game_boards.get(board_index).map(|board| board.kind) {
-                        Some(BoardKind::Shared) => {
-                            "Add shared zones or scenario zones to place them on a shared board."
-                        }
-                        _ => "Add player zones (not shared) on the Zones tab to place them here.",
-                    };
-                    self.picker = Some(ListPickerDialog::new(ADD_ZONE_DIALOG, "Add Zone", empty, entries));
+                    self.picker = Some(add_zone_picker(model, board_index));
                 }
                 MenuResponse::Selected(ZoneMenuAction::SetScale(zone_id)) => {
                     self.menu = None;
