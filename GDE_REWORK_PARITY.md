@@ -60,7 +60,7 @@ Split into four rail pages (the contents are unchanged for now; Colors shows its
 - [~] Suggest Extra Data (field or new field, reader, instructions, field-area picker, review, apply)
 
 ## Tokens
-- [~] Add, Auto Add Tokens (folder-to-type rule), reorder, select, delete, name with `Name|Type`, image chooser (game tokens or folder, Add Image)
+- [x] Add, Auto Add Tokens (folder-to-type rule), reorder, select, delete (toast says Ctrl+Z undoes it), name and type as two fields (saved as `Name|Type`), image chooser (game tokens or folder, Add Image); (NEW) search, duplicate, row menu, draggable divider
 
 ## Custom Dice
 - [~] Glyphs: add (next free letter), id validation (5 chars, no leading digit/+/-/^, unique), name, colorable, image, reorder, delete

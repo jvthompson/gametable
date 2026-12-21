@@ -13,6 +13,7 @@ pub mod color_picker;
 pub mod components;
 pub mod filter_menu;
 pub mod markdown;
+pub mod master_detail;
 pub mod nav_rail;
 pub mod panel;
 pub mod save_name_dialog;
