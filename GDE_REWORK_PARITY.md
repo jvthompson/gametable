@@ -68,10 +68,10 @@ Split into four rail pages (the contents are unchanged for now; Colors shows its
 - [~] Card dice section on the Cards form (search, counts 1-4, missing die)
 
 ## Scenarios
-- [~] Add, duplicate (new ids, remapped zone placements), reorder, delete, name, guide (choose pdf/md into `_scenarios`, clear)
-- [~] Zones view: add, delete, reorder, all card and widget zone fields, loads built deck
-- [~] Deck Builder: slots per deck type, player/scenario card filter, filters and search, owned-quantity limit and toast, count badges, click to add / remove
-- [~] Card Placement: players, zoom/pan, add card (library, drag to place), add token, add zone, drag, Ctrl+drag clone, Flip, Size (presets, Set Scale), Delete, Q/E rotate (Ctrl = 45 degrees), F flip, Delete/Backspace, Space preview
+- [x] Add, duplicate (row menu; new ids, remapped zone placements), reorder, delete (Undo toast), name, guide (choose pdf/md into `_scenarios`, clear) — header is one row now
+- [~] Zones view (still the old layout inside the Scenarios page): add, delete, reorder, all card and widget zone fields, loads built deck
+- [~] Deck Builder (unchanged): slots per deck type, player/scenario card filter, filters and search, owned-quantity limit and toast, count badges, click to add / remove
+- [x] Card Placement (toolbar gets a visible Add... button with the same menu as right-click; no inspector yet): players, zoom/pan, add card (library, drag to place), add token, add zone, drag, Ctrl+drag clone, Flip, Size (presets, Set Scale), Delete, Q/E rotate (Ctrl = 45 degrees), F flip, Delete/Backspace, Space preview
 
 ## Dialogs and helpers
 - [~] List picker, widget scale dialog, token chooser, file picker, colour picker with game colours, Duplicate IDs, Merge Images

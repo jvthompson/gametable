@@ -1168,6 +1168,26 @@ impl ScenarioTab {
     // -----------------------------------------------------------------------
 
     /// A token placement's size on the table (`V.widgetInstanceSize` for an image token).
+    /// The menu that adds a card, a token or one of the scenario's zones that is not yet on the
+    /// table (the toolbar's Add button and a right-click on the canvas).
+    fn placement_add_items(scenario: &Scenario) -> Vec<MenuItem<AddToCanvas>> {
+        let zones_off_the_table: Vec<MenuItem<AddToCanvas>> = scenario
+            .zones
+            .iter()
+            .filter(|zone| scenario.zone_placement_for(&zone.id).is_none())
+            .map(|zone| MenuItem::new(zone.name.clone(), AddToCanvas::Zone(zone.id.clone())))
+            .collect();
+        let mut items =
+            vec![MenuItem::new("Add Card...", AddToCanvas::Card), MenuItem::new("Add Token...", AddToCanvas::Token)];
+        if zones_off_the_table.is_empty() {
+            let label = if scenario.zones.is_empty() { "Add Zone (none yet)" } else { "Add Zone (all placed)" };
+            items.push(MenuItem::new(label, AddToCanvas::Card).disabled(true));
+        } else {
+            items.push(MenuItem::submenu("Add Zone", zones_off_the_table));
+        }
+        items
+    }
+
     fn token_size(frame: &mut Frame, folder: &str, placement: &ScenarioTokenPlacement) -> f32 {
         match placement.size_override {
             Some(WidgetSizeOverride::Multiplier(size)) => size as f32,
@@ -1459,14 +1479,27 @@ impl ScenarioTab {
         let flip_width = frame.button_width("Flip", &flip_options);
         let size_width = frame.button_width("Size", &size_options);
         let delete_width = frame.button_width("Delete", &delete_options);
+        let add_options = ButtonOptions::variant(ButtonVariant::Tonal)
+            .icon("add")
+            .id("scen:place:add")
+            .tooltip("Add a card, a token or a zone to the table (or right-click the table)");
+        let add_width = frame.button_width("Add...", &add_options);
+        if frame.button("Add...", x + 12.0, y, Some(add_width), Some(toolbar_height), &add_options) {
+            // Added in the middle of the table.
+            self.placement_click = (0.5, 0.5);
+            let items = ScenarioTab::placement_add_items(&model.game.scenarios[index]);
+            self.placement_menu = Some(ContextMenu::new("scen:place:menu", x + 12.0, y + toolbar_height + 4.0, items));
+        }
+        let hint_x = x + 12.0 + add_width + 12.0;
         let options = TextOptions::new()
             .middle_of(toolbar_height)
             .size(12.0)
             .color(palette.on_surface_variant)
-            .width(width - 24.0 - flip_width - size_width - delete_width - 24.0);
+            .width((width - (hint_x - x) - flip_width - size_width - delete_width - 36.0).max(0.0))
+            .ellipsis();
         frame.text(
-            "Right-click to add a card, token or scenario zone. Drag to move (Ctrl+drag to clone); Q/E rotates (Ctrl for 45°).",
-            x + 12.0,
+            "Drag to move (Ctrl+drag to clone); Q/E rotates (Ctrl for 45°); right-click the table for the same menu.",
+            hint_x,
             y,
             options,
         );
@@ -1595,23 +1628,7 @@ impl ScenarioTab {
             let (mouse_x, mouse_y) = frame.ui.mouse();
             self.placement_click =
                 reachable_table_fraction((mouse_x, mouse_y), (canvas_x, canvas_y), scale, (0.0, 0.0));
-            let scenario = &model.game.scenarios[index];
-            let zones_off_the_table: Vec<MenuItem<AddToCanvas>> = scenario
-                .zones
-                .iter()
-                .filter(|zone| scenario.zone_placement_for(&zone.id).is_none())
-                .map(|zone| MenuItem::new(zone.name.clone(), AddToCanvas::Zone(zone.id.clone())))
-                .collect();
-            let mut items = vec![
-                MenuItem::new("Add Card...", AddToCanvas::Card),
-                MenuItem::new("Add Token...", AddToCanvas::Token),
-            ];
-            if zones_off_the_table.is_empty() {
-                let label = if scenario.zones.is_empty() { "Add Zone (none yet)" } else { "Add Zone (all placed)" };
-                items.push(MenuItem::new(label, AddToCanvas::Card).disabled(true));
-            } else {
-                items.push(MenuItem::submenu("Add Zone", zones_off_the_table));
-            }
+            let items = ScenarioTab::placement_add_items(&model.game.scenarios[index]);
             self.placement_menu = Some(ContextMenu::new("scen:place:menu", mouse_x, mouse_y, items));
         }
 
