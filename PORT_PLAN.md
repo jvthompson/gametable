@@ -877,6 +877,21 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   token (they ignore its image). Tests: `gametable-core/tests/card_tokens.rs`, `tests/table_card_tokens.rs`. Not
   yet tried by hand in the app.
 
+### GDE rework (branch `gde_rework`, started 2026-12-21)
+Overhaul of the Game Definition Editor's layout and chrome; no data-model or file-format changes. Plan:
+`C:\Users\jvtho\.claude\plans\nifty-doodling-candy.md`; clickable design mockup (private artifact):
+https://claude.ai/artifact/Y3MwjC3ydjAJkjpxB4xeHB; feature checklist: `GDE_REWORK_PARITY.md`. Work stays on the branch until the user
+says to merge it. Decisions: left rail (collapsible to icons), Undo/Redo for everything in `gamedef.json`, confirmations only for
+actions that change files on disk (they cannot be undone), plus the extras in the plan (Problems page, safe renames, Ctrl+K,
+progress tray, remembered UI state, autosave recovery, and so on).
+- [x] Shell: header (unsaved dot, Undo, Redo, File menu, Save), grouped navigation rail (`ui/nav_rail.rs`), page enum replacing the
+      tab bar, optional pages shown dimmed with a "Turn on" prompt, Ctrl+S / Ctrl+Z / Ctrl+Y, `UndoHistory`
+      (`screens/gamedef/history.rs`)
+- [ ] General split into Overview / Colors / Card Backs / Tags
+- [ ] Shared list/detail primitives, then Zones, Sets, Tokens, Dice
+- [ ] Boards, Cards, Scenarios
+- [ ] Problems, safe renames, keyboard layer, remembered UI state, progress tray, autosave, Save to Zip finish, text-measuring layout
+
 ## Quirks log (original behaviours to preserve or consciously handle)
 
 - GameTable saves a game's boards as `gameBoards` (each with its `kind`), not the original's `playmatType` +
@@ -1578,3 +1593,9 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-06: **Release `v0.5.0+61`** (Game Boards editor Copy Zones / Paste Zones): all CI jobs passed; windows
   22.7 MB, linux 24.2 MB, macos 38.6 MB. No server deploy: nothing in `gametable-core` or `gametable-server`
   changed.
+- 2026-12-21: Branch `gde_rework` started for the Game Definition Editor overhaul (see "GDE rework" under "Beyond the port"). First
+  step, the shell: the tab bar and six icon buttons give way to a header (game name, unsaved dot, Undo, Redo, File menu, Save) and a
+  collapsible left rail (`Frame::nav_rail`); the Tools menu moved into File; Ctrl+S saves and Ctrl+Z / Ctrl+Y undo and redo
+  (whole-game snapshots taken when an edit settles, `UndoHistory`, capped at 100 steps; Convert to WebP clears the history). Pages
+  for features that are off (Tokens, Custom Dice, Scenarios) stay in the rail with an Off tag and a "Turn on" prompt. Checked by
+  screenshot on the Arkham Horror game, tests pass.

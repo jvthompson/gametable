@@ -17,6 +17,7 @@ pub mod custom_dice_tab;
 pub mod dialogs;
 pub mod extra_data_suggestion_dialogs;
 pub mod game_board_tab;
+pub mod history;
 pub mod list_picker_dialog;
 pub mod save_to_zip_dialog;
 pub mod scenario_tab;
@@ -48,12 +49,14 @@ use crate::data::paths::set_games_folder;
 use crate::screens::file_picker::{FileFilter, FilePicker, FilePickerResponse, PickerMode};
 use crate::screens::game_picker::{GameTile, MoveLibraryPrompt, MovePromptResponse};
 use crate::screens::rulebook_viewer::RulebookViewer;
-use crate::ui::components::{EDITOR_TOOLBAR_HEIGHT, TAB_BAR_HEIGHT, ToolbarAction};
+use crate::ui::components::EDITOR_TOOLBAR_HEIGHT;
 use crate::ui::draw::TextOptions;
+use crate::ui::nav_rail::{RailBadge, RailEntry, RailGroup, rail_width};
 use crate::ui::overlays::{
     ConfirmResponse, ContextMenu, DialogAction, DialogResponse, DialogSpec, MenuItem, MenuResponse,
 };
 use crate::ui::text_field::{TextFieldOptions, text_field_height};
+use crate::ui::theme::{Weight, with_alpha};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions};
 
 use self::card_view_tab::CardViewTab;
@@ -62,6 +65,7 @@ use self::convert_to_webp_dialog::apply_webp_conversion;
 use self::custom_dice_tab::CustomDiceTab;
 use self::dialogs::ToolDialog;
 use self::game_board_tab::GameBoardTab;
+use self::history::UndoHistory;
 use self::save_to_zip_dialog::SaveToZipFlow;
 use self::scenario_tab::ScenarioTab;
 use self::sets_tab::SetsTab;
@@ -188,7 +192,60 @@ fn show_open_picker(frame: &mut Frame, picker: &mut Option<FilePicker>) -> Optio
 // Editor
 // ---------------------------------------------------------------------------
 
-const TAB_LABELS: [&str; 5] = ["General", "Game Boards", "Zones", "Sets", "Cards"];
+/// A page of the editor, chosen from the navigation rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    General,
+    Boards,
+    Zones,
+    Sets,
+    Cards,
+    Tokens,
+    CustomDice,
+    Scenarios,
+}
+
+impl Page {
+    /// The rail's id for the page.
+    fn id(self) -> &'static str {
+        match self {
+            Page::General => "general",
+            Page::Boards => "boards",
+            Page::Zones => "zones",
+            Page::Sets => "sets",
+            Page::Cards => "cards",
+            Page::Tokens => "tokens",
+            Page::CustomDice => "dice",
+            Page::Scenarios => "scenarios",
+        }
+    }
+
+    fn from_id(id: &str) -> Option<Page> {
+        [
+            Page::General,
+            Page::Boards,
+            Page::Zones,
+            Page::Sets,
+            Page::Cards,
+            Page::Tokens,
+            Page::CustomDice,
+            Page::Scenarios,
+        ]
+        .into_iter()
+        .find(|page| page.id() == id)
+    }
+
+    /// The page named by a development hook step (`GAMETABLE_GAMEDEF_TAB`): the rail id, the
+    /// old tab label, or the old playmats name.
+    fn from_hook_name(name: &str) -> Option<Page> {
+        let lowered = name.to_ascii_lowercase();
+        match lowered.as_str() {
+            "game boards" | "playmats" => Some(Page::Boards),
+            "custom dice" => Some(Page::CustomDice),
+            other => Page::from_id(other),
+        }
+    }
+}
 
 /// What the user was doing when the unsaved-changes prompt appeared; carried out on "Discard".
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -205,10 +262,36 @@ enum Tool {
     MergeImages,
 }
 
+/// An entry of the header's File menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FileAction {
+    New,
+    Open,
+    Save,
+    SaveToZip,
+    Rulebook,
+    Tool(Tool),
+}
+
+/// What the header reports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum HeaderAction {
+    Save,
+    Undo,
+    Redo,
+    OpenFileMenu { button_x: f32, button_bottom: f32 },
+}
+
+/// The window width below which the rail starts collapsed to icons.
+const RAIL_AUTO_COLLAPSE_WIDTH: f32 = 1100.0;
+
 pub struct GameDefinitionEditor {
     model: EditorModel,
-    /// 0-based; past the fixed tabs it counts the optional tabs that are on.
-    tab: usize,
+    page: Page,
+    /// The user's choice for the rail; `None` follows the window width.
+    rail_collapsed: Option<bool>,
+    /// Steps for Undo and Redo, over everything saved in `gamedef.json`.
+    history: UndoHistory<GameDefinition>,
     settings_tab: SettingsTab,
     game_board_tab: GameBoardTab,
     zones_tab: ZonesTab,
@@ -220,7 +303,7 @@ pub struct GameDefinitionEditor {
     rulebook: RulebookViewer,
     new_game: Option<NewGameDialog>,
     open_picker: Option<FilePicker>,
-    tools_menu: Option<ContextMenu<Tool>>,
+    file_menu: Option<ContextMenu<FileAction>>,
     tool_dialog: Option<ToolDialog>,
     /// "Cards Without a Set" warning text while it is shown.
     save_warning: Option<String>,
@@ -244,8 +327,10 @@ impl GameDefinitionEditor {
             rulebook: RulebookViewer::new(&game),
             cards_tab: CardViewTab::new(&game),
             saved_game: game.clone(),
+            history: UndoHistory::new(game.clone()),
             model: EditorModel { folder_path, game, card_keys },
-            tab: 0,
+            page: Page::General,
+            rail_collapsed: None,
             settings_tab: SettingsTab::default(),
             game_board_tab: GameBoardTab::new(),
             zones_tab: ZonesTab::default(),
@@ -255,7 +340,7 @@ impl GameDefinitionEditor {
             scenario_tab: None,
             new_game: None,
             open_picker: None,
-            tools_menu: None,
+            file_menu: None,
             tool_dialog: None,
             save_warning: None,
             pending_leave: None,
@@ -319,9 +404,8 @@ impl GameDefinitionEditor {
     /// switches the Game Boards tab to its Table Preview.
     pub fn apply_development_setup(&mut self, steps: &str) {
         for step in steps.split(',').map(str::trim) {
-            let label = if matches!(step, "boards" | "playmats") { "Game Boards" } else { step };
-            if let Some(position) = self.tab_labels().iter().position(|tab| tab.eq_ignore_ascii_case(label)) {
-                self.tab = position;
+            if let Some(page) = Page::from_hook_name(step) {
+                self.page = page;
             }
             match step {
                 "select" => {
@@ -354,32 +438,53 @@ impl GameDefinitionEditor {
 
     /// `Editor:load`: switches to another game (keeping the tab).
     fn load(&mut self, game: GameDefinition) {
-        let tab = self.tab;
-        *self = GameDefinitionEditor { tab, ..GameDefinitionEditor::new(game) };
+        let (page, rail_collapsed) = (self.page, self.rail_collapsed);
+        *self = GameDefinitionEditor { page, rail_collapsed, ..GameDefinitionEditor::new(game) };
     }
 
-    /// `Editor:tabLabels()`: optional tabs only while the game opts into them.
-    fn tab_labels(&self) -> Vec<&'static str> {
-        let mut labels = TAB_LABELS.to_vec();
-        if self.model.game.uses_tokens {
-            labels.push("Tokens");
+    /// Whether the game has switched on the feature behind an optional page. Pages for features
+    /// that are off stay in the rail (dimmed) so they can be found and turned on.
+    fn page_is_on(&self, page: Page) -> bool {
+        match page {
+            Page::Tokens => self.model.game.uses_tokens,
+            Page::CustomDice => self.model.game.uses_custom_dice,
+            Page::Scenarios => self.model.game.has_scenarios,
+            _ => true,
         }
-        if self.model.game.uses_custom_dice {
-            labels.push("Custom Dice");
-        }
-        if self.model.game.has_scenarios {
-            labels.push("Scenarios");
-        }
-        labels
     }
 
-    /// Which tab is showing; an optional tab that was turned off falls back to Cards.
-    fn active_tab_name(&mut self) -> &'static str {
-        let labels = self.tab_labels();
-        if self.tab >= labels.len() {
-            self.tab = TAB_LABELS.len() - 1;
-        }
-        labels[self.tab]
+    /// The rail's groups, each page with its item count where it has one.
+    fn rail_groups(&self) -> Vec<RailGroup<'static>> {
+        let game = &self.model.game;
+        let entry = |page: Page, icon: &'static str, label: &'static str, count: Option<usize>| {
+            let badge = if !self.page_is_on(page) { Some(RailBadge::Text("Off")) } else { count.map(RailBadge::Count) };
+            RailEntry { id: page.id(), icon, label, badge, dimmed: !self.page_is_on(page) }
+        };
+        vec![
+            RailGroup { title: "Game", entries: vec![entry(Page::General, "settings", "General", None)] },
+            RailGroup {
+                title: "Table",
+                entries: vec![
+                    entry(Page::Boards, "dashboard", "Boards", Some(game.game_boards.len())),
+                    entry(Page::Zones, "widgets", "Zones", Some(game.zones.len())),
+                ],
+            },
+            RailGroup {
+                title: "Cards",
+                entries: vec![
+                    entry(Page::Sets, "library_books", "Sets", Some(game.sets.len())),
+                    entry(Page::Cards, "style", "Cards", Some(game.cards().len())),
+                ],
+            },
+            RailGroup {
+                title: "Extras",
+                entries: vec![
+                    entry(Page::Tokens, "toll", "Tokens", Some(game.tokens.len())),
+                    entry(Page::CustomDice, "casino", "Custom Dice", Some(game.custom_dice.len())),
+                    entry(Page::Scenarios, "map", "Scenarios", Some(game.scenarios.len())),
+                ],
+            },
+        ]
     }
 
     /// `Editor:save()`: warns first when cards without a set would be dropped.
@@ -409,6 +514,8 @@ impl GameDefinitionEditor {
         for original in &converted.originals {
             frame.images.invalidate(original);
         }
+        // The files were rewritten and the game saved, so earlier steps no longer match the disk.
+        self.history.reset(self.model.game.clone());
         self.cards_tab.finish_webp_conversion(converted, applied);
     }
 
@@ -448,6 +555,188 @@ impl GameDefinitionEditor {
         self.rulebook.toggle(frame);
     }
 
+    fn carry_out_file_action(&mut self, frame: &mut Frame, action: FileAction) {
+        match action {
+            FileAction::New => self.leave_or_confirm(frame, LeaveAction::NewGame),
+            FileAction::Open => self.leave_or_confirm(frame, LeaveAction::OpenExisting),
+            FileAction::Save => self.save(frame),
+            FileAction::SaveToZip => self.save_to_zip(frame),
+            FileAction::Rulebook => self.toggle_rulebook(frame),
+            FileAction::Tool(Tool::DuplicateIds) => {
+                self.tool_dialog = ToolDialog::duplicate_ids(frame, &self.model.game);
+            }
+            FileAction::Tool(Tool::MergeImages) => {
+                self.tool_dialog = ToolDialog::merge_images(frame, &self.model.game);
+            }
+        }
+    }
+
+    /// The File menu, opened under the header's File button at `button_x`.
+    fn open_file_menu(&mut self, button_x: f32, button_bottom: f32) {
+        let busy = self.sets_tab.busy;
+        let can_save_to_zip = !busy && self.save_to_zip.is_none() && !self.model.folder_path.is_empty();
+        let items = vec![
+            MenuItem::new("New Game Definition...", FileAction::New).icon("note_add").disabled(busy),
+            MenuItem::new("Open Existing...", FileAction::Open).icon("folder_open").disabled(busy),
+            MenuItem::divider(),
+            MenuItem::new("Save    Ctrl+S", FileAction::Save).icon("save").disabled(busy),
+            MenuItem::new("Save to Zip (a .gamedef file)", FileAction::SaveToZip)
+                .icon("folder_zip")
+                .disabled(!can_save_to_zip),
+            MenuItem::new("Rulebook    Ctrl+R", FileAction::Rulebook).icon("menu_book").disabled(busy),
+            MenuItem::divider(),
+            MenuItem::new("Check for Duplicate Card IDs...", FileAction::Tool(Tool::DuplicateIds))
+                .icon("copy_all")
+                .disabled(busy),
+            MenuItem::new("Merge Duplicate Card Images...", FileAction::Tool(Tool::MergeImages))
+                .icon("merge_type")
+                .disabled(busy),
+        ];
+        let menu_width = 300.0;
+        let mut menu = ContextMenu::new("gde:filemenu", button_x - menu_width + 80.0, button_bottom + 4.0, items);
+        menu.width = Some(menu_width);
+        self.file_menu = Some(menu);
+    }
+
+    /// Steps back one change, carrying the editor's view of the game along with it.
+    fn undo(&mut self, frame: &mut Frame) {
+        if let Some(previous) = self.history.undo(&self.model.game) {
+            self.model.game = previous;
+            self.model.card_keys.sync(self.model.game.cards().len());
+            frame.ui.blur();
+        }
+    }
+
+    fn redo(&mut self, frame: &mut Frame) {
+        if let Some(next) = self.history.redo() {
+            self.model.game = next;
+            self.model.card_keys.sync(self.model.game.cards().len());
+            frame.ui.blur();
+        }
+    }
+
+    /// Records the game as an Undo step once the user has finished an edit: no text field is
+    /// being typed in and no mouse button is held, so a title typed or a slider dragged is one
+    /// step.
+    fn commit_finished_edit(&mut self, frame: &mut Frame) {
+        let in_the_middle_of_an_edit = frame.ui.focus.is_some() || frame.ui.active.is_some() || frame.ui.mouse_down(1);
+        if !in_the_middle_of_an_edit {
+            self.history.commit(&self.model.game, "Edit");
+        }
+    }
+
+    /// The header: the game's name with an unsaved-changes dot, Undo, Redo, File and Save.
+    /// Returns what was clicked.
+    fn draw_header(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32) -> Option<HeaderAction> {
+        let palette = frame.palette();
+        let busy = self.sets_tab.busy;
+        let height = EDITOR_TOOLBAR_HEIGHT;
+        frame.fill_rect(x, y, width, height, 0.0, palette.surface);
+        frame.fill_rect(x, y + height, width, 1.0, 0.0, with_alpha(palette.shadow, 0.12));
+        let mut clicked = None;
+        let button_y = y + (height - 40.0) / 2.0;
+
+        // Right to left: Save, File, Redo, Undo.
+        let mut right = x + width - 12.0;
+        let save_options = ButtonOptions::default().icon("save").id("gde:save").disabled(busy);
+        let save_width = frame.button_width("Save", &save_options);
+        right -= save_width;
+        if frame.button("Save", right, button_y, Some(save_width), None, &save_options) {
+            clicked = Some(HeaderAction::Save);
+        }
+        let file_options = ButtonOptions::text().id("gde:file").icon("more_horiz");
+        let file_width = frame.button_width("File", &file_options);
+        right -= 8.0 + file_width;
+        if frame.button("File", right, button_y, Some(file_width), None, &file_options) {
+            clicked = Some(HeaderAction::OpenFileMenu { button_x: right, button_bottom: button_y + 40.0 });
+        }
+        let redo_tooltip = match self.history.redo_description() {
+            Some(description) => format!("Redo: {description} (Ctrl+Y)"),
+            None => "Redo (Ctrl+Y)".to_string(),
+        };
+        let undo_tooltip = match self.history.undo_description() {
+            Some(description) => format!("Undo: {description} (Ctrl+Z)"),
+            None => "Undo (Ctrl+Z)".to_string(),
+        };
+        right -= 8.0 + 40.0;
+        let redo_options = IconButtonOptions::tooltip(&redo_tooltip).id("gde:redo").disabled(!self.history.can_redo());
+        if frame.icon_button("redo", right, button_y, &redo_options) {
+            clicked = Some(HeaderAction::Redo);
+        }
+        right -= 40.0;
+        let undo_options = IconButtonOptions::tooltip(&undo_tooltip).id("gde:undo").disabled(!self.history.can_undo());
+        if frame.icon_button("undo", right, button_y, &undo_options) {
+            clicked = Some(HeaderAction::Undo);
+        }
+
+        // The title, the unsaved dot, and how edits reach a packaged game.
+        let name = &self.model.game.name;
+        let title = if name.is_empty() { "Game Definition Editor" } else { name.as_str() };
+        let title_x = x + 16.0;
+        let available = (right - 16.0 - title_x).max(0.0);
+        let title_width = frame.text_width(title, 16.0, Weight::Medium).min(available * 0.6);
+        let title_options = TextOptions::new().size(16.0).medium().middle_of(height).width(title_width).ellipsis();
+        frame.text(title, title_x, y, title_options);
+        let mut next_x = title_x + title_width + 10.0;
+        if self.has_unsaved_changes() {
+            frame.dot(next_x + 4.0, y + height / 2.0, 4.0, palette.primary);
+            next_x += 18.0;
+        }
+        if !self.model.folder_path.is_empty() {
+            let package_path = game_package_path(&self.model.folder_path);
+            if std::path::Path::new(&package_path).is_file() {
+                let note = format!("Plays from {}. Save to Zip to update it.", base_name(&package_path));
+                let options = TextOptions::new()
+                    .size(12.0)
+                    .color(palette.on_surface_variant)
+                    .middle_of(height)
+                    .width((right - 16.0 - next_x).max(0.0))
+                    .ellipsis();
+                frame.text(&note, next_x, y, options);
+            }
+        }
+        clicked
+    }
+
+    /// The page for a feature that is switched off: what it is for, and a button to turn it on.
+    fn draw_feature_off(&mut self, frame: &mut Frame, page: Page, x: f32, y: f32, width: f32, height: f32) {
+        let palette = frame.palette();
+        let (title, description, button_label) = match page {
+            Page::Tokens => (
+                "Tokens are off for this game",
+                "Tokens are images players draw from token bags and place on the table.",
+                "Turn on Tokens",
+            ),
+            Page::CustomDice => (
+                "Custom dice are off for this game",
+                "Custom dice have faces made of your own glyphs, and can be added to cards.",
+                "Turn on Custom Dice",
+            ),
+            _ => (
+                "Scenarios are off for this game",
+                "Scenarios are ready-made table setups with their own zones, cards and tokens.",
+                "Turn on Scenarios",
+            ),
+        };
+        let (column_x, column_width) = common::column(x, width);
+        let mut row_y = y + (height / 3.0).floor();
+        frame.text(title, column_x, row_y, TextOptions::new().size(20.0).medium().width(column_width).centered());
+        row_y += 36.0;
+        let description_options =
+            TextOptions::new().width(column_width).centered().color(palette.on_surface_variant);
+        frame.text(description, column_x, row_y, description_options);
+        row_y += frame.text_height(description, column_width, 14.0, Weight::Regular) + 20.0;
+        let options = ButtonOptions::default().id("gde:turnon");
+        let button_width = frame.button_width(button_label, &options);
+        if frame.button(button_label, column_x + (column_width - button_width) / 2.0, row_y, Some(button_width), None, &options) {
+            match page {
+                Page::Tokens => self.model.game.uses_tokens = true,
+                Page::CustomDice => self.model.game.uses_custom_dice = true,
+                _ => self.model.game.has_scenarios = true,
+            }
+        }
+    }
+
     fn draw_dialogs(&mut self, frame: &mut Frame) {
         if let Some(dialog) = &mut self.new_game {
             match dialog.show(frame) {
@@ -462,16 +751,13 @@ impl GameDefinitionEditor {
         if let Some(game) = show_open_picker(frame, &mut self.open_picker) {
             self.load(game);
         }
-        if let Some(menu) = &mut self.tools_menu {
+        if let Some(menu) = &mut self.file_menu {
             match menu.show(frame) {
                 MenuResponse::Open => {}
-                MenuResponse::Closed => self.tools_menu = None,
-                MenuResponse::Selected(tool) => {
-                    self.tools_menu = None;
-                    self.tool_dialog = match tool {
-                        Tool::DuplicateIds => ToolDialog::duplicate_ids(frame, &self.model.game),
-                        Tool::MergeImages => ToolDialog::merge_images(frame, &self.model.game),
-                    };
+                MenuResponse::Closed => self.file_menu = None,
+                MenuResponse::Selected(action) => {
+                    self.file_menu = None;
+                    self.carry_out_file_action(frame, action);
                 }
             }
         }
@@ -545,11 +831,34 @@ impl Screen for GameDefinitionEditor {
             self.toggle_rulebook(frame);
             return;
         }
-        match self.active_tab_name() {
-            "Cards" => {
+        if frame.keyboard.ctrl() {
+            match key {
+                "s" => {
+                    if !is_repeat {
+                        self.save(frame);
+                    }
+                    return;
+                }
+                "z" if frame.keyboard.shift() => {
+                    self.redo(frame);
+                    return;
+                }
+                "z" => {
+                    self.undo(frame);
+                    return;
+                }
+                "y" => {
+                    self.redo(frame);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match self.page {
+            Page::Cards => {
                 self.cards_tab.key_pressed(frame, &self.model, key);
             }
-            "Scenarios" => {
+            Page::Scenarios => {
                 if let Some(tab) = &mut self.scenario_tab {
                     tab.key_pressed(frame, &mut self.model, key);
                 }
@@ -560,67 +869,63 @@ impl Screen for GameDefinitionEditor {
 
     fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         self.model.card_keys.sync(self.model.game.cards().len());
-        let busy = self.sets_tab.busy;
-        let can_save_to_zip = !busy && self.save_to_zip.is_none() && !self.model.folder_path.is_empty();
-        let name = &self.model.game.name;
-        let mut title = if name.is_empty() { "Game Definition Editor".to_string() } else { name.clone() };
-        // A package beside the folder is what the game plays from, so say how edits reach it.
-        if !self.model.folder_path.is_empty() {
-            let package_path = game_package_path(&self.model.folder_path);
-            if std::path::Path::new(&package_path).is_file() {
-                title.push_str(&format!(
-                    "  \u{2014}  plays from {}; Save to Zip to update it",
-                    base_name(&package_path)
-                ));
-            }
+        let header_action = self.draw_header(frame, x, y, width);
+        let body_y = y + EDITOR_TOOLBAR_HEIGHT + 1.0;
+        let body_height = y + height - body_y;
+
+        // The rail follows the window width until the user chooses.
+        let collapsed = self.rail_collapsed.unwrap_or(width < RAIL_AUTO_COLLAPSE_WIDTH);
+        let groups = self.rail_groups();
+        let rail = frame.nav_rail("gde:rail", x, body_y, body_height, &groups, self.page.id(), collapsed);
+        if rail.toggled {
+            self.rail_collapsed = Some(!collapsed);
         }
-        let actions = [
-            ToolbarAction { icon: "note_add", tooltip: "New Game Definition...", id: Some("gde:new"), disabled: busy },
-            ToolbarAction { icon: "folder_open", tooltip: "Open Existing...", id: Some("gde:open"), disabled: busy },
-            ToolbarAction { icon: "menu_book", tooltip: "Rulebook (Ctrl+R)", id: Some("gde:rulebook"), disabled: busy },
-            ToolbarAction { icon: "build", tooltip: "Tools", id: Some("gde:tools"), disabled: busy },
-            ToolbarAction {
-                icon: "folder_zip",
-                tooltip: "Save to Zip (a .gamedef file in the game library)",
-                id: Some("gde:savetozip"),
-                disabled: !can_save_to_zip,
-            },
-            ToolbarAction { icon: "save", tooltip: "Save", id: Some("gde:save"), disabled: busy },
-        ];
-        let clicked = frame.editor_toolbar(x, y, width, &title, &actions);
-        let tab_y = y + EDITOR_TOOLBAR_HEIGHT + 1.0;
-        let labels = self.tab_labels();
-        self.active_tab_name();
-        let new_tab = frame.tab_bar("gde:tabs", x, tab_y, width, &labels, self.tab);
-        if new_tab != self.tab {
-            self.tab = new_tab;
+        if let Some(id) = rail.clicked
+            && let Some(page) = Page::from_id(&id)
+            && page != self.page
+        {
+            self.page = page;
             frame.ui.blur();
         }
-        let body_y = tab_y + TAB_BAR_HEIGHT;
-        let body_height = y + height - body_y;
-        frame.ui.push_clip(x, body_y, width, body_height);
-        let active = self.active_tab_name();
-        let model = &mut self.model;
-        match active {
-            "General" => self.settings_tab.draw(frame, model, x, body_y, width, body_height),
-            "Game Boards" => self.game_board_tab.draw(frame, model, x, body_y, width, body_height),
-            "Zones" => self.zones_tab.draw(frame, model, x, body_y, width, body_height),
-            "Sets" => self.sets_tab.draw(frame, model, x, body_y, width, body_height),
-            "Custom Dice" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).draw(
-                frame,
-                model,
-                x,
-                body_y,
-                width,
-                body_height,
-            ),
-            "Tokens" => {
-                self.tokens_tab.get_or_insert_with(TokensTab::default).draw(frame, model, x, body_y, width, body_height)
+
+        let page_x = x + rail_width(collapsed);
+        let page_width = width - rail_width(collapsed);
+        frame.ui.push_clip(page_x, body_y, page_width, body_height);
+        if self.page_is_on(self.page) {
+            let model = &mut self.model;
+            match self.page {
+                Page::General => self.settings_tab.draw(frame, model, page_x, body_y, page_width, body_height),
+                Page::Boards => self.game_board_tab.draw(frame, model, page_x, body_y, page_width, body_height),
+                Page::Zones => self.zones_tab.draw(frame, model, page_x, body_y, page_width, body_height),
+                Page::Sets => self.sets_tab.draw(frame, model, page_x, body_y, page_width, body_height),
+                Page::CustomDice => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).draw(
+                    frame,
+                    model,
+                    page_x,
+                    body_y,
+                    page_width,
+                    body_height,
+                ),
+                Page::Tokens => self.tokens_tab.get_or_insert_with(TokensTab::default).draw(
+                    frame,
+                    model,
+                    page_x,
+                    body_y,
+                    page_width,
+                    body_height,
+                ),
+                Page::Scenarios => self.scenario_tab.get_or_insert_with(ScenarioTab::new).draw(
+                    frame,
+                    model,
+                    page_x,
+                    body_y,
+                    page_width,
+                    body_height,
+                ),
+                Page::Cards => self.cards_tab.draw(frame, model, page_x, body_y, page_width, body_height),
             }
-            "Scenarios" => {
-                self.scenario_tab.get_or_insert_with(ScenarioTab::new).draw(frame, model, x, body_y, width, body_height)
-            }
-            _ => self.cards_tab.draw(frame, model, x, body_y, width, body_height),
+        } else {
+            self.draw_feature_off(frame, self.page, page_x, body_y, page_width, body_height);
         }
         frame.ui.pop_clip();
         self.apply_finished_webp_conversion(frame);
@@ -630,25 +935,17 @@ impl Screen for GameDefinitionEditor {
                 self.toggle_rulebook(frame);
             }
         }
-        match clicked {
-            Some(0) => self.leave_or_confirm(frame, LeaveAction::NewGame),
-            Some(1) => self.leave_or_confirm(frame, LeaveAction::OpenExisting),
-            Some(2) => self.toggle_rulebook(frame),
-            Some(3) => {
-                let (mouse_x, mouse_y) = frame.ui.mouse();
-                let items = vec![
-                    MenuItem::new("Check for Duplicate Card IDs...", Tool::DuplicateIds).icon("copy_all"),
-                    MenuItem::new("Merge Duplicate Card Images...", Tool::MergeImages).icon("merge_type"),
-                ];
-                let mut menu = ContextMenu::new("gde:toolsmenu", mouse_x - 280.0, mouse_y + 16.0, items);
-                menu.width = Some(300.0);
-                self.tools_menu = Some(menu);
+        match header_action {
+            Some(HeaderAction::Save) => self.save(frame),
+            Some(HeaderAction::Undo) => self.undo(frame),
+            Some(HeaderAction::Redo) => self.redo(frame),
+            Some(HeaderAction::OpenFileMenu { button_x, button_bottom }) => {
+                self.open_file_menu(button_x, button_bottom)
             }
-            Some(4) => self.save_to_zip(frame),
-            Some(5) => self.save(frame),
-            _ => {}
+            None => {}
         }
         self.draw_dialogs(frame);
+        self.commit_finished_edit(frame);
     }
 }
 

@@ -276,6 +276,17 @@ pub fn icon_codepoint(name: &str) -> Option<char> {
         "lock" => 0xe897,
         "lock_open" => 0xe898,
         "casino" => 0xeb40,
+        "undo" => 0xe166,
+        "redo" => 0xe15a,
+        "label" => 0xe892,
+        "dashboard" => 0xe871,
+        "library_books" => 0xe02f,
+        "map" => 0xe55b,
+        "flip_to_back" => 0xe882,
+        "more_horiz" => 0xe5d3,
+        "error_outline" => 0xe001,
+        "first_page" => 0xe5dc,
+        "last_page" => 0xe5dd,
         _ => return None,
     };
     char::from_u32(codepoint)
