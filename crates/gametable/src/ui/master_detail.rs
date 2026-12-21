@@ -250,6 +250,12 @@ impl Frame<'_> {
                 continue;
             }
             shown += 1;
+            // A row scrolled out of view is only recorded (for the drop line), not drawn.
+            if row_y + ROW_HEIGHT < top || row_y > top + list_height {
+                reorder.record_row(self, index, row_y, ROW_HEIGHT);
+                row_y += ROW_HEIGHT + ROW_GAP;
+                continue;
+            }
             let selected = list.selected == Some(row.key);
             self.draw_list_row(
                 list,

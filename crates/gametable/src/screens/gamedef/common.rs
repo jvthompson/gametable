@@ -76,6 +76,14 @@ impl StableKeys {
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
     pub fn key(&self, index: usize) -> u64 {
         self.keys[index]
     }

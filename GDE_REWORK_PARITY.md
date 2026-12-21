@@ -63,8 +63,8 @@ Split into four rail pages (the contents are unchanged for now; Colors shows its
 - [x] Add, Auto Add Tokens (folder-to-type rule), reorder, select, delete (toast says Ctrl+Z undoes it), name and type as two fields (saved as `Name|Type`), image chooser (game tokens or folder, Add Image); (NEW) search, duplicate, row menu, draggable divider
 
 ## Custom Dice
-- [~] Glyphs: add (next free letter), id validation (5 chars, no leading digit/+/-/^, unique), name, colorable, image, reorder, delete
-- [~] Dice: add, name, sides (d4-d20), colour (player/fixed), faces text with errors, live face previews, reorder, delete (removes from cards), "faces need fixing" badge
+- [x] Glyphs: add (next free letter), id validation (5 chars, no leading digit/+/-/^, unique), name, colorable, image, reorder, delete
+- [x] Dice: add, name, sides (d4-d20), colour (player/fixed), faces text with errors, live face previews, reorder, delete (removes from cards; toast says so), "faces need fixing" badge; (NEW) duplicate, search, glyph insert buttons, one Dice/Glyphs switch instead of a nested tab bar. Still whole-die errors, not per face
 - [~] Card dice section on the Cards form (search, counts 1-4, missing die)
 
 ## Scenarios
