@@ -887,10 +887,14 @@ progress tray, remembered UI state, autosave recovery, and so on).
 - [x] Shell: header (unsaved dot, Undo, Redo, File menu, Save), grouped navigation rail (`ui/nav_rail.rs`), page enum replacing the
       tab bar, optional pages shown dimmed with a "Turn on" prompt, Ctrl+S / Ctrl+Z / Ctrl+Y, `UndoHistory`
       (`screens/gamedef/history.rs`)
-- [ ] General split into Overview / Colors / Card Backs / Tags
-- [ ] Shared list/detail primitives, then Zones, Sets, Tokens, Dice
-- [ ] Boards, Cards, Scenarios
-- [ ] Problems, safe renames, keyboard layer, remembered UI state, progress tray, autosave, Save to Zip finish, text-measuring layout
+- [x] Shared pieces (`ui/master_detail.rs`): searchable, reorderable list with Add and a row menu, draggable divider, form cards
+      that fill the width, only visible rows drawn
+- [x] Pages on them: Tokens, Sets, Zones, Custom Dice (one Dice/Glyphs switch), Boards (toolbar plus inspector), Scenarios (list and
+      one-row header; placement toolbar has an Add button), Cards (Batch tools menu, form options menu)
+- [x] Problems page (`problems.rs`) with a rail badge; safe renames (`renames.rs`); round-trip test (`tests/gamedef_roundtrip.rs`)
+- [ ] General pages restyled (still the old layout, split into four pages)
+- [ ] Ctrl+K jump, progress tray, remembered UI state, autosave recovery, Save to Zip finish, text-measuring layout, shortcut cheat
+      sheet, Scenarios' Zones and Deck Builder views restyled, per-frame game clones in Scenarios
 
 ## Quirks log (original behaviours to preserve or consciously handle)
 
@@ -1599,3 +1603,11 @@ progress tray, remembered UI state, autosave recovery, and so on).
   (whole-game snapshots taken when an edit settles, `UndoHistory`, capped at 100 steps; Convert to WebP clears the history). Pages
   for features that are off (Tokens, Custom Dice, Scenarios) stay in the rail with an Off tag and a "Turn on" prompt. Checked by
   screenshot on the Arkham Horror game, tests pass.
+- 2026-12-21: GDE rework continued on `gde_rework`. New `ui/master_detail.rs` (list with search, Add and a row menu; draggable
+  divider; form cards; detail header) and pages built on it: Tokens (type is its own field, still saved `Name|Type`), Sets (always
+  shows Pack Settings), Zones (cards: Zone, Ownership, Behavior, Dealing or Shared deck, Starting contents), Custom Dice (Dice/Glyphs
+  switch, glyph insert buttons), Boards (toolbar with Add zone / Copy / Paste / Add to table, an inspector with Kind, Scale, table
+  placement and zones), Scenarios (shared list, one-row header, visible Add button), Cards (Batch tools menu, form options menu,
+  Suggest value for one card). Deletes of data show an Undo toast; only Shrink Card Art and Convert to WebP still confirm (they change
+  files). Also Problems (rail badge), safe renames (zone and card ids update what refers to them, run when an edit settles) and a
+  round-trip test (7 real folder games save back byte-identical). `Reorder::record_row` lets lists skip drawing off-screen rows.
