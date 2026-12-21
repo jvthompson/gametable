@@ -40,10 +40,10 @@ use crate::ui::components::{CHIP_HEIGHT, ChipOptions, Flow, TAB_BAR_HEIGHT};
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
-use crate::ui::overlays::ConfirmResponse;
+use crate::ui::overlays::{ContextMenu, MenuItem, MenuResponse};
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{self, Weight, fixed};
-use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle, ToggleOptions};
+use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
 
 const MIN_FRACTION: f32 = 0.15;
 const DIVIDER: f32 = 9.0;
@@ -130,6 +130,21 @@ impl ImageFileInfoCache {
     }
 }
 
+/// What the toolbar's Batch tools menu starts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BatchAction {
+    SuggestTitles,
+    ShrinkCardArt,
+    ConvertToWebp,
+}
+
+/// What the form's options menu switches.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FormOption {
+    TabNavigatesInsideForm,
+    TabFocusesTitle,
+}
+
 pub struct CardViewTab {
     filters: CardFilterState,
     pool_fraction: f32,
@@ -147,7 +162,8 @@ pub struct CardViewTab {
     /// The single selected card.
     selected: Option<u64>,
     import: Option<(FileImport, u64)>,
-    confirm_delete: Option<u64>,
+    batch_menu: Option<ContextMenu<BatchAction>>,
+    options_menu: Option<ContextMenu<FormOption>>,
     /// The open "Suggest Title" dialogs.
     suggest_title: Option<SuggestTitleFlow>,
     /// The open "Suggest Extra Data" dialogs.
@@ -180,7 +196,8 @@ impl CardViewTab {
             anchor: None,
             selected: None,
             import: None,
-            confirm_delete: None,
+            batch_menu: None,
+            options_menu: None,
             suggest_title: None,
             suggest_extra_data: None,
             shrink_card_art: None,
@@ -336,9 +353,10 @@ impl CardViewTab {
         self.select_only(Some(key));
     }
 
-    fn delete_card(&mut self, model: &mut EditorModel, key: u64) {
+    fn delete_card(&mut self, frame: &mut Frame, model: &mut EditorModel, key: u64) {
         let Some(index) = model.card_keys.index_of(key) else { return };
-        model.game.cards_mut().remove(index);
+        let removed = model.game.cards_mut().remove(index);
+        frame.ui.toast(&format!("Deleted \"{}\". The image file is kept. Undo with Ctrl+Z.", removed.card_title), None);
         model.card_keys.removed(index);
         self.selected_keys.remove(&key);
         if self.anchor == Some(key) {
@@ -626,7 +644,7 @@ impl CardViewTab {
             return;
         }
         let palette = frame.palette();
-        let controls_height = 8.0 + 40.0 + 28.0 + 8.0;
+        let controls_height = 8.0 + 40.0 + 8.0;
         let pane_height = height - controls_height;
         let card =
             self.selected.and_then(|key| model.card_keys.index_of(key)).map(|index| model.game.cards()[index].clone());
@@ -685,7 +703,7 @@ impl CardViewTab {
                 }
             }
         }
-        // Previous / position / next on the left, the Tab options on the right.
+        // Previous / position / next.
         let button_y = y + pane_height + 8.0;
         let position = self.selected.and_then(|key| visible.iter().position(|&(_, known)| known == key));
         let can_previous = position.is_some_and(|position| position > 0);
@@ -715,28 +733,6 @@ impl CardViewTab {
             &IconButtonOptions::tooltip("Next Card").id("cv:next").disabled(!can_next),
         ) {
             self.select_relative(model, 1);
-        }
-        // The two Tab options, right-aligned: one beside the arrows, one below.
-        let min_x = x + 44.0 + position_width + 40.0 + 16.0;
-        let options =
-            [("cv:tabnav", "Tab navigates inside form fields"), ("cv:tabtitle", "Tab focuses and selects Card Title")];
-        for (option_index, (id, label)) in options.into_iter().enumerate() {
-            let option_y = if option_index == 0 { button_y + 11.0 } else { button_y + 40.0 + 5.0 };
-            let checkbox_width = 18.0 + 8.0 + frame.text_width(label, 14.0, Weight::Regular);
-            let start = if option_index == 0 { min_x } else { x + 8.0 };
-            let fits = start + checkbox_width <= x + width - 8.0;
-            let value = if option_index == 0 { self.tab_navigates_inside_form } else { self.tab_focuses_title };
-            let new_value = if fits {
-                frame.checkbox(id, x + width - 8.0 - checkbox_width, option_y, value, &ToggleOptions::label(label))
-            } else {
-                let options = ToggleOptions { tooltip: Some(label), ..ToggleOptions::default() };
-                frame.checkbox(id, x + width - 8.0 - 18.0, option_y, value, &options)
-            };
-            if option_index == 0 {
-                self.tab_navigates_inside_form = new_value;
-            } else {
-                self.tab_focuses_title = new_value;
-            }
         }
     }
 
@@ -1047,13 +1043,14 @@ impl CardViewTab {
         let half_width = (form_width - GAP) / 2.0;
         let mut row_y = y + padding - offset;
         let mut tab_delta = None;
+        let mut delete_requested = false;
 
         // Title and delete. With the title option on, Tab in the title moves to the next card.
         let mut title_options = self.field_options("Card Title");
         title_options.custom_tab |= self.tab_focuses_title;
         let mut title = model.game.cards()[index].card_title.clone();
         let response =
-            frame.text_field(&format!("{id}:title"), form_x, row_y, form_width - 92.0, &mut title, &title_options);
+            frame.text_field(&format!("{id}:title"), form_x, row_y, form_width - 136.0, &mut title, &title_options);
         if title != model.game.cards()[index].card_title {
             model.game.cards_mut()[index].card_title = title;
         }
@@ -1063,21 +1060,39 @@ impl CardViewTab {
         let suggest_id = format!("{id}:suggest");
         if frame.icon_button(
             "auto_fix_high",
-            form_x + form_width - 84.0,
+            form_x + form_width - 128.0,
             row_y + 2.0,
             &IconButtonOptions::tooltip("Suggest Title...").id(&suggest_id),
         ) {
             frame.ui.blur();
             self.suggest_title = Some(SuggestTitleFlow::open(frame, Some(key), Vec::new()));
         }
+        let more_id = format!("{id}:more");
+        if frame.icon_button(
+            "more_vert",
+            form_x + form_width - 84.0,
+            row_y + 2.0,
+            &IconButtonOptions::tooltip("Form options").id(&more_id),
+        ) {
+            let (mouse_x, mouse_y) = frame.ui.mouse();
+            let items = vec![
+                MenuItem::new("Tab navigates inside form fields", FormOption::TabNavigatesInsideForm)
+                    .checked(self.tab_navigates_inside_form),
+                MenuItem::new("Tab focuses and selects Card Title", FormOption::TabFocusesTitle)
+                    .checked(self.tab_focuses_title),
+            ];
+            let mut menu = ContextMenu::new("cv:optionsmenu", mouse_x - 280.0, mouse_y + 8.0, items);
+            menu.width = Some(320.0);
+            self.options_menu = Some(menu);
+        }
         let delete_id = format!("{id}:delete");
         if frame.icon_button(
             "delete_outline",
             form_x + form_width - 40.0,
             row_y + 2.0,
-            &IconButtonOptions::tooltip("Delete Card").id(&delete_id),
+            &IconButtonOptions::tooltip("Delete Card (Ctrl+Z undoes it)").id(&delete_id),
         ) {
-            self.confirm_delete = Some(key);
+            delete_requested = true;
         }
         row_y += 44.0 + GAP;
 
@@ -1264,6 +1279,10 @@ impl CardViewTab {
             model.game.cards_mut()[index] = changed;
         }
         frame.end_scroll("cv:form:main", row_y + offset - y, &ScrollbarStyle::default());
+        if delete_requested {
+            self.delete_card(frame, model, key);
+            return;
+        }
         if let Some(delta) = tab_delta {
             self.tab_to_card(frame, model, delta);
         }
@@ -1344,6 +1363,13 @@ impl CardViewTab {
             }
             extra.rows.push((new_key, String::new()));
             changed = true;
+        }
+        let suggest_id = format!("{id}:suggestextra");
+        let suggest_options = ButtonOptions::variant(ButtonVariant::Tonal).icon("auto_fix_high").id(&suggest_id);
+        let suggest_x = form_x + 8.0 + frame.button_width("Add Field", &options);
+        if frame.button("Suggest value...", suggest_x, row_y + 2.0, None, Some(36.0), &suggest_options) {
+            frame.ui.blur();
+            self.suggest_extra_data = Some(SuggestExtraDataFlow::open(frame, model, vec![key]));
         }
         row_y += 40.0 + 12.0;
         if changed {
@@ -1458,19 +1484,44 @@ impl CardViewTab {
                 }
             }
         }
-        let Some(key) = self.confirm_delete else { return };
-        let Some(index) = model.card_keys.index_of(key) else {
-            self.confirm_delete = None;
-            return;
-        };
-        let message =
-            format!("Delete \"{}\"? This does not delete its image file.", model.game.cards()[index].card_title);
-        match frame.confirm_dialog("deletecard", "Delete Card", &message, "Delete", false) {
-            ConfirmResponse::Open => {}
-            ConfirmResponse::Cancelled => self.confirm_delete = None,
-            ConfirmResponse::Confirmed => {
-                self.confirm_delete = None;
-                self.delete_card(model, key);
+        self.show_menus(frame, model);
+    }
+
+    /// The Batch tools and form options menus.
+    fn show_menus(&mut self, frame: &mut Frame, model: &mut EditorModel) {
+        if let Some(menu) = &mut self.batch_menu {
+            match menu.show(frame) {
+                MenuResponse::Open => {}
+                MenuResponse::Closed => self.batch_menu = None,
+                MenuResponse::Selected(action) => {
+                    self.batch_menu = None;
+                    match action {
+                        BatchAction::SuggestTitles => {
+                            self.suggest_title = Some(SuggestTitleFlow::open(frame, self.selected, Vec::new()));
+                        }
+                        BatchAction::ShrinkCardArt => {
+                            self.shrink_card_art = Some(ShrinkCardArtFlow::open(&model.folder_path, &model.game));
+                        }
+                        BatchAction::ConvertToWebp => {
+                            self.convert_to_webp = Some(ConvertToWebpFlow::open(&model.folder_path, &model.game));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(menu) = &mut self.options_menu {
+            match menu.show(frame) {
+                MenuResponse::Open => {}
+                MenuResponse::Closed => self.options_menu = None,
+                MenuResponse::Selected(option) => {
+                    self.options_menu = None;
+                    match option {
+                        FormOption::TabNavigatesInsideForm => {
+                            self.tab_navigates_inside_form = !self.tab_navigates_inside_form
+                        }
+                        FormOption::TabFocusesTitle => self.tab_focuses_title = !self.tab_focuses_title,
+                    }
+                }
             }
         }
     }
@@ -1489,32 +1540,25 @@ impl CardViewTab {
         let display_backs = display_card_backs(&model.folder_path, &model.game.card_backs);
 
         const ADD_CARD_BUTTON: usize = 0;
-        const SHRINK_CARD_ART_BUTTON: usize = 1;
-        const CONVERT_TO_WEBP_BUTTON: usize = 2;
+        const BATCH_TOOLS_BUTTON: usize = 1;
         let leading = [
             LeadingButton { label: "Add Card", icon: Some("add"), id: "cv:add", variant: ButtonVariant::Tonal },
             LeadingButton {
-                label: "Shrink Card Art...",
-                icon: Some("photo_size_select_large"),
-                id: "cv:shrinkart",
-                variant: ButtonVariant::Tonal,
-            },
-            LeadingButton {
-                label: "Convert to WebP...",
-                icon: Some("transform"),
-                id: "cv:towebp",
-                variant: ButtonVariant::Tonal,
+                label: "Batch tools",
+                icon: Some("more_horiz"),
+                id: "cv:batch",
+                variant: ButtonVariant::Outlined,
             },
         ];
-        let game = model.game.clone();
+        let game = &model.game;
         let (filters_bottom, leading_clicked) =
-            frame.card_filters("cv", &mut self.filters, &game, x + 12.0, y, width - 24.0, true, &leading);
+            frame.card_filters("cv", &mut self.filters, game, x + 12.0, y, width - 24.0, true, &leading);
         // The search field shares its row with the card zoom control at the right.
         let search_width = width - 24.0 - CardZoom::WIDTH - 12.0;
         let mut row_y = frame.card_search(
             "cv",
             &mut self.filters,
-            &game,
+            game,
             x + 12.0,
             filters_bottom + 12.0,
             search_width,
@@ -1524,11 +1568,18 @@ impl CardViewTab {
         self.card_zoom.control(frame, "cv:zoom", x + width - 12.0 - CardZoom::WIDTH, filters_bottom + 12.0);
         match leading_clicked {
             Some(ADD_CARD_BUTTON) => self.add_blank_card(model),
-            Some(SHRINK_CARD_ART_BUTTON) => {
-                self.shrink_card_art = Some(ShrinkCardArtFlow::open(&model.folder_path, &model.game));
-            }
-            Some(CONVERT_TO_WEBP_BUTTON) => {
-                self.convert_to_webp = Some(ConvertToWebpFlow::open(&model.folder_path, &model.game));
+            Some(BATCH_TOOLS_BUTTON) => {
+                let (mouse_x, mouse_y) = frame.ui.mouse();
+                let items = vec![
+                    MenuItem::new("Suggest Titles...", BatchAction::SuggestTitles).icon("auto_fix_high"),
+                    MenuItem::divider(),
+                    MenuItem::new("Shrink Card Art... (changes files)", BatchAction::ShrinkCardArt)
+                        .icon("photo_size_select_large"),
+                    MenuItem::new("Convert to WebP... (changes files)", BatchAction::ConvertToWebp).icon("transform"),
+                ];
+                let mut menu = ContextMenu::new("cv:batchmenu", mouse_x - 8.0, mouse_y + 16.0, items);
+                menu.width = Some(340.0);
+                self.batch_menu = Some(menu);
             }
             _ => {}
         }

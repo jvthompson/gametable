@@ -49,12 +49,12 @@ Split into four rail pages (the contents are unchanged for now; Colors shows its
 - [x] Set name, read-only id and count, Pack Settings per rarity (0 removes; now always shown, with a note when the game has no rarities or the set's cards carry none), delete removes the set's cards (not files) with an Undo toast instead of a confirmation (NEW: search, row menu, draggable divider)
 
 ## Cards
-- [~] Add Card (single-set auto-assignment), Shrink Card Art, Convert to WebP (apply, immediate save, delete originals)
+- [x] Add Card (single-set auto-assignment); Batch tools menu: Suggest Titles, Shrink Card Art, Convert to WebP (both say they change files and can't be undone; apply, immediate save, delete originals)
 - [~] Filters (set, tag groups include/exclude, sort, clear), search (`:field` syntax, autocomplete), card-size slider
 - [~] Pool selection: click, Shift range, Ctrl toggle; Tab / Shift+Tab card navigation
 - [~] Resizable pool / preview / form columns
-- [~] Preview: front and back, size label, previous/next with position, Tab options
-- [~] Single form: title, Suggest Title, delete (confirm), orientation, set, image (choose, clear, rotate left/right), card back (default / game backs / Unique with its rotate and orientation), tag groups (collapsible), Unownable, Free Card, Scenario Card, dice, Extra Data (add/remove key and value)
+- [x] Preview: front and back, size label, previous/next with position; the two Tab options moved to the form's ⋮ options menu
+- [x] Single form: title, Suggest Title, delete (Undo toast, image file kept), orientation, set, image (choose, clear, rotate left/right), card back (default / game backs / Unique with its rotate and orientation), tag groups (collapsible), Unownable, Free Card, Scenario Card, dice, Extra Data (add/remove key and value)
 - [~] Bulk form: orientation, set, back, back orientation, tags, toggles, Suggest Titles, Suggest Extra Data
 - [~] Suggest Title (ID / local OCR / Claude, instructions, scope, separator, title-area picker, progress and Cancel, review with edit, apply)
 - [~] Suggest Extra Data (field or new field, reader, instructions, field-area picker, review, apply)
