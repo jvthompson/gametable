@@ -4,7 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gametable_core::card_filters::{CardFilterSelection, CardSortOrder, card_matches_filters, sort_card_definitions};
+use gametable_core::card_filters::{
+    CardFilterSelection, CardSortOrder, card_matches_filters, sort_card_definitions_with_fields,
+};
 use gametable_core::models::{CardDefinition, GameDefinition};
 
 use crate::app::Frame;
@@ -60,7 +62,13 @@ impl CardFilterState {
             game.cards().iter().filter(|card| card_matches_filters(card, &game.tag_groups, &selection)).collect();
         match &self.sort_key {
             None => matching,
-            Some(key) => sort_card_definitions(&matching, &CardSortOrder::from_key(key), &game.sets, &game.tag_groups),
+            Some(key) => sort_card_definitions_with_fields(
+                &matching,
+                &CardSortOrder::from_key(key),
+                &game.sets,
+                &game.tag_groups,
+                &game.field_schema,
+            ),
         }
     }
 }
@@ -184,6 +192,12 @@ impl Frame<'_> {
         }
         sort_options.push(FilterOption::new(CardSortOrder::BY_NAME_KEY, "Name (A-Z)"));
         sort_options.extend(groups.iter().map(|group| FilterOption::new(group.id.clone(), group.name.clone())));
+        sort_options.extend(
+            game.field_schema
+                .iter()
+                .filter(|field| field.sortable)
+                .map(|field| FilterOption::new(CardSortOrder::field_key(&field.key), field.label.clone())),
+        );
         let sort_label = sort_options
             .iter()
             .find(|option| Some(&option.id) == state.sort_key.as_ref())

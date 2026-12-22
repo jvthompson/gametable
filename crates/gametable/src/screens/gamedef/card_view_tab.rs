@@ -243,6 +243,7 @@ impl CardViewTab {
             && key != CardSortOrder::BY_SET_KEY
             && key != CardSortOrder::BY_NAME_KEY
             && !group_ids.contains(key.as_str())
+            && !game.field_schema.iter().any(|field| field.sortable && CardSortOrder::field_key(&field.key) == *key)
         {
             filters.sort_key = None;
         }

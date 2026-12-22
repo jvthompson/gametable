@@ -1736,6 +1736,12 @@ reader keeps existing games opening.
         tags as ids, so interning them now would be thrown away. The 3x heap target moves to the end of Stage 4; the editor's undo and
         copy costs, which were the real memory problem, are already down about 75x.
 - [ ] Stage 2: typed fields (`fieldSchema` overlay) and the editor's Fields page
+  - [x] 2a: core `FieldDefinition`/`FieldKind`/`FieldValue`, typed parsing, inference from cards, case-variant key merging, optional
+        `fieldSchema` in `gamedef.json` (omitted when empty, so the 7 real games still round-trip byte-identical).
+  - [x] 2b: card lists sort by a declared field (`field:<key>`; numbers by size, text ignoring case, missing last) from the filter bar's Sort menu.
+  - [x] 2c: editor **Fields** page (list, label/key/kind/choices, filter/sort flags, usage and misfit counts, "Find fields on the cards" with
+        a confirmation dialog); renaming a field key moves the value on every card (safe renames); dev hooks `findfields`/`applyfields`.
+  - [ ] 2d: Cards form typed inputs, bulk-form mixed values, numeric range filter, Problems checks, Suggest Extra Data validation, Deck Builder sort/filter
 - [ ] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
 - [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server
 - [ ] Stage 5: docs and release

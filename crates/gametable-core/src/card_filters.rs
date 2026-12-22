@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::json::JsonValue;
-use crate::models::{CardDefinition, GameSet, TagGroup};
+use crate::models::{CardDefinition, FieldDefinition, FieldKind, FieldValue, GameSet, TagGroup, compare_field_values};
 use crate::tag_match::{card_has_tag, parse_tag_entry};
 use crate::util::trim_lua_whitespace;
 
@@ -17,11 +17,21 @@ pub enum CardSortOrder {
     ByName,
     /// By the tag order of the tag group with this id, then title.
     ByTagGroup(String),
+    /// By a declared card field (`"field:<key>"`): numbers by size, text ignoring case, cards without a
+    /// value last, then title.
+    ByField(String),
 }
 
 impl CardSortOrder {
     pub const BY_SET_KEY: &'static str = "set";
     pub const BY_NAME_KEY: &'static str = "name";
+    /// What the key of a sort by a card field starts with (a tag group id never does: those are UUIDs).
+    pub const FIELD_KEY_PREFIX: &'static str = "field:";
+
+    /// The sort key for ordering by the card field `field_key`.
+    pub fn field_key(field_key: &str) -> String {
+        format!("{}{field_key}", Self::FIELD_KEY_PREFIX)
+    }
 
     /// The key the original stores for this order (`"set"`, `"name"`, or a tag group id).
     pub fn key(&self) -> &str {
@@ -29,6 +39,7 @@ impl CardSortOrder {
             CardSortOrder::BySet => Self::BY_SET_KEY,
             CardSortOrder::ByName => Self::BY_NAME_KEY,
             CardSortOrder::ByTagGroup(group_id) => group_id,
+            CardSortOrder::ByField(key) => key,
         }
     }
 
@@ -36,6 +47,7 @@ impl CardSortOrder {
         match key {
             Self::BY_SET_KEY => CardSortOrder::BySet,
             Self::BY_NAME_KEY => CardSortOrder::ByName,
+            field if field.starts_with(Self::FIELD_KEY_PREFIX) => CardSortOrder::ByField(field.to_string()),
             group_id => CardSortOrder::ByTagGroup(group_id.to_string()),
         }
     }
@@ -48,6 +60,39 @@ pub fn sort_card_definitions<'cards>(
     sets: &[GameSet],
     tag_groups: &[TagGroup],
 ) -> Vec<&'cards CardDefinition> {
+    sort_card_definitions_with_fields(cards, order, sets, tag_groups, &[])
+}
+
+/// [`sort_card_definitions`] that also knows the game's declared fields, so a [`CardSortOrder::ByField`]
+/// order can compare numbers by size.
+pub fn sort_card_definitions_with_fields<'cards>(
+    cards: &[&'cards CardDefinition],
+    order: &CardSortOrder,
+    sets: &[GameSet],
+    tag_groups: &[TagGroup],
+    fields: &[FieldDefinition],
+) -> Vec<&'cards CardDefinition> {
+    if let CardSortOrder::ByField(sort_key) = order {
+        let key = sort_key.strip_prefix(CardSortOrder::FIELD_KEY_PREFIX).unwrap_or(sort_key);
+        // A key the schema doesn't declare sorts as plain text.
+        let field = fields
+            .iter()
+            .find(|field| field.key == key)
+            .cloned()
+            .unwrap_or_else(|| FieldDefinition::new(key, FieldKind::Text));
+        let mut ranked: Vec<(Option<FieldValue>, String, usize, &'cards CardDefinition)> = cards
+            .iter()
+            .enumerate()
+            .map(|(position, card)| {
+                let value = field.value_of(card).and_then(Result::ok);
+                (value, card.card_title.to_ascii_lowercase(), position, *card)
+            })
+            .collect();
+        ranked.sort_by(|a, b| {
+            compare_field_values(a.0.as_ref(), b.0.as_ref()).then_with(|| (&a.1, a.2).cmp(&(&b.1, b.2)))
+        });
+        return ranked.into_iter().map(|(_, _, _, card)| card).collect();
+    }
     let rank_of: Box<dyn Fn(&CardDefinition) -> usize> = match order {
         CardSortOrder::BySet => {
             let set_positions: HashMap<&str, usize> =
@@ -58,6 +103,7 @@ pub fn sort_card_definitions<'cards>(
             })
         }
         CardSortOrder::ByName => Box::new(|_| 0),
+        CardSortOrder::ByField(_) => unreachable!("handled above"),
         CardSortOrder::ByTagGroup(group_id) => {
             let group = tag_groups.iter().find(|group| group.id == *group_id);
             let tags: &[String] = group.map(|group| group.tags.as_slice()).unwrap_or(&[]);

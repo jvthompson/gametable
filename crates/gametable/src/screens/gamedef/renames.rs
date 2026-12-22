@@ -6,7 +6,7 @@
 //! Only ids that are unambiguous are followed: a renamed id must have been unique before and be
 //! unique after, and neither may be blank. Anything else is left for the Problems page to report.
 
-use gametable_core::models::{DeckEntry, GameDefinition};
+use gametable_core::models::{CardDefinition, DeckEntry, GameDefinition};
 
 /// How many references each kind of rename updated.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -15,16 +15,21 @@ pub struct RenameReport {
     pub card_references: usize,
     /// Entries on die faces that name a renamed glyph.
     pub glyph_references: usize,
+    /// Cards whose extra-data value moved to a renamed field's new key.
+    pub field_references: usize,
 }
 
 impl RenameReport {
     pub fn is_empty(&self) -> bool {
-        self.zone_references == 0 && self.card_references == 0 && self.glyph_references == 0
+        self.zone_references == 0
+            && self.card_references == 0
+            && self.glyph_references == 0
+            && self.field_references == 0
     }
 
     /// The toast text, e.g. "Updated 3 references to renamed zones."
     pub fn message(&self) -> String {
-        let total = self.zone_references + self.card_references + self.glyph_references;
+        let total = self.zone_references + self.card_references + self.glyph_references + self.field_references;
         let mut kinds = Vec::new();
         if self.zone_references > 0 {
             kinds.push("zones");
@@ -35,10 +40,14 @@ impl RenameReport {
         if self.glyph_references > 0 {
             kinds.push("glyphs");
         }
+        if self.field_references > 0 {
+            kinds.push("fields");
+        }
         let kinds = match kinds.as_slice() {
             [only] => (*only).to_string(),
             [first, second] => format!("{first} and {second}"),
             [first, second, third] => format!("{first}, {second} and {third}"),
+            [first, second, third, fourth] => format!("{first}, {second}, {third} and {fourth}"),
             _ => String::new(),
         };
         let references = if total == 1 { "reference" } else { "references" };
@@ -203,6 +212,28 @@ pub fn update_references_to_renamed_ids(before: &GameDefinition, after: &mut Gam
             }
         }
     }
+
+    // Card fields: each card's extra data is keyed by the field's key.
+    let before_field_keys: Vec<&str> = before.field_schema.iter().map(|field| field.key.as_str()).collect();
+    let after_field_keys: Vec<String> = after.field_schema.iter().map(|field| field.key.clone()).collect();
+    let after_field_refs: Vec<&str> = after_field_keys.iter().map(String::as_str).collect();
+    let renamed_fields: Vec<(String, String)> = renamed_ids(&before_field_keys, &after_field_refs)
+        .into_iter()
+        .map(|(old, new)| (old.to_string(), new.to_string()))
+        .collect();
+    for (old, new) in &renamed_fields {
+        // A card that already has a value under the new key keeps it.
+        let uses_old_key = |card: &CardDefinition| card.extra_fields.contains_key(old);
+        after.cards_mut().edit_where(uses_old_key, |card| {
+            if let Some(value) = card.extra_fields.remove(old) {
+                if !card.extra_fields.contains_key(new) {
+                    card.extra_fields.insert(new.clone(), value);
+                }
+                card.extra_fields.sort_keys();
+                report.field_references += 1;
+            }
+        });
+    }
     report
 }
 
@@ -298,10 +329,39 @@ mod tests {
 
     #[test]
     fn the_message_names_what_was_updated() {
-        let report = RenameReport { zone_references: 3, card_references: 0, glyph_references: 0 };
+        let report = RenameReport { zone_references: 3, ..RenameReport::default() };
         assert_eq!(report.message(), "Updated 3 references to renamed zones.");
-        let both = RenameReport { zone_references: 1, card_references: 2, glyph_references: 0 };
+        let both = RenameReport { zone_references: 1, card_references: 2, ..RenameReport::default() };
         assert_eq!(both.message(), "Updated 3 references to renamed zones and cards.");
+    }
+
+    #[test]
+    fn renaming_a_field_moves_the_values_cards_hold_under_its_key() {
+        use gametable_core::json::JsonValue;
+        use gametable_core::models::{FieldDefinition, FieldKind};
+        let mut with_value = CardDefinition::new("a", "A");
+        with_value.extra_fields.insert("cost", JsonValue::String("3".to_string()));
+        let without = CardDefinition::new("b", "B");
+        let mut both = CardDefinition::new("c", "C");
+        both.extra_fields.insert("cost", JsonValue::String("old".to_string()));
+        both.extra_fields.insert("price", JsonValue::String("kept".to_string()));
+        let mut before = GameDefinition::new("g", "G").with_cards(vec![with_value, without, both]);
+        before.field_schema.push(FieldDefinition::new("cost", FieldKind::Integer));
+
+        let mut after = before.clone();
+        after.field_schema[0].key = "price".to_string();
+        let report = update_references_to_renamed_ids(&before, &mut after);
+        assert_eq!(report.field_references, 2);
+        assert_eq!(after.cards()[0].extra_fields.get("price").and_then(JsonValue::as_str), Some("3"));
+        assert!(after.cards()[0].extra_fields.get("cost").is_none());
+        assert_eq!(
+            after.cards()[2].extra_fields.get("price").and_then(JsonValue::as_str),
+            Some("kept"),
+            "an existing value is kept"
+        );
+        assert!(report.message().contains("fields"));
+        // The card that had no value is still shared with the original game.
+        assert!(std::sync::Arc::ptr_eq(&before.cards().shared()[1], &after.cards().shared()[1]));
     }
 
     #[test]

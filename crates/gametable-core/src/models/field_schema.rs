@@ -444,6 +444,29 @@ mod tests {
     }
 
     #[test]
+    fn cards_sort_by_a_declared_field_numerically_with_missing_values_last() {
+        use crate::card_filters::{CardSortOrder, sort_card_definitions_with_fields};
+        let cards = [
+            card("ten", &[("cost", "10")]),
+            card("none", &[]),
+            card("two", &[("cost", "2")]),
+            card("nine", &[("cost", "9")]),
+        ];
+        let references: Vec<&CardDefinition> = cards.iter().collect();
+        let order = CardSortOrder::from_key(&CardSortOrder::field_key("cost"));
+        assert_eq!(order, CardSortOrder::ByField("field:cost".to_string()));
+        let ids = |sorted: Vec<&CardDefinition>| sorted.iter().map(|card| card.id.clone()).collect::<Vec<_>>();
+
+        let schema = [FieldDefinition::new("cost", FieldKind::Integer)];
+        let by_size = sort_card_definitions_with_fields(&references, &order, &[], &[], &schema);
+        assert_eq!(ids(by_size), ["two", "nine", "ten", "none"]);
+
+        // Without the schema the same key sorts as text: "10" before "2".
+        let as_text = sort_card_definitions_with_fields(&references, &order, &[], &[], &[]);
+        assert_eq!(ids(as_text), ["ten", "two", "nine", "none"]);
+    }
+
+    #[test]
     fn labels_are_made_readable() {
         assert_eq!(label_from_key("encounterSet"), "Encounter Set");
         assert_eq!(label_from_key("encounter_set"), "Encounter Set");

@@ -17,6 +17,7 @@ pub mod convert_to_webp_dialog;
 pub mod custom_dice_tab;
 pub mod dialogs;
 pub mod extra_data_suggestion_dialogs;
+pub mod fields_tab;
 pub mod game_board_tab;
 pub mod history;
 pub mod list_picker_dialog;
@@ -70,6 +71,7 @@ use self::common::StableKeys;
 use self::convert_to_webp_dialog::apply_webp_conversion;
 use self::custom_dice_tab::CustomDiceTab;
 use self::dialogs::ToolDialog;
+use self::fields_tab::FieldsTab;
 use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
 use self::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
@@ -212,6 +214,7 @@ enum Page {
     Zones,
     Sets,
     Cards,
+    Fields,
     Tokens,
     CustomDice,
     Scenarios,
@@ -230,6 +233,7 @@ impl Page {
             Page::Zones => "zones",
             Page::Sets => "sets",
             Page::Cards => "cards",
+            Page::Fields => "fields",
             Page::Tokens => "tokens",
             Page::CustomDice => "dice",
             Page::Scenarios => "scenarios",
@@ -247,6 +251,7 @@ impl Page {
             Page::Zones,
             Page::Sets,
             Page::Cards,
+            Page::Fields,
             Page::Tokens,
             Page::CustomDice,
             Page::Scenarios,
@@ -350,6 +355,7 @@ pub struct GameDefinitionEditor {
     sets_tab: SetsTab,
     cards_tab: CardViewTab,
     tokens_tab: Option<TokensTab>,
+    fields_tab: Option<FieldsTab>,
     custom_dice_tab: Option<CustomDiceTab>,
     scenario_tab: Option<ScenarioTab>,
     rulebook: RulebookViewer,
@@ -407,6 +413,7 @@ impl GameDefinitionEditor {
             zones_tab: ZonesTab::default(),
             sets_tab: SetsTab::default(),
             tokens_tab: None,
+            fields_tab: None,
             custom_dice_tab: None,
             scenario_tab: None,
             new_game: None,
@@ -501,6 +508,13 @@ impl GameDefinitionEditor {
                         self.sets_tab.open_import_options_for_development(folder);
                     }
                 }
+                "findfields" => {
+                    self.fields_tab.get_or_insert_with(FieldsTab::default).open_suggestion_for_development(&self.model)
+                }
+                "applyfields" => self
+                    .fields_tab
+                    .get_or_insert_with(FieldsTab::default)
+                    .apply_suggestion_for_development(&mut self.model),
                 "addimages" => {
                     if let Ok(folder) = std::env::var("GAMETABLE_SET_FOLDER") {
                         self.sets_tab.open_images_import_for_development(&self.model, folder);
@@ -572,6 +586,7 @@ impl GameDefinitionEditor {
                 entries: vec![
                     entry(Page::Sets, "library_books", "Sets", Some(game.sets.len())),
                     entry(Page::Cards, "style", "Cards", Some(game.cards().len())),
+                    entry(Page::Fields, "edit", "Fields", Some(game.field_schema.len())),
                 ],
             },
             RailGroup {
@@ -763,6 +778,9 @@ impl GameDefinitionEditor {
             let set = card.set_id.as_deref().unwrap_or("no set");
             add(Page::Cards, "card", index, &card.card_title, format!("Card, {set}"));
         }
+        for (index, field) in game.field_schema.iter().enumerate() {
+            add(Page::Fields, "field", index, &field.label, "Field".to_string());
+        }
         if game.uses_tokens {
             for (index, token) in game.tokens.iter().enumerate() {
                 add(Page::Tokens, "token", index, token.display_name(), "Token".to_string());
@@ -801,6 +819,7 @@ impl GameDefinitionEditor {
             "zone" => self.zones_tab.select_index(model, index),
             "set" => self.sets_tab.select_index(model, index),
             "card" => self.cards_tab.select_index(model, index),
+            "field" => self.fields_tab.get_or_insert_with(FieldsTab::default).select_index(model, index),
             "token" => self.tokens_tab.get_or_insert_with(TokensTab::default).select_index(model, index),
             "glyph" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).select_index(model, true, index),
             "die" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).select_index(model, false, index),
@@ -1392,6 +1411,14 @@ impl Screen for GameDefinitionEditor {
                 Page::Zones => self.zones_tab.draw(frame, model, page_x, body_y, page_width, body_height),
                 Page::Sets => self.sets_tab.draw(frame, model, page_x, body_y, page_width, body_height),
                 Page::CustomDice => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).draw(
+                    frame,
+                    model,
+                    page_x,
+                    body_y,
+                    page_width,
+                    body_height,
+                ),
+                Page::Fields => self.fields_tab.get_or_insert_with(FieldsTab::default).draw(
                     frame,
                     model,
                     page_x,
