@@ -11,6 +11,10 @@ version = "0.1.0"
 edition = "2024"
 license = "Unlicense"
 
+# Keep only line tables in debug builds: backtraces still show file and line, but target\ stays far smaller.
+[profile.dev]
+debug = "line-tables-only"
+
 # Password hashing is far too slow unoptimized (the server tests register many accounts).
 [profile.dev.package.bcrypt]
 opt-level = 3
