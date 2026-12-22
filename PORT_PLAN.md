@@ -1687,4 +1687,5 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
   - Scenarios > Card Placement: a 300 px inspector beside the canvas (windows 900 px and wider) lists every placed card, token
     and zone (click to select) and edits the picked one's X / Y (percent), rotation (degrees, 45 steps), Face up (cards) or Scale
     (zones) as typed numbers (`placement_inspector.rs`, tested).
-
+  - Scenarios > Card Placement: pressing a placed item only selects it; it starts moving after 10 px of mouse travel and keeps its grip
+    offset (`DragGate` in `scenario_tab.rs`), so it no longer jumps to the cursor. Tests: click, small wobble, off-centre drag.

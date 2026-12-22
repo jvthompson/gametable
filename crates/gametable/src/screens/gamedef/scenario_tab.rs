@@ -109,6 +109,22 @@ struct CloneDrag {
     clone: usize,
 }
 
+/// How far the mouse must move after pressing a placed item before the item starts to move. Until then
+/// the press only selects it.
+const DRAG_START_DISTANCE: f32 = 10.0;
+
+/// A press on a placed item, waiting to become a drag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DragGate {
+    /// Where the mouse went down.
+    press: (f32, f32),
+    /// From the mouse to the item's centre at that moment, so the item keeps the grip it was picked up by
+    /// instead of jumping to the cursor.
+    grab_offset: (f32, f32),
+    /// Set once the mouse has moved far enough; stays set until the button is let go.
+    moving: bool,
+}
+
 /// What the Card Placement canvas's right-click menu adds.
 #[derive(Debug, Clone, PartialEq)]
 enum AddToCanvas {
@@ -180,6 +196,7 @@ pub struct ScenarioTab {
     /// The scenario zone (by id) selected on the placement canvas.
     selected_zone_placement: Option<String>,
     clone_drag: Option<CloneDrag>,
+    drag_gate: Option<DragGate>,
     /// The canvas fraction last right-clicked (where Add Token... drops).
     placement_click: (f64, f64),
     hovered_id: Option<String>,
@@ -232,6 +249,7 @@ impl ScenarioTab {
             selected_token_placement: None,
             selected_zone_placement: None,
             clone_drag: None,
+            drag_gate: None,
             placement_click: (0.0, 0.0),
             hovered_id: None,
             hovered_placement_face: None,
@@ -1303,6 +1321,26 @@ impl ScenarioTab {
         }
     }
 
+    /// A placed item was pressed: remembers where, and where its centre is, so a later drag can begin.
+    fn begin_drag_gate(&mut self, mouse: (f32, f32), item_center: (f32, f32)) {
+        self.drag_gate = Some(DragGate {
+            press: mouse,
+            grab_offset: (item_center.0 - mouse.0, item_center.1 - mouse.1),
+            moving: false,
+        });
+    }
+
+    /// While a placed item is held: where its centre should be, or `None` while the press is still just a
+    /// selection (the mouse hasn't moved [`DRAG_START_DISTANCE`] yet).
+    fn dragged_center(&mut self, mouse: (f32, f32)) -> Option<(f32, f32)> {
+        let gate = self.drag_gate.as_mut()?;
+        if !gate.moving {
+            let (moved_x, moved_y) = (mouse.0 - gate.press.0, mouse.1 - gate.press.1);
+            gate.moving = moved_x.hypot(moved_y) >= DRAG_START_DISTANCE;
+        }
+        gate.moving.then(|| (mouse.0 + gate.grab_offset.0, mouse.1 + gate.grab_offset.1))
+    }
+
     /// Moves a held placement (or its Ctrl-drag clone) to the mouse, kept inside the canvas.
     fn drag_target(&self, tokens: bool, index: usize) -> usize {
         match self.clone_drag {
@@ -1352,11 +1390,14 @@ impl ScenarioTab {
             if region.pressed {
                 pressed = true;
                 self.selected_zone_placement = Some(placement.zone_id.clone());
+                self.begin_drag_gate((mouse_x, mouse_y), center);
             }
-            if region.held {
+            if region.held
+                && let Some(dragged_to) = self.dragged_center((mouse_x, mouse_y))
+            {
                 // Kept wholly on the reachable table.
                 let (fraction_x, fraction_y) = reachable_table_fraction(
-                    (mouse_x, mouse_y),
+                    dragged_to,
                     (canvas_x, canvas_y),
                     scale,
                     (world_width / 2.0, world_height / 2.0),
@@ -1571,6 +1612,11 @@ impl ScenarioTab {
             .color(palette.on_surface_variant);
         frame.text("Wheel zooms · drag the felt to pan", hint_x, view_row_y, hint);
 
+        // Letting go of the button ends any press-and-drag on a placed item.
+        if !frame.ui.input.is_down(1) {
+            self.drag_gate = None;
+        }
+
         // The canvas: the whole table under the camera, game boards as the table places them.
         let area_y = view_row_y + view_row_height + 8.0;
         // The inspector (the placed items and the picked one's numbers) takes the right side of a wide window.
@@ -1665,6 +1711,7 @@ impl ScenarioTab {
             }
             if region.pressed {
                 placement_pressed = true;
+                self.begin_drag_gate((mouse_x, mouse_y), (screen_x, screen_y));
                 if ctrl {
                     // Ctrl+drag clones: the clone follows the drag, added after this loop.
                     let clone_index = placement_count + usize::from(card_clone.is_some());
@@ -1677,14 +1724,12 @@ impl ScenarioTab {
                 }
                 self.selected_token_placement = None;
             }
-            if region.held {
+            if region.held
+                && let Some(dragged_to) = self.dragged_center((mouse_x, mouse_y))
+            {
                 let target = self.drag_target(false, placement_index);
-                let (fraction_x, fraction_y) = reachable_table_fraction(
-                    (mouse_x, mouse_y),
-                    (canvas_x, canvas_y),
-                    scale,
-                    (half_width, half_height),
-                );
+                let (fraction_x, fraction_y) =
+                    reachable_table_fraction(dragged_to, (canvas_x, canvas_y), scale, (half_width, half_height));
                 let placements = &mut model.game.scenarios[index].placements;
                 if let Some(target) = placements.get_mut(target) {
                     target.x = fraction_x;
@@ -1741,6 +1786,7 @@ impl ScenarioTab {
             );
             if region.pressed {
                 placement_pressed = true;
+                self.begin_drag_gate((mouse_x, mouse_y), (screen_x, screen_y));
                 if ctrl {
                     let clone_index = token_count;
                     token_clone = Some(placement.clone());
@@ -1752,10 +1798,12 @@ impl ScenarioTab {
                 }
                 self.selected_placement = None;
             }
-            if region.held {
+            if region.held
+                && let Some(dragged_to) = self.dragged_center((mouse_x, mouse_y))
+            {
                 let target = self.drag_target(true, token_index);
                 let (fraction_x, fraction_y) =
-                    reachable_table_fraction((mouse_x, mouse_y), (canvas_x, canvas_y), scale, (size / 2.0, size / 2.0));
+                    reachable_table_fraction(dragged_to, (canvas_x, canvas_y), scale, (size / 2.0, size / 2.0));
                 let tokens = &mut model.game.scenarios[index].token_placements;
                 if let Some(target) = tokens.get_mut(target) {
                     target.x = fraction_x;
@@ -2116,6 +2164,64 @@ mod tests {
         let scenario = &model.game.scenarios[0];
         assert!(scenario.zone_placements.is_empty());
         assert_eq!(scenario.zones.len(), 1);
+    }
+
+    /// Presses on the placed card `grip` away from its centre, moves the mouse by `by` and lets go.
+    fn press_card_and_move(
+        grip_offset: (f32, f32),
+        by: (f32, f32),
+    ) -> (ScenarioPlacement, ScenarioPlacement, Option<usize>) {
+        let mut harness = UiHarness::new();
+        let mut model = model_with_a_placed_card_and_a_board();
+        let mut tab = ScenarioTab::new();
+        tab.set_view_for_development("placement");
+        tab.keys.sync(1);
+        let card_id = format!("scen:place:{}:0", tab.keys.key(0));
+        let draw = |tab: &mut ScenarioTab, model: &mut EditorModel, frame: &mut Frame| {
+            tab.draw(frame, model, 0.0, 0.0, 1280.0, 800.0)
+        };
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        let before = model.game.scenarios[0].placements[0].clone();
+        let center = harness.region_center(&card_id).expect("the placed card");
+        let grip = (center.0 + grip_offset.0, center.1 + grip_offset.1);
+        harness.move_mouse(grip.0, grip.1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.press(grip.0, grip.1, 1, 1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.move_mouse(grip.0 + by.0, grip.1 + by.1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.release(grip.0 + by.0, grip.1 + by.1, 1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        (before, model.game.scenarios[0].placements[0].clone(), tab.selected_placement)
+    }
+
+    #[test]
+    fn a_plain_click_on_a_placed_card_only_selects_it() {
+        let (before, after, selected) = press_card_and_move((0.0, 0.0), (0.0, 0.0));
+        assert_eq!(selected, Some(0));
+        assert_eq!((after.x, after.y), (before.x, before.y), "the card stays where it was");
+    }
+
+    #[test]
+    fn a_small_wobble_under_ten_pixels_does_not_move_the_card() {
+        let (before, after, selected) = press_card_and_move((3.0, 2.0), (6.0, 5.0));
+        assert_eq!(selected, Some(0));
+        assert_eq!((after.x, after.y), (before.x, before.y));
+    }
+
+    #[test]
+    fn dragging_ten_pixels_or_more_moves_the_card_by_the_drag_without_jumping_to_the_cursor() {
+        // The same drag from the card's centre and from a point off it moves the card by the same amount:
+        // it keeps the grip it was picked up by instead of snapping its centre to the cursor.
+        let from_centre = press_card_and_move((0.0, 0.0), (60.0, 0.0));
+        let from_off_centre = press_card_and_move((3.0, 2.0), (60.0, 0.0));
+        let moved =
+            |run: &(ScenarioPlacement, ScenarioPlacement, Option<usize>)| (run.1.x - run.0.x, run.1.y - run.0.y);
+        assert!(moved(&from_centre).0 > 0.0, "the card followed the drag");
+        assert!((moved(&from_centre).0 - moved(&from_off_centre).0).abs() < 1e-4);
+        assert!(moved(&from_off_centre).1.abs() < 1e-4, "a horizontal drag doesn't move it vertically");
     }
 
     #[test]
