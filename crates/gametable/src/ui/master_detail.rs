@@ -424,6 +424,21 @@ impl Frame<'_> {
     }
 }
 
+/// Lays one titled form card into the layout, under the shortest column. An empty title draws the
+/// card without one.
+pub fn place_form_card(
+    frame: &mut Frame,
+    layout: &mut FormLayout,
+    id: &str,
+    title: &str,
+    content: impl FnOnce(&mut Frame, f32, f32, f32) -> f32,
+) {
+    let (card_x, card_y, card_width) = layout.next_card();
+    let title = (!title.is_empty()).then_some(title);
+    let height = frame.form_card(id, card_x, card_y, card_width, title, content);
+    layout.finish_card(height);
+}
+
 /// Height of [`Frame::detail_header`] plus the gap under it.
 pub const DETAIL_HEADER_HEIGHT: f32 = 56.0;
 

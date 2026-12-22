@@ -350,6 +350,11 @@ pub struct GameDefinitionEditor {
     save_to_zip: Option<SaveToZipFlow>,
     /// "Save to Zip" saved first and is waiting on the "Cards Without a Set" warning.
     save_to_zip_after_saving: bool,
+    /// Whether the game differs from what was saved, as of `unsaved_checked_at`. Comparing the whole
+    /// game every frame is slow for big games, so the header reads this and it is refreshed a few
+    /// times a second.
+    unsaved_for_display: bool,
+    unsaved_checked_at: f64,
     /// How many times the game has been saved this session.
     save_count: u64,
     /// The save count the package was last written at; the "Save to Zip to update it" note shows
@@ -394,6 +399,8 @@ impl GameDefinitionEditor {
             pending_leave: None,
             save_to_zip: None,
             save_to_zip_after_saving: false,
+            unsaved_for_display: false,
+            unsaved_checked_at: f64::NEG_INFINITY,
             save_count: 0,
             zip_current_at: None,
         }
@@ -599,6 +606,7 @@ impl GameDefinitionEditor {
             Ok(()) => {
                 self.saved_game = self.model.game.clone();
                 self.save_count += 1;
+                self.unsaved_checked_at = f64::NEG_INFINITY;
                 self.draft_dirty = false;
                 autosave::delete_draft(frame.paths.save_folder(), &self.model.folder_path);
                 frame.ui.toast(&format!("Saved to {}", self.model.folder_path), None)
@@ -727,6 +735,16 @@ impl GameDefinitionEditor {
             },
         }
         self.jump_palette = None;
+    }
+
+    /// Re-compares the game with the saved one at most four times a second (and at once after a
+    /// save or an edit that has just settled).
+    fn refresh_unsaved_for_display(&mut self, frame: &mut Frame) {
+        let now = frame.ui.time();
+        if now - self.unsaved_checked_at >= 0.25 || self.draft_dirty {
+            self.unsaved_for_display = self.has_unsaved_changes();
+            self.unsaved_checked_at = now;
+        }
     }
 
     /// The settings key holding this game's remembered page and rail choice.
@@ -935,13 +953,13 @@ impl GameDefinitionEditor {
         let title_options = TextOptions::new().size(16.0).medium().middle_of(height).width(title_width).ellipsis();
         frame.text(title, title_x, y, title_options);
         let mut next_x = title_x + title_width + 10.0;
-        if self.has_unsaved_changes() {
+        if self.unsaved_for_display {
             frame.dot(next_x + 4.0, y + height / 2.0, 4.0, palette.primary);
             next_x += 18.0;
         }
         if !self.model.folder_path.is_empty() {
             let package_path = game_package_path(&self.model.folder_path);
-            let zip_is_current = self.zip_current_at == Some(self.save_count) && !self.has_unsaved_changes();
+            let zip_is_current = self.zip_current_at == Some(self.save_count) && !self.unsaved_for_display;
             if std::path::Path::new(&package_path).is_file() && !zip_is_current {
                 let note = format!("Plays from {}. Save to Zip to update it.", base_name(&package_path));
                 let options = TextOptions::new()
@@ -1213,6 +1231,7 @@ impl Screen for GameDefinitionEditor {
     fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         self.model.card_keys.sync(self.model.game.cards().len());
         self.restore_remembered_view(frame);
+        self.refresh_unsaved_for_display(frame);
         let header_action = self.draw_header(frame, x, y, width);
         let body_y = y + EDITOR_TOOLBAR_HEIGHT + 1.0;
         let body_height = y + height - body_y;

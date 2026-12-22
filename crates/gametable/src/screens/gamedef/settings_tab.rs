@@ -23,7 +23,9 @@ use crate::ui::components::{CHIP_HEIGHT, Flow, Reorder, move_item};
 use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
-use crate::ui::master_detail::{DETAIL_HEADER_HEIGHT, FormLayout, ListRow, MasterList, RowAction, RowLeading};
+use crate::ui::master_detail::{
+    DETAIL_HEADER_HEIGHT, FormLayout, ListRow, MasterList, RowAction, RowLeading, place_form_card,
+};
 use crate::ui::panel::clamp_selection;
 use crate::ui::text_field::{TextFieldOptions, text_field_height};
 use crate::ui::theme::{Weight, with_alpha};
@@ -389,7 +391,7 @@ impl SettingsTab {
         let mut layout = FormLayout::new(x, row_y, width, 420.0, 2, 16.0);
         let mut name = old_name.clone();
         let tag_count = model.game.tag_groups[index].tags.len();
-        place_card(frame, &mut layout, &format!("{id}:group"), "Group", |frame, x, y, width| {
+        place_form_card(frame, &mut layout, &format!("{id}:group"), "Group", |frame, x, y, width| {
             frame.text_field(&format!("{id}:name"), x, y, width, &mut name, &TextFieldOptions::label("Group Name"));
             let palette = frame.palette();
             let count = format!("{tag_count}{}", if tag_count == 1 { " tag" } else { " tags" });
@@ -407,7 +409,7 @@ impl SettingsTab {
         let tags = &mut model.game.tag_groups[index].tags;
         let new_tag = &mut self.new_tag;
         let duplicate_tag = &mut self.duplicate_tag;
-        place_card(frame, &mut layout, &format!("{id}:tags"), "Tags", |frame, x, y, width| {
+        place_form_card(frame, &mut layout, &format!("{id}:tags"), "Tags", |frame, x, y, width| {
             let mut used = 0.0;
             let chips_height = SettingsTab::draw_tag_chips(frame, &id, tags, x, y, width);
             if chips_height > 0.0 {
@@ -677,7 +679,7 @@ impl SettingsTab {
     /// Overview: the name, how the table is shown, and the switches for the optional pages.
     fn draw_overview(&mut self, frame: &mut Frame, model: &mut EditorModel, layout: &mut FormLayout) {
         let game = &mut model.game;
-        place_card(frame, layout, "gs:game", "Game", |frame, x, y, width| {
+        place_form_card(frame, layout, "gs:game", "Game", |frame, x, y, width| {
             frame.text_field("gs:name", x, y, width, &mut game.name, &TextFieldOptions::label("Game Name"));
             let used = FIELD_HEIGHT + GAP;
             used + SettingsTab::feature_switch(
@@ -692,7 +694,7 @@ impl SettingsTab {
                 width,
             )
         });
-        place_card(frame, layout, "gs:pages", "Optional pages", |frame, x, y, width| {
+        place_form_card(frame, layout, "gs:pages", "Optional pages", |frame, x, y, width| {
             let mut used = 0.0;
             used += SettingsTab::feature_switch(
                 frame,
@@ -733,22 +735,22 @@ impl SettingsTab {
 
     /// Colors: the game's named colours, and the optional table colours.
     fn draw_colors(&mut self, frame: &mut Frame, model: &mut EditorModel, layout: &mut FormLayout) {
-        place_card(frame, layout, "gs:gamecolorscard", "", |frame, x, y, width| {
+        place_form_card(frame, layout, "gs:gamecolorscard", "", |frame, x, y, width| {
             self.draw_game_colors(frame, model, x, y, width)
         });
-        place_card(frame, layout, "gs:tablecolorscard", "", |frame, x, y, width| {
+        place_form_card(frame, layout, "gs:tablecolorscard", "", |frame, x, y, width| {
             self.draw_table_colors(frame, model, x, y, width)
         });
     }
 
     /// Card Backs: the list (the first is the default) and the back for scenario cards.
     fn draw_card_backs(&mut self, frame: &mut Frame, model: &mut EditorModel, layout: &mut FormLayout) {
-        place_card(frame, layout, "gs:backscard", "", |frame, x, y, width| {
+        place_form_card(frame, layout, "gs:backscard", "", |frame, x, y, width| {
             self.draw_card_back_list(frame, model, x, y, width)
         });
         if model.game.cards().iter().any(|card| card.is_scenario_card) {
             let palette = frame.palette();
-            place_card(frame, layout, "gs:scenariobackcard", "Scenario cards", |frame, x, y, width| {
+            place_form_card(frame, layout, "gs:scenariobackcard", "Scenario cards", |frame, x, y, width| {
                 let mut choices = vec![Choice::new(None, "(Use Default)")];
                 choices.extend(
                     model.game.card_backs.iter().map(|back| Choice::new(Some(back.id.clone()), back.name.clone())),
@@ -862,20 +864,6 @@ impl SettingsTab {
         frame.end_scroll(&scroll_id, layout.bottom() + PAD + offset - y, &ScrollbarStyle::default());
         self.finish_import(frame, model);
     }
-}
-
-/// Lays one titled form card into the layout. An empty title draws the card without one.
-fn place_card(
-    frame: &mut Frame,
-    layout: &mut FormLayout,
-    id: &str,
-    title: &str,
-    content: impl FnOnce(&mut Frame, f32, f32, f32) -> f32,
-) {
-    let (card_x, card_y, card_width) = layout.next_card();
-    let title = (!title.is_empty()).then_some(title);
-    let height = frame.form_card(id, card_x, card_y, card_width, title, content);
-    layout.finish_card(height);
 }
 
 /// "New group", or "New group 2" and so on when that name is taken.

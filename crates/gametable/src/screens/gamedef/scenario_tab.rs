@@ -26,8 +26,8 @@ use crate::screens::gamedef::board_zone_placement::{
     draw_zone_label, draw_zone_stand_in, placed_zone_label, zone_world_size,
 };
 use crate::screens::gamedef::common::{
-    FIELD_HEIGHT, FileImport, GAP, ImportResponse, PAD, SectionAction, StableKeys, ToggleRow, column, display_card,
-    display_card_backs, orientation_choices,
+    FIELD_HEIGHT, FileImport, GAP, ImportResponse, PAD, StableKeys, ToggleRow, display_card, display_card_backs,
+    orientation_choices,
 };
 use crate::screens::gamedef::table_board_placement::{
     MAXIMUM_PREVIEW_PLAYERS, PreviewCamera, ZOOM_STEP, clamp_to_reachable_table, draw_placed_boards, draw_preview_felt,
@@ -47,18 +47,19 @@ use crate::table::card_render::{
 use crate::table::selection::half_extents;
 use crate::table::view::IMAGE_TOKEN_SIZE;
 use crate::ui::card_filter_bar::CardFilterState;
-use crate::ui::components::{Reorder, argb_color, move_item};
+use crate::ui::components::{argb_color, move_item};
 use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
-use crate::ui::master_detail::{ListRow, MasterList, RowAction, RowLeading};
+use crate::ui::master_detail::{
+    DETAIL_HEADER_HEIGHT, FormLayout, ListRow, MasterList, RowAction, RowLeading, place_form_card,
+};
 use crate::ui::overlays::{ContextMenu, MenuItem, MenuResponse};
-use crate::ui::panel::{Pane, clamp_selection};
+use crate::ui::panel::clamp_selection;
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{Weight, fixed, with_alpha};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
 
-const ROW_HEIGHT: f32 = 56.0;
 /// The scenario header: name, guide and view switch in one row.
 const HEADER_HEIGHT: f32 = 56.0;
 
@@ -163,6 +164,10 @@ pub struct ScenarioTab {
     deck_pool_scenario: bool,
     placement_library_scenario: bool,
     deck_filters: Option<CardFilterState>,
+    /// A copy of the game for the Card Placement canvas to read cards, backs and boards from while
+    /// it edits the scenario, and when it was taken. Copying the whole game every frame is slow
+    /// for big games, and none of what the canvas reads changes while it is showing.
+    placement_snapshot: Option<(f64, std::rc::Rc<gametable_core::models::GameDefinition>)>,
     placement_filters: Option<CardFilterState>,
     placement_library_open: bool,
     /// A card dragged from the library, placed where the mouse is released.
@@ -208,6 +213,7 @@ impl ScenarioTab {
             deck_pool_scenario: true,
             placement_library_scenario: true,
             deck_filters: None,
+            placement_snapshot: None,
             placement_filters: None,
             placement_library_open: false,
             placing_draft: None,
@@ -468,34 +474,16 @@ impl ScenarioTab {
         let keys: Vec<u64> = (0..zone_count).map(|zone| view.keys.key(zone)).collect();
         clamp_selection(&mut view.selected, &keys);
         let selected_zone = view.selected.and_then(|key| view.keys.index_of(key));
-        frame.list_detail(
-            x,
-            y,
-            width,
-            height,
-            260.0,
-            selected_zone.is_some(),
-            "Add a zone to get started",
-            |frame, pane| match pane {
-                Pane::List(rect) => {
-                    self.draw_scenario_zone_list(frame, model, index, rect.x, rect.y, rect.width, rect.height)
-                }
-                Pane::Detail(rect) => {
-                    if let Some(zone_index) = selected_zone {
-                        self.draw_scenario_zone_detail(
-                            frame,
-                            model,
-                            index,
-                            zone_index,
-                            rect.x,
-                            rect.y,
-                            rect.width,
-                            rect.height,
-                        );
-                    }
-                }
-            },
-        );
+        let (list_rect, detail_rect) = frame.split_panes("scen:zones", x, y, width, height, 280.0);
+        frame.ui.push_clip(list_rect.x, list_rect.y, list_rect.width, list_rect.height);
+        self.draw_scenario_zone_list(frame, model, index, list_rect);
+        frame.ui.pop_clip();
+        frame.ui.push_clip(detail_rect.x, detail_rect.y, detail_rect.width, detail_rect.height);
+        match selected_zone {
+            Some(zone_index) => self.draw_scenario_zone_detail(frame, model, index, zone_index, detail_rect),
+            None => frame.empty_detail(detail_rect, "Add a zone to get started"),
+        }
+        frame.ui.pop_clip();
         if let Some((key, zone_index)) = self.pending_zone_remove.take()
             && key == scenario_key
         {
@@ -503,11 +491,11 @@ impl ScenarioTab {
             let removed_zone = scenario.zones.remove(zone_index);
             // A removed zone is off the table too.
             scenario.zone_placements.retain(|placement| placement.zone_id != removed_zone.id);
-            let zones = &scenario.zones;
+            let count = scenario.zones.len();
             let view = self.zones_views.entry(scenario_key).or_default();
             view.keys.removed(zone_index);
-            let count = zones.len();
             view.selected = (count > 0).then(|| view.keys.key(zone_index.min(count - 1)));
+            frame.ui.toast(&format!("Deleted zone \"{}\". Undo with Ctrl+Z.", removed_zone.name), None);
         }
     }
 
@@ -526,116 +514,81 @@ impl ScenarioTab {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_scenario_zone_list(
-        &mut self,
-        frame: &mut Frame,
-        model: &mut EditorModel,
-        index: usize,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    ) {
-        let palette = frame.palette();
+    /// The scenario's zones in the shared list: Add, Duplicate and Delete in the row menu.
+    fn draw_scenario_zone_list(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize, rect: Rect) {
         let scenario_key = self.keys.key(index);
-        frame.fill_rect(x, y, width, height, 0.0, palette.surface_container);
         let scenario = &mut model.game.scenarios[index];
-        let action = SectionAction { label: "Add Zone", icon: Some("add"), id: "scen:zadd", disabled: false };
-        let (header_height, add) = frame.section_header(
-            "scen:zlist",
-            "Zones",
-            x + 16.0,
-            y + 12.0,
-            width - 32.0,
-            Some(scenario.zones.len()),
-            None,
-            Some(action),
-        );
         let view = self.zones_views.entry(scenario_key).or_default();
-        if add {
+        let rows: Vec<ListRow> = scenario
+            .zones
+            .iter()
+            .enumerate()
+            .map(|(zone_index, zone)| ListRow {
+                key: view.keys.key(zone_index),
+                title: zone.name.clone(),
+                subtitle: ScenarioTab::scenario_zone_badge(zone),
+                leading: RowLeading::Icon(if zone.kind == ZoneKind::Card { "layers" } else { "widgets" }),
+                badge: None,
+                can_duplicate: true,
+            })
+            .collect();
+        let list = MasterList {
+            id: "scen:zlist",
+            title: "Zones",
+            add_label: "Add Zone",
+            info: Some("Zones that exist only in this scenario. They are always shared by every player."),
+            rows: &rows,
+            selected: view.selected,
+            reorderable: true,
+            add_disabled: false,
+        };
+        let response = frame.master_list(&list, rect, |_, _, _, _| 0.0);
+        if response.add_clicked {
             scenario.zones.push(ZoneDefinition { shared: true, ..ZoneDefinition::new(new_v4_uuid(), "New Zone") });
             view.keys.sync(scenario.zones.len());
             view.selected = Some(view.keys.key(scenario.zones.len() - 1));
         }
-        let list_y = y + 12.0 + header_height + 8.0;
-        let scroll_id = format!("scen:zlist:scroll:{scenario_key}");
-        let offset = frame.begin_scroll(&scroll_id, x, list_y, width, y + height - list_y);
-        let reorder = Reorder::begin(frame, &format!("scen:zones:{scenario_key}"));
-        let mut row_y = list_y - offset;
-        for zone_index in 0..scenario.zones.len() {
-            let key = view.keys.key(zone_index);
-            let zone = &scenario.zones[zone_index];
-            let (row_x, row_width) = (x + 8.0, width - 16.0);
-            let is_selected = view.selected == Some(key);
-            let region = frame.ui.region(
-                &format!("scen:zrow:{key}"),
-                row_x + 40.0,
-                row_y,
-                row_width - 40.0,
-                ROW_HEIGHT,
-                RegionOptions::hand(),
-            );
-            if is_selected {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, palette.secondary_container);
-            } else if region.hovered {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, with_alpha(palette.on_surface, 0.05));
-            }
-            reorder.handle(frame, zone_index, row_x, row_y + (ROW_HEIGHT - 40.0) / 2.0, row_y, ROW_HEIGHT);
-            let foreground = if is_selected { palette.on_secondary_container } else { palette.on_surface };
-            let icon = if zone.kind == ZoneKind::Card { "layers" } else { "widgets" };
-            let icon_color = if is_selected { foreground } else { palette.on_surface_variant };
-            frame.icon(icon, row_x + 42.0, row_y + (ROW_HEIGHT - 20.0) / 2.0, 20.0, icon_color);
-            let text_x = row_x + 72.0;
-            let name = if zone.name.is_empty() { "(unnamed zone)" } else { zone.name.as_str() };
-            let mut name_options =
-                TextOptions::new().width(row_x + row_width - 8.0 - text_x).ellipsis().color(foreground);
-            if is_selected {
-                name_options = name_options.medium();
-            }
-            frame.text(name, text_x, row_y + 9.0, name_options);
-            let options = TextOptions::new()
-                .width(row_x + row_width - 8.0 - text_x)
-                .ellipsis()
-                .size(12.0)
-                .color(palette.on_surface_variant);
-            frame.text(&ScenarioTab::scenario_zone_badge(zone), text_x, row_y + 30.0, options);
-            if region.clicked {
-                view.selected = Some(key);
-                frame.ui.blur();
-            }
-            row_y += ROW_HEIGHT + 2.0;
+        if let Some(key) = response.clicked {
+            view.selected = Some(key);
+            frame.ui.blur();
         }
-        if let Some((from, to)) = reorder.finish(frame, x + 8.0, width - 16.0) {
+        if let Some((from, to)) = response.moved {
             move_item(&mut scenario.zones, from, to);
             view.keys.moved(from, to);
         }
-        frame.end_scroll(
-            &scroll_id,
-            scenario.zones.len() as f32 * (ROW_HEIGHT + 2.0) + 12.0,
-            &ScrollbarStyle::default(),
-        );
+        if let Some((key, action)) = response.row_action
+            && let Some(zone_index) = view.keys.index_of(key)
+        {
+            match action {
+                RowAction::Delete => self.pending_zone_remove = Some((scenario_key, zone_index)),
+                RowAction::Duplicate => {
+                    let mut copy = scenario.zones[zone_index].clone();
+                    copy.id = new_v4_uuid();
+                    copy.name = format!("{} copy", copy.name);
+                    scenario.zones.push(copy);
+                    view.keys.sync(scenario.zones.len());
+                    view.selected = Some(view.keys.key(scenario.zones.len() - 1));
+                }
+            }
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// One scenario zone, as cards: its name and kind, then what depends on the kind.
     fn draw_scenario_zone_detail(
         &mut self,
         frame: &mut Frame,
         model: &mut EditorModel,
         index: usize,
         zone_index: usize,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        rect: Rect,
     ) {
         let palette = frame.palette();
         let scenario_key = self.keys.key(index);
         let zone_key = self.zones_views.entry(scenario_key).or_default().keys.key(zone_index);
         let id = format!("scen:zone:{zone_key}");
-        let offset = frame.begin_scroll("scen:zdetail", x, y, width, height);
-        let (column_x, column_width) = column(x, width);
-        let mut row_y = y + PAD - offset;
+        let offset = frame.begin_scroll("scen:zdetail", rect.x, rect.y, rect.width, rect.height);
+        let (x, width) = (rect.x + PAD, rect.width - 2.0 * PAD);
+        let mut row_y = rect.y + PAD - offset;
         let card_choices: Vec<Choice<String>> =
             model.game.cards().iter().map(|card| Choice::new(card.id.clone(), card.card_title.clone())).collect();
         let bag_images = bag_token_images(&model.game, &model.folder_path);
@@ -645,218 +598,179 @@ impl ScenarioTab {
         // Scenario zones are always shared.
         zone.shared = true;
 
-        let name = if zone.name.is_empty() { "(unnamed zone)".to_string() } else { zone.name.clone() };
-        let options = TextOptions::new().size(20.0).medium().middle_of(40.0).width(column_width - 160.0).ellipsis();
-        frame.text(&name, column_x, row_y, options);
-        let delete_id = format!("{id}:del");
-        let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id(&delete_id);
-        let delete_width = frame.button_width("Delete Zone", &delete_options);
-        if frame.button(
-            "Delete Zone",
-            column_x + column_width - delete_width,
-            row_y,
-            Some(delete_width),
-            Some(40.0),
-            &delete_options,
-        ) {
+        let title = if zone.name.is_empty() { "(unnamed zone)".to_string() } else { zone.name.clone() };
+        let delete = frame.detail_header(&id, x, row_y, width, &title, "Delete Zone");
+        if delete {
             self.pending_zone_remove = Some((scenario_key, zone_index));
         }
-        row_y += 40.0 + 16.0;
-        let half_width = (column_width - GAP) / 2.0;
-        frame.text_field(
-            &format!("{id}:name"),
-            column_x,
-            row_y,
-            half_width,
-            &mut zone.name,
-            &TextFieldOptions::label("Zone Name"),
-        );
-        frame.text_field(
-            &format!("{id}:id"),
-            column_x + half_width + GAP,
-            row_y,
-            half_width,
-            &mut zone.id,
-            &TextFieldOptions::label("Zone ID"),
-        );
-        row_y += FIELD_HEIGHT + 20.0;
-        zone.kind = frame.segmented(
-            &format!("{id}:kind"),
-            column_x,
-            row_y,
-            column_width.min(320.0),
-            &kind_choices(),
-            zone.kind,
-            None,
-            false,
-        );
-        row_y += 40.0 + 20.0;
+        row_y += DETAIL_HEADER_HEIGHT;
 
-        if zone.kind == ZoneKind::Widget {
-            let options = DropdownOptions { label: Some("Widget Type"), ..DropdownOptions::default() };
-            zone.widget_kind = frame.dropdown(
-                &format!("{id}:wkind"),
-                column_x,
-                row_y,
-                half_width,
-                &widget_kind_choices(),
-                zone.widget_kind,
-                &options,
+        let mut layout = FormLayout::new(x, row_y, width, 420.0, 2, 16.0);
+        place_form_card(frame, &mut layout, &format!("{id}:zone"), "Zone", |frame, x, y, width| {
+            frame.text_field(&format!("{id}:name"), x, y, width, &mut zone.name, &TextFieldOptions::label("Zone Name"));
+            let mut used = FIELD_HEIGHT + GAP;
+            frame.text_field(
+                &format!("{id}:id"),
+                x,
+                y + used,
+                width,
+                &mut zone.id,
+                &TextFieldOptions::label("Zone ID"),
             );
-            let side_x = column_x + half_width + GAP;
-            frame.text(
-                "Side",
-                side_x,
-                row_y + 4.0,
-                TextOptions::new().middle_of(40.0).color(palette.on_surface_variant),
-            );
-            zone.side = frame.segmented(
-                &format!("{id}:side"),
-                side_x + 40.0,
-                row_y + 4.0,
-                half_width - 40.0,
-                &side_choices(),
-                zone.side,
+            used += FIELD_HEIGHT + GAP;
+            zone.kind = frame.segmented(
+                &format!("{id}:kind"),
+                x,
+                y + used,
+                width.min(320.0),
+                &kind_choices(),
+                zone.kind,
                 None,
                 false,
             );
-            row_y += FIELD_HEIGHT + GAP;
-            let mut pick = None;
-            if zone.widget_kind == ZoneWidgetKind::TokenBag {
-                row_y += draw_token_bag_fields(
-                    frame,
-                    &folder,
-                    &bag_images,
-                    zone,
-                    &id,
-                    column_x,
-                    row_y,
-                    column_width,
-                    &mut pick,
+            used + 40.0
+        });
+
+        let mut pick = None;
+        if zone.kind == ZoneKind::Widget {
+            place_form_card(frame, &mut layout, &format!("{id}:widget"), "Widget", |frame, x, y, width| {
+                let options = DropdownOptions { label: Some("Widget Type"), ..DropdownOptions::default() };
+                zone.widget_kind = frame.dropdown(
+                    &format!("{id}:wkind"),
+                    x,
+                    y,
+                    width,
+                    &widget_kind_choices(),
+                    zone.widget_kind,
+                    &options,
                 );
-            } else {
-                row_y += draw_counter_fields(
-                    frame,
-                    &folder,
-                    &game_colors,
-                    zone,
-                    &id,
-                    column_x,
-                    row_y,
-                    column_width,
-                    &mut pick,
+                let mut used = FIELD_HEIGHT + GAP;
+                frame.text("Side", x, y + used, TextOptions::new().middle_of(40.0).color(palette.on_surface_variant));
+                zone.side = frame.segmented(
+                    &format!("{id}:side"),
+                    x + 48.0,
+                    y + used,
+                    (width - 48.0).min(280.0),
+                    &side_choices(),
+                    zone.side,
+                    None,
+                    false,
                 );
-            }
-            if let Some(pick) = pick {
-                let chooser = pick.chooser(&model.game, &folder);
-                self.chooser = Some((chooser, ChooserTarget::Zone { scenario: scenario_key, zone: zone_key, pick }));
-            }
-            row_y += PAD;
-            frame.end_scroll("scen:zdetail", row_y + offset - y, &ScrollbarStyle::default());
-            return;
-        }
-
-        row_y += frame.spaced_group_label("Display", column_x, row_y, column_width);
-        frame.text("Side", column_x, row_y + 4.0, TextOptions::new().middle_of(40.0).color(palette.on_surface_variant));
-        zone.side = frame.segmented(
-            &format!("{id}:side"),
-            column_x + 40.0,
-            row_y + 4.0,
-            half_width - 40.0,
-            &side_choices(),
-            zone.side,
-            None,
-            false,
-        );
-        let options = DropdownOptions { label: Some("Zone Orientation"), ..DropdownOptions::default() };
-        zone.orientation = frame.dropdown(
-            &format!("{id}:orient"),
-            column_x + half_width + GAP,
-            row_y,
-            half_width,
-            &orientation_choices(),
-            zone.orientation,
-            &options,
-        );
-        row_y += FIELD_HEIGHT + 8.0;
-
-        row_y += frame.spaced_group_label("Behavior", column_x, row_y, column_width);
-        let (mut face_up, mut shuffleable, mut auto_shuffle, mut discard) =
-            (zone.face_up, zone.shuffleable, zone.auto_shuffle, zone.is_discard_pile);
-        let mut rows = vec![
-            ToggleRow {
-                id: format!("{id}:faceup"),
-                label: "Face Up",
-                help: Some("Cards in this zone show their real face"),
-                value: &mut face_up,
-                disabled: false,
-            },
-            ToggleRow {
-                id: format!("{id}:shuffleable"),
-                label: "Shuffleable",
-                help: Some("Show a shuffle button for this zone"),
-                value: &mut shuffleable,
-                disabled: false,
-            },
-            ToggleRow {
-                id: format!("{id}:autoshuffle"),
-                label: "Auto Shuffle",
-                help: Some("Randomize this zone's order when the scenario loads"),
-                value: &mut auto_shuffle,
-                disabled: false,
-            },
-            ToggleRow {
-                id: format!("{id}:discard"),
-                label: "Is Discard Pile",
-                help: Some("Pressing D sends a hovered table card here"),
-                value: &mut discard,
-                disabled: false,
-            },
-        ];
-        row_y += frame.toggle_grid(&mut rows, column_x, row_y, column_width);
-        drop(rows);
-        (zone.face_up, zone.shuffleable, zone.auto_shuffle, zone.is_discard_pile) =
-            (face_up, shuffleable, auto_shuffle, discard);
-
-        row_y += frame.spaced_group_label("Contents", column_x, row_y, column_width);
-        let (deals, toggle_height) = frame.toggle_row(
-            &format!("{id}:deals"),
-            "Loads Built Deck",
-            Some("Deals from a named subdeck built in this scenario's Deck Builder sub-view, instead of the entries below"),
-            column_x,
-            row_y,
-            column_width,
-            zone.deals_built_deck,
-            false,
-        );
-        zone.deals_built_deck = deals;
-        row_y += toggle_height + 8.0;
-        if zone.deals_built_deck {
-            deck_type_field(
-                frame,
-                &format!("{id}:decktypetext"),
-                &format!("{id}:decktype"),
-                "Deck Name",
-                None,
-                &mut zone.deck_type,
-                column_x,
-                row_y,
-                column_width.min(360.0),
-            );
-            row_y += FIELD_HEIGHT + 4.0;
-            let message = format!("Cards come from the \"{}\" deck in the Deck Builder sub-view.", zone.deck_type);
-            frame.text(
-                &message,
-                column_x,
-                row_y,
-                TextOptions::new().width(column_width).color(palette.on_surface_variant),
-            );
-            row_y += 24.0;
+                used += 40.0 + GAP;
+                if zone.widget_kind == ZoneWidgetKind::TokenBag {
+                    used +=
+                        draw_token_bag_fields(frame, &folder, &bag_images, zone, &id, x, y + used, width, &mut pick);
+                } else {
+                    used += draw_counter_fields(frame, &folder, &game_colors, zone, &id, x, y + used, width, &mut pick);
+                }
+                used
+            });
         } else {
-            row_y += draw_card_entries(frame, &card_choices, &mut zone.entries, &id, column_x, row_y, column_width);
+            place_form_card(frame, &mut layout, &format!("{id}:display"), "Display", |frame, x, y, width| {
+                frame.text("Side", x, y, TextOptions::new().middle_of(40.0).color(palette.on_surface_variant));
+                zone.side = frame.segmented(
+                    &format!("{id}:side"),
+                    x + 48.0,
+                    y,
+                    (width - 48.0).min(280.0),
+                    &side_choices(),
+                    zone.side,
+                    None,
+                    false,
+                );
+                let used = 40.0 + GAP;
+                let options = DropdownOptions { label: Some("Zone Orientation"), ..DropdownOptions::default() };
+                zone.orientation = frame.dropdown(
+                    &format!("{id}:orient"),
+                    x,
+                    y + used,
+                    width,
+                    &orientation_choices(),
+                    zone.orientation,
+                    &options,
+                );
+                used + FIELD_HEIGHT
+            });
+            place_form_card(frame, &mut layout, &format!("{id}:behavior"), "Behavior", |frame, x, y, width| {
+                let (mut face_up, mut shuffleable, mut auto_shuffle, mut discard) =
+                    (zone.face_up, zone.shuffleable, zone.auto_shuffle, zone.is_discard_pile);
+                let mut rows = vec![
+                    ToggleRow {
+                        id: format!("{id}:faceup"),
+                        label: "Face Up",
+                        help: Some("Cards in this zone show their real face"),
+                        value: &mut face_up,
+                        disabled: false,
+                    },
+                    ToggleRow {
+                        id: format!("{id}:shuffleable"),
+                        label: "Shuffleable",
+                        help: Some("Show a shuffle button for this zone"),
+                        value: &mut shuffleable,
+                        disabled: false,
+                    },
+                    ToggleRow {
+                        id: format!("{id}:autoshuffle"),
+                        label: "Auto Shuffle",
+                        help: Some("Randomize this zone's order when the scenario loads"),
+                        value: &mut auto_shuffle,
+                        disabled: false,
+                    },
+                    ToggleRow {
+                        id: format!("{id}:discard"),
+                        label: "Is Discard Pile",
+                        help: Some("Pressing D sends a hovered table card here"),
+                        value: &mut discard,
+                        disabled: false,
+                    },
+                ];
+                let used = frame.toggle_grid(&mut rows, x, y, width);
+                drop(rows);
+                (zone.face_up, zone.shuffleable, zone.auto_shuffle, zone.is_discard_pile) =
+                    (face_up, shuffleable, auto_shuffle, discard);
+                used
+            });
+            place_form_card(frame, &mut layout, &format!("{id}:contents"), "Contents", |frame, x, y, width| {
+                let (deals, toggle_height) = frame.toggle_row(
+                    &format!("{id}:deals"),
+                    "Loads Built Deck",
+                    Some("Deals from a named subdeck built in this scenario's Deck Builder view, instead of the entries below"),
+                    x,
+                    y,
+                    width,
+                    zone.deals_built_deck,
+                    false,
+                );
+                zone.deals_built_deck = deals;
+                let mut used = toggle_height + 8.0;
+                if zone.deals_built_deck {
+                    deck_type_field(
+                        frame,
+                        &format!("{id}:decktypetext"),
+                        &format!("{id}:decktype"),
+                        "Deck Name",
+                        None,
+                        &mut zone.deck_type,
+                        x,
+                        y + used,
+                        width.min(360.0),
+                    );
+                    used += FIELD_HEIGHT + 4.0;
+                    let message = format!("Cards come from the \"{}\" deck in the Deck Builder view.", zone.deck_type);
+                    let options = TextOptions::new().width(width).color(palette.on_surface_variant);
+                    frame.text(&message, x, y + used, options);
+                    used + frame.text_height(&message, width, 14.0, Weight::Regular)
+                } else {
+                    used + draw_card_entries(frame, &card_choices, &mut zone.entries, &id, x, y + used, width)
+                }
+            });
         }
-        row_y += PAD;
-        frame.end_scroll("scen:zdetail", row_y + offset - y, &ScrollbarStyle::default());
+        if let Some(pick) = pick {
+            let chooser = pick.chooser(&model.game, &folder);
+            self.chooser = Some((chooser, ChooserTarget::Zone { scenario: scenario_key, zone: zone_key, pick }));
+        }
+        row_y = layout.bottom() + PAD;
+        frame.end_scroll("scen:zdetail", row_y + offset - rect.y, &ScrollbarStyle::default());
     }
 
     // -----------------------------------------------------------------------
@@ -927,7 +841,7 @@ impl ScenarioTab {
         height: f32,
     ) {
         let palette = frame.palette();
-        let game = model.game.clone();
+        let game = &model.game;
         let mut row_y = y;
         let has_scenario_cards = game.cards().iter().any(|card| card.is_scenario_card);
         if has_scenario_cards {
@@ -943,20 +857,20 @@ impl ScenarioTab {
             );
             row_y += 12.0 + 40.0 + 12.0;
         }
-        let filters = self.deck_filters.get_or_insert_with(|| CardFilterState::new(&game));
+        let filters = self.deck_filters.get_or_insert_with(|| CardFilterState::new(game));
         let (filters_bottom, _) =
-            frame.card_filters("scendeck", filters, &game, x + 12.0, row_y, width - 24.0, false, &[]);
+            frame.card_filters("scendeck", filters, game, x + 12.0, row_y, width - 24.0, false, &[]);
         row_y = frame.card_search(
             "scendeck",
             filters,
-            &game,
+            game,
             x + 12.0,
             filters_bottom + 12.0,
             width - 24.0,
             Some(palette.surface),
             None,
         ) + 4.0;
-        let mut visible: Vec<&CardDefinition> = filters.visible(&game);
+        let mut visible: Vec<&CardDefinition> = filters.visible(game);
         if has_scenario_cards {
             visible.retain(|card| card.is_scenario_card == self.deck_pool_scenario);
         }
@@ -1034,6 +948,7 @@ impl ScenarioTab {
         }
     }
 
+    /// The deck being built: each card with its copies and explicit minus and plus buttons.
     #[allow(clippy::too_many_arguments)]
     fn draw_deck_list(
         frame: &mut Frame,
@@ -1047,51 +962,76 @@ impl ScenarioTab {
     ) {
         let palette = frame.palette();
         let entries: Vec<DeckEntry> = model.game.scenarios[index].entries_for(deck_type).to_vec();
+        let total: i64 = entries.iter().map(|entry| entry.quantity).sum();
+        let header = format!("In this deck: {total}{}", if total == 1 { " card" } else { " cards" });
+        let header_height = 44.0;
+        frame.text(&header, x + 16.0, y, TextOptions::new().medium().middle_of(header_height).width(width - 32.0));
+        frame.divider(x, y + header_height, width, None);
+        let (list_y, list_height) = (y + header_height + 1.0, height - header_height - 1.0);
         if entries.is_empty() {
             let options =
-                TextOptions::new().width(width).middle_of(height).centered().color(palette.on_surface_variant);
-            frame.text("Click a card to add it", x, y, options);
+                TextOptions::new().width(width).middle_of(list_height).centered().color(palette.on_surface_variant);
+            frame.text("Click a card to add it", x, list_y, options);
             return;
         }
         let row_height = 48.0;
-        let offset = frame.begin_scroll("scendecklist", x, y, width, height);
-        let mut remove = None;
+        let offset = frame.begin_scroll("scendecklist", x, list_y, width, list_height);
+        let mut change: Option<(String, bool)> = None;
         for (row, entry) in entries.iter().enumerate() {
-            let row_y = y + row as f32 * row_height - offset;
-            if row_y + row_height > y && row_y < y + height {
-                let title = model
-                    .game
-                    .card_by_id(&entry.definition_id)
-                    .map_or(entry.definition_id.as_str(), |card| card.card_title.as_str());
-                let region = frame.ui.region(
-                    &format!("scendeckrow:{}", entry.definition_id),
-                    x,
-                    row_y,
-                    width,
-                    row_height,
-                    RegionOptions::hand(),
-                );
-                if region.hovered {
-                    frame.fill_rect(x, row_y, width, row_height, 0.0, with_alpha(palette.on_surface, 0.08));
-                }
-                let trailing = format!("×{}", entry.quantity);
-                let trailing_width = frame.text_width(&trailing, 14.0, Weight::Regular);
-                let options = TextOptions::new().middle_of(row_height).width(width - 48.0 - trailing_width).ellipsis();
-                frame.text(title, x + 16.0, row_y, options);
-                let options = TextOptions::new()
-                    .width(width - 16.0)
-                    .middle_of(row_height)
-                    .right()
-                    .color(palette.on_surface_variant);
-                frame.text(&trailing, x, row_y, options);
-                if region.clicked {
-                    remove = Some(entry.definition_id.clone());
-                }
+            let row_y = list_y + row as f32 * row_height - offset;
+            if row_y + row_height <= list_y || row_y >= list_y + list_height {
+                continue;
             }
+            let title = model
+                .game
+                .card_by_id(&entry.definition_id)
+                .map_or(entry.definition_id.as_str(), |card| card.card_title.as_str());
+            let region = frame.ui.region(
+                &format!("scendeckrow:{}", entry.definition_id),
+                x,
+                row_y,
+                width,
+                row_height,
+                RegionOptions::cursor("arrow"),
+            );
+            if region.hovered {
+                frame.fill_rect(x, row_y, width, row_height, 0.0, with_alpha(palette.on_surface, 0.06));
+            }
+            // Right to left: plus, the count, minus.
+            let button = IconButtonOptions::default();
+            let plus_id = format!("scendeckplus:{}", entry.definition_id);
+            let plus_x = x + width - 8.0 - 36.0;
+            let plus =
+                IconButtonOptions { size: Some(36.0), id: Some(&plus_id), tooltip: Some("Add a copy"), ..button };
+            if frame.icon_button("add", plus_x, row_y + (row_height - 36.0) / 2.0, &plus) {
+                change = Some((entry.definition_id.clone(), true));
+            }
+            let count = format!("{}", entry.quantity);
+            let count_width = 28.0;
+            let count_x = plus_x - count_width;
+            let options = TextOptions::new().width(count_width).middle_of(row_height).centered().medium();
+            frame.text(&count, count_x, row_y, options);
+            let minus_id = format!("scendeckminus:{}", entry.definition_id);
+            let minus_x = count_x - 36.0;
+            let minus = IconButtonOptions {
+                size: Some(36.0),
+                id: Some(&minus_id),
+                tooltip: Some("Remove a copy"),
+                ..IconButtonOptions::default()
+            };
+            if frame.icon_button("remove", minus_x, row_y + (row_height - 36.0) / 2.0, &minus) {
+                change = Some((entry.definition_id.clone(), false));
+            }
+            let options = TextOptions::new().middle_of(row_height).width(minus_x - x - 24.0).ellipsis();
+            frame.text(title, x + 16.0, row_y, options);
         }
         frame.end_scroll("scendecklist", entries.len() as f32 * row_height, &ScrollbarStyle::default());
-        if let Some(definition_id) = remove {
-            ScenarioTab::remove_deck_copy(&mut model.game.scenarios[index], deck_type, &definition_id);
+        match change {
+            Some((definition_id, true)) => ScenarioTab::add_deck_copy(frame, model, index, deck_type, &definition_id),
+            Some((definition_id, false)) => {
+                ScenarioTab::remove_deck_copy(&mut model.game.scenarios[index], deck_type, &definition_id)
+            }
+            None => {}
         }
     }
 
@@ -1137,17 +1077,27 @@ impl ScenarioTab {
                 .map(|(deck_type, label)| Choice::new(deck_type.clone(), slot_label(deck_type, label)))
                 .collect();
             let options = DropdownOptions { height: Some(40.0), size: Some(14.0), ..DropdownOptions::default() };
-            active = frame.dropdown("scen:deckslots", x + 12.0, row_y + 12.0, width - 24.0, &choices, active, &options);
+            active = frame.dropdown("scen:deckslots", x + 12.0, row_y + 12.0, width - 56.0, &choices, active, &options);
             row_y += 12.0 + 40.0 + 12.0;
         } else {
             let label = slot_label(&slots[0].0, &slots[0].1);
-            frame.text(&label, x + 12.0, row_y + 12.0, TextOptions::new().bold().width(width - 24.0).ellipsis());
+            frame.text(&label, x + 12.0, row_y + 12.0, TextOptions::new().bold().width(width - 56.0).ellipsis());
             row_y += 12.0 + 20.0 + 12.0;
         }
         self.active_deck_type.insert(scenario_key, active.clone());
+        frame.info_icon(
+            "scen:deck:legend",
+            x + width - 12.0 - 18.0,
+            y + 12.0 + if slots.len() > 1 { 11.0 } else { 1.0 },
+            concat!(
+                "Click a card to add a copy. On each card, the badge at the top right is how many copies are in ",
+                "this deck, and the badge at the top left is how many copies the game says are owned (the most ",
+                "you can add)."
+            ),
+        );
         frame.divider(x, row_y, width, None);
         row_y += 1.0;
-        let deck_width = 240.0;
+        let deck_width = 300.0;
         let pool_width = width - deck_width - 1.0;
         frame.fill_rect(x + pool_width, row_y, 1.0, y + height - row_y, 0.0, palette.outline_variant);
         self.draw_deck_pool(frame, model, index, &active, x, row_y, pool_width, y + height - row_y);
@@ -1431,6 +1381,20 @@ impl ScenarioTab {
         pressed
     }
 
+    /// The game as the Card Placement canvas reads it: refreshed at most twice a second, and
+    /// whenever the canvas has not been drawn for that long (so it is current when you return).
+    fn placement_game(&mut self, now: f64, model: &EditorModel) -> std::rc::Rc<gametable_core::models::GameDefinition> {
+        const MAXIMUM_AGE_SECONDS: f64 = 0.5;
+        if let Some((taken_at, game)) = &self.placement_snapshot
+            && now - *taken_at < MAXIMUM_AGE_SECONDS
+        {
+            return game.clone();
+        }
+        let game = std::rc::Rc::new(model.game.clone());
+        self.placement_snapshot = Some((now, game.clone()));
+        game
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_placement_view(
         &mut self,
@@ -1444,7 +1408,7 @@ impl ScenarioTab {
     ) {
         let palette = frame.palette();
         let folder = model.folder_path.clone();
-        let game = model.game.clone();
+        let game = self.placement_game(frame.ui.time(), model);
         let scenario_key = self.keys.key(index);
         let placement_count = model.game.scenarios[index].placements.len();
         let token_count = model.game.scenarios[index].token_placements.len();
