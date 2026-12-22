@@ -16,6 +16,7 @@ use crate::data::settings::keys;
 use crate::graphics::draw_list::Color;
 use crate::graphics::tessellation::DrawMode;
 use crate::screens::deck_library_dialog::{DeckLibraryDialog, LoadDeckResponse, SaveDeckDialog, SaveDeckResponse};
+use crate::screens::deck_paste::{PasteOutcome, PasteReview, format_deck_list, parse_deck_list};
 use crate::screens::rulebook_viewer::RulebookViewer;
 use crate::table::card_pool_grid::{CardZoom, any_card_turned};
 use crate::table::card_render::{CARD_HEIGHT, CardDraw, definition_faces, orientation_turns};
@@ -25,7 +26,7 @@ use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
 use crate::ui::overlays::{ContextMenu, DialogAction, DialogResponse, DialogSpec, MenuItem, MenuResponse};
-use crate::ui::theme::{NEON_CYAN, Weight, fixed, with_alpha};
+use crate::ui::theme::{NEON_CYAN, fixed, with_alpha};
 use crate::ui::widgets::{ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
 
 /// The deck list's width on the right.
@@ -95,6 +96,16 @@ impl DeckQuantities {
     }
 }
 
+/// Every deck's cards at one moment, for Undo and Redo. Which deck is shown is not part of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeckSnapshot {
+    quantities_by_slot: HashMap<String, DeckQuantities>,
+    is_starter: bool,
+}
+
+/// The most Undo steps kept.
+const MOST_UNDO_STEPS: usize = 200;
+
 /// The deck being built, separate from drawing so it can be tested.
 pub struct DeckBuilder {
     pub game: Rc<GameDefinition>,
@@ -112,6 +123,37 @@ impl DeckBuilder {
         let quantities_by_slot = slots.iter().map(|slot| (slot.deck_type.clone(), DeckQuantities::default())).collect();
         let active_deck_type = slots[0].deck_type.clone();
         DeckBuilder { game, slots, quantities_by_slot, active_deck_type, owned_quantities, is_starter: false }
+    }
+
+    pub fn snapshot(&self) -> DeckSnapshot {
+        DeckSnapshot { quantities_by_slot: self.quantities_by_slot.clone(), is_starter: self.is_starter }
+    }
+
+    pub fn restore(&mut self, snapshot: DeckSnapshot) {
+        self.quantities_by_slot = snapshot.quantities_by_slot;
+        self.is_starter = snapshot.is_starter;
+    }
+
+    /// Adds up to `count` copies of `id` to the deck `deck_type`, stopping where the collection runs
+    /// out. Returns how many went in.
+    pub fn add_copies_to(&mut self, deck_type: &str, id: &str, count: i64) -> i64 {
+        let mut added = 0;
+        for _ in 0..count {
+            if self.owned_limit(id).is_some_and(|limit| self.copies_in_deck(id) >= limit) {
+                break;
+            }
+            let Some(quantities) = self.quantities_by_slot.get_mut(deck_type) else { break };
+            quantities.add(id);
+            added += 1;
+        }
+        added
+    }
+
+    /// Empties one deck.
+    pub fn clear_deck(&mut self, deck_type: &str) {
+        if let Some(quantities) = self.quantities_by_slot.get_mut(deck_type) {
+            *quantities = DeckQuantities::default();
+        }
     }
 
     pub fn active(&self) -> &DeckQuantities {
@@ -308,6 +350,11 @@ pub struct DeckEditor {
     pending_leave: Option<LeaveAction>,
     /// The right-click menu of a deck list row, with the card it is for.
     deck_row_menu: Option<(ContextMenu<DeckRowMenuAction>, String)>,
+    /// The deck as it was before each change, newest last.
+    undo_steps: Vec<DeckSnapshot>,
+    redo_steps: Vec<DeckSnapshot>,
+    /// A pasted deck list being matched to cards, while lines still need an answer.
+    paste_review: Option<PasteReview>,
 }
 
 /// A choice in a deck list row's right-click menu.
@@ -343,6 +390,9 @@ impl DeckEditor {
             saved_deck: builder.deck_config(),
             pending_leave: None,
             deck_row_menu: None,
+            undo_steps: Vec::new(),
+            redo_steps: Vec::new(),
+            paste_review: None,
             builder,
             store,
             filters,
@@ -356,6 +406,117 @@ impl DeckEditor {
 
     pub fn builder_mut(&mut self) -> &mut DeckBuilder {
         &mut self.builder
+    }
+
+    /// Runs `change` on the deck and, when it did change something, keeps the deck as it was so
+    /// Undo can bring it back.
+    fn edit_deck<R>(&mut self, change: impl FnOnce(&mut DeckBuilder) -> R) -> R {
+        let before = self.builder.snapshot();
+        let result = change(&mut self.builder);
+        if self.builder.snapshot() != before {
+            self.undo_steps.push(before);
+            if self.undo_steps.len() > MOST_UNDO_STEPS {
+                self.undo_steps.remove(0);
+            }
+            self.redo_steps.clear();
+        }
+        result
+    }
+
+    fn undo(&mut self) {
+        if let Some(previous) = self.undo_steps.pop() {
+            self.redo_steps.push(self.builder.snapshot());
+            self.builder.restore(previous);
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.redo_steps.pop() {
+            self.undo_steps.push(self.builder.snapshot());
+            self.builder.restore(next);
+        }
+    }
+
+    /// A different deck was loaded or started: what came before can't be undone into it.
+    fn forget_undo_history(&mut self) {
+        self.undo_steps.clear();
+        self.redo_steps.clear();
+    }
+
+    /// Copies the deck to the clipboard as plain text, one "3 Title" line per card.
+    fn copy_deck_list(&mut self, frame: &mut Frame) {
+        let game = self.builder.game.clone();
+        let decks: Vec<(String, Vec<(String, i64)>)> = self
+            .builder
+            .slots
+            .iter()
+            .map(|slot| {
+                let quantities = &self.builder.quantities_by_slot[&slot.deck_type];
+                let cards = quantities
+                    .order
+                    .iter()
+                    .map(|id| {
+                        let title = game.card_by_id(id).map_or(id.clone(), |card| card.card_title.clone());
+                        (title, quantities.quantity[id])
+                    })
+                    .collect();
+                (slot.label.clone(), cards)
+            })
+            .collect();
+        let text = format_deck_list(&decks);
+        if text.is_empty() {
+            frame.ui.toast("The deck is empty, so there is nothing to copy.", None);
+            return;
+        }
+        frame.clipboard.set_text(&text);
+        let total: i64 = self.builder.quantities_by_slot.values().map(DeckQuantities::total).sum();
+        frame.ui.toast(&format!("Copied {total} cards to the clipboard as a list."), None);
+    }
+
+    /// Starts pasting the clipboard's deck list over the deck. Lines that name no card ask which card
+    /// was meant before anything changes.
+    fn paste_deck_list(&mut self, frame: &mut Frame) {
+        let text = frame.clipboard.get_text();
+        let lines = parse_deck_list(&text, &self.builder.slots);
+        if lines.is_empty() {
+            frame.ui.toast("The clipboard has no deck list. Copy one first, with a card title on each line.", None);
+            return;
+        }
+        let review = PasteReview::new(
+            lines,
+            &self.builder.game,
+            &self.builder.active_deck_type,
+            self.builder.owned_quantities.as_ref(),
+        );
+        self.paste_review = Some(review);
+    }
+
+    /// Puts the pasted cards into their decks, replacing what those decks held.
+    fn apply_paste(&mut self, frame: &mut Frame, outcome: PasteOutcome) {
+        if outcome.cards.is_empty() {
+            frame.ui.toast("No cards were pasted.", None);
+            return;
+        }
+        let (mut added, mut not_owned) = (0, 0);
+        self.edit_deck(|builder| {
+            for card in &outcome.cards {
+                builder.clear_deck(&card.deck_type);
+            }
+            for card in &outcome.cards {
+                let put_in = builder.add_copies_to(&card.deck_type, &card.card_id, card.count);
+                added += put_in;
+                not_owned += card.count - put_in;
+            }
+        });
+        let mut message = format!("Pasted {added} cards.");
+        if outcome.skipped_lines > 0 {
+            message.push_str(&format!(" Skipped {} unmatched lines.", outcome.skipped_lines));
+        }
+        if not_owned > 0 {
+            message.push_str(&format!(" {not_owned} copies are not in your collection."));
+        }
+        message.push_str(" Ctrl+Z undoes it.");
+        frame.ui.toast(&message, None);
     }
 
     /// Development hook (`GAMETABLE_DECK_SETUP=add,rulebook,leave`): adds one copy of the first five
@@ -428,6 +589,7 @@ impl DeckEditor {
     /// and search, as when the editor first opens. The empty deck counts as saved.
     fn start_new_deck(&mut self) {
         self.builder.clear();
+        self.forget_undo_history();
         self.filters = CardFilterState::new(&self.builder.game);
         self.hovered_id = None;
         self.mark_saved();
@@ -606,12 +768,12 @@ impl DeckEditor {
             self.hovered_id = hovered;
         }
         if let Some(id) = added
-            && let Err(message) = self.builder.add_copy(&id)
+            && let Err(message) = self.edit_deck(|builder| builder.add_copy(&id))
         {
             frame.ui.toast(&message, None);
         }
         if let Some(id) = removed {
-            self.builder.remove_copy(&id);
+            self.edit_deck(|builder| builder.remove_copy(&id));
         }
     }
 
@@ -732,10 +894,10 @@ right-click to remove one",
         }
         frame.end_scroll("de:deck", active.order.len() as f32 * DECK_ROW_HEIGHT, &ScrollbarStyle::default());
         if let Some(id) = remove {
-            self.builder.remove_copy(&id);
+            self.edit_deck(|builder| builder.remove_copy(&id));
         }
         if let Some(id) = add
-            && let Err(message) = self.builder.add_copy(&id)
+            && let Err(message) = self.edit_deck(|builder| builder.add_copy(&id))
         {
             frame.ui.toast(&message, None);
         }
@@ -768,8 +930,10 @@ right-click to remove one",
                 let card_id = card_id.clone();
                 self.deck_row_menu = None;
                 match action {
-                    DeckRowMenuAction::MoveTo(deck_type) => self.builder.move_all_copies(&card_id, &deck_type),
-                    DeckRowMenuAction::RemoveAllCopies => self.builder.remove_all_copies(&card_id),
+                    DeckRowMenuAction::MoveTo(deck_type) => {
+                        self.edit_deck(|builder| builder.move_all_copies(&card_id, &deck_type))
+                    }
+                    DeckRowMenuAction::RemoveAllCopies => self.edit_deck(|builder| builder.remove_all_copies(&card_id)),
                 }
             }
         }
@@ -789,6 +953,13 @@ right-click to remove one",
     }
 
     fn show_dialogs(&mut self, frame: &mut Frame) {
+        if let Some(mut review) = self.paste_review.take() {
+            let game = self.builder.game.clone();
+            match review.show(frame, &game) {
+                Some(outcome) => self.apply_paste(frame, outcome),
+                None => self.paste_review = Some(review),
+            }
+        }
         if let Some(mut dialog) = self.open_dialog.take() {
             let response = self.with_store(frame, |_, frame, store| dialog.show(frame, store));
             match response {
@@ -797,6 +968,7 @@ right-click to remove one",
                     for message in self.builder.load_deck(&deck) {
                         frame.ui.toast(&message, None);
                     }
+                    self.forget_undo_history();
                     self.mark_saved();
                 }
                 LoadDeckResponse::Closed => {}
@@ -846,6 +1018,16 @@ impl Screen for DeckEditor {
         if !is_repeat && key == "r" && frame.keyboard.ctrl() {
             self.toggle_rulebook(frame);
         }
+        let editing_text = frame.ui.focus.is_some();
+        let dialog_open = self.paste_review.is_some() || self.open_dialog.is_some() || self.save_dialog.is_some();
+        if frame.keyboard.ctrl() && !editing_text && !dialog_open {
+            match key {
+                "z" if frame.keyboard.shift() => self.redo(),
+                "z" => self.undo(),
+                "y" => self.redo(),
+                _ => {}
+            }
+        }
     }
 
     fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
@@ -856,6 +1038,25 @@ impl Screen for DeckEditor {
             ToolbarAction { icon: "note_add", tooltip: "New Deck", id: Some("de:new"), disabled: false },
             ToolbarAction { icon: "folder_open", tooltip: "Open Deck...", id: Some("de:open"), disabled: false },
             ToolbarAction { icon: "save", tooltip: "Save Deck...", id: Some("de:save"), disabled: false },
+            ToolbarAction {
+                icon: "undo",
+                tooltip: "Undo (Ctrl+Z)",
+                id: Some("de:undo"),
+                disabled: self.undo_steps.is_empty(),
+            },
+            ToolbarAction {
+                icon: "redo",
+                tooltip: "Redo (Ctrl+Y)",
+                id: Some("de:redo"),
+                disabled: self.redo_steps.is_empty(),
+            },
+            ToolbarAction { icon: "content_copy", tooltip: "Copy Deck List", id: Some("de:copylist"), disabled: false },
+            ToolbarAction {
+                icon: "content_paste",
+                tooltip: "Paste Deck List (replaces the deck)",
+                id: Some("de:pastelist"),
+                disabled: false,
+            },
         ];
         let clicked = frame.editor_toolbar(x, y, width, &title, &actions);
         let (body_y, body_height) = (y + EDITOR_TOOLBAR_HEIGHT + 1.0, height - EDITOR_TOOLBAR_HEIGHT - 1.0);
@@ -880,6 +1081,10 @@ impl Screen for DeckEditor {
             Some(0) => self.leave_or_confirm(frame, LeaveAction::NewDeck),
             Some(1) => self.leave_or_confirm(frame, LeaveAction::OpenDeck),
             Some(2) => self.save_deck(frame),
+            Some(3) => self.undo(),
+            Some(4) => self.redo(),
+            Some(5) => self.copy_deck_list(frame),
+            Some(6) => self.paste_deck_list(frame),
             _ => {}
         }
         self.show_dialogs(frame);
@@ -1082,6 +1287,127 @@ mod tests {
         assert_eq!(editor.builder.active().total(), 0);
         assert!(!editor.has_unsaved_changes());
         assert_eq!(pops(&harness), 0);
+    }
+
+    #[test]
+    fn undo_and_redo_step_through_the_changes() {
+        let mut editor = DeckEditor::new(game(), None, None);
+        editor.edit_deck(|builder| builder.add_copy("a")).unwrap();
+        editor.edit_deck(|builder| builder.add_copy("b")).unwrap();
+        // A refused change (nothing changed) is not a step.
+        editor.edit_deck(|builder| builder.remove_copy("c"));
+        assert_eq!(editor.undo_steps.len(), 2);
+
+        editor.undo();
+        assert_eq!(editor.builder.active().order, ["a"]);
+        editor.undo();
+        assert!(editor.builder.active().order.is_empty());
+        editor.redo();
+        assert_eq!(editor.builder.active().order, ["a"]);
+
+        // A new change ends the redo line.
+        editor.edit_deck(|builder| builder.add_copy("c")).unwrap();
+        assert!(editor.redo_steps.is_empty());
+        editor.undo();
+        assert_eq!(editor.builder.active().order, ["a"]);
+    }
+
+    #[test]
+    fn a_copied_list_pastes_back_and_can_be_undone() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        editor.builder_mut().add_copy("a").unwrap();
+        harness.frame(|frame| {
+            frame.clipboard.set_text(
+                "# Draw Pile
+2 A
+1 B
+
+# Sideboard
+1 C
+",
+            );
+            editor.paste_deck_list(frame);
+        });
+        draw_editor(&mut harness, &mut editor);
+        assert!(editor.paste_review.is_none(), "every line matched, so nothing to ask");
+        assert_eq!(
+            editor.builder.quantities_by_slot["main_deck"].quantity["a"], 2,
+            "the pasted deck replaces the old one"
+        );
+        assert_eq!(editor.builder.quantities_by_slot["main_deck"].quantity["b"], 1);
+        assert_eq!(editor.builder.quantities_by_slot["side"].quantity["c"], 1);
+
+        editor.undo();
+        assert_eq!(editor.builder.quantities_by_slot["main_deck"].quantity["a"], 1);
+        assert!(editor.builder.quantities_by_slot["side"].order.is_empty());
+
+        // Copying gives the same list back.
+        editor.redo();
+        harness.frame(|frame| {
+            editor.copy_deck_list(frame);
+            assert_eq!(
+                frame.clipboard.get_text(),
+                "# Draw Pile
+2 A
+1 B
+
+# Sideboard
+1 C
+"
+            );
+        });
+    }
+
+    #[test]
+    fn an_unmatched_line_asks_which_card_was_meant() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        harness.frame(|frame| {
+            frame.clipboard.set_text(
+                "1 A
+2 Bee
+",
+            );
+            editor.paste_deck_list(frame);
+        });
+        draw_editor(&mut harness, &mut editor);
+        assert_eq!(editor.paste_review.as_ref().map(PasteReview::unmatched_count), Some(1));
+        assert_eq!(editor.builder.active().total(), 0, "nothing changes until the question is answered");
+
+        // "B" is offered as a similar title; picking it finishes the paste.
+        let row = crate::screens::gamedef::list_picker_dialog::ListPickerDialog::row_id("de:pastefix", "b");
+        harness.click_region(&row, &mut |frame| editor.draw(frame, 0.0, 0.0, 1280.0, 720.0));
+        draw_editor(&mut harness, &mut editor);
+        assert!(editor.paste_review.is_none());
+        assert_eq!(editor.builder.active().quantity["a"], 1);
+        assert_eq!(editor.builder.active().quantity["b"], 2);
+    }
+
+    #[test]
+    fn cancelling_the_question_skips_that_line() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        harness.frame(|frame| {
+            frame.clipboard.set_text(
+                "1 A
+1 Nothing Like It
+",
+            );
+            editor.paste_deck_list(frame);
+        });
+        draw_editor(&mut harness, &mut editor);
+        harness.click_region("de:pastefix:a1", &mut |frame| editor.draw(frame, 0.0, 0.0, 1280.0, 720.0));
+        draw_editor(&mut harness, &mut editor);
+        assert!(editor.paste_review.is_none());
+        assert_eq!(editor.builder.active().order, ["a"], "the matched card is kept, the unmatched line skipped");
+    }
+
+    #[test]
+    fn collection_limits_hold_when_pasting() {
+        let mut builder = DeckBuilder::new(Rc::new(game()), Some(HashMap::from([("a".to_string(), 1)])));
+        assert_eq!(builder.add_copies_to("main_deck", "a", 3), 1);
+        assert_eq!(builder.copies_in_deck("a"), 1);
     }
 
     #[test]

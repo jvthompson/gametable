@@ -3,6 +3,7 @@
 pub mod active_game_select;
 pub mod deck_editor;
 pub mod deck_library_dialog;
+pub mod deck_paste;
 pub mod edit_player_settings;
 pub mod file_picker;
 pub mod game_picker;

@@ -120,6 +120,9 @@ Right-click a card in your hand and pick **Reveal to... > Everyone**, or one pla
 | - and + beside a card in the deck list | Remove or add one copy |
 | Right-click a card in the deck list | Move it to another deck, or remove every copy |
 | Hover | Preview the card |
+| Ctrl + Z, Ctrl + Y (or Ctrl + Shift + Z) | Undo / redo a change to the deck (also the toolbar arrows) |
+| Copy Deck List (toolbar) | Puts the deck on the clipboard as text: one "3 Card Title" line per card, with a "# Deck name" line before each deck when the game builds several |
+| Paste Deck List (toolbar) | Replaces the deck with the clipboard's list ("3 Title", "3x Title" or "Title x3"). A line that matches no card asks which card was meant: the closest titles come first and the filter searches every card; Cancel skips that line and the top entry skips them all. Ctrl + Z undoes the paste |
 | Ctrl + R | Open/close the Documents viewer |
 
 ## Game Definition Editor

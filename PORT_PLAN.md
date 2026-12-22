@@ -1646,7 +1646,11 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
 - [x] Deck Builder deck list: 300 px panel, thumbnail rows with explicit - / + buttons (clicking a row no longer removes a copy;
       right-click menu kept), and a live status line under the deck picker ("Add cards to: Draw Pile" in red until a required
       deck has cards). The pool already had Sort.
-- [ ] Deck Builder undo/redo, copy/paste deck list with the fix-unmatched-cards dialog, lobby, server screens, docked panel,
-      practice undo
+- [x] Deck Builder undo/redo (`edit_deck` keeps the deck before each change that altered it; Ctrl+Z / Ctrl+Y, toolbar arrows,
+      cleared by New / Open), Copy Deck List and Paste Deck List (`screens/deck_paste.rs`: parsing "3 Title" / "3x Title" /
+      "Title x3" and "# Deck name" lines, normalised exact matching, similar-title suggestions by edit distance + word overlap, no
+      new crate). Unmatched lines open a "Which card is ...?" picker (suggestions first, filter over every card, top entry skips
+      the rest, Cancel skips one); paste replaces the decks it names and can be undone. Collection limits still hold.
+- [ ] Lobby, server screens, docked panel, practice undo
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.
