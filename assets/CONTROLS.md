@@ -66,6 +66,7 @@ Hotkeys act on the card (or token, for Q / E; a card token also responds to Z) u
 | L | Open/close the Game Log (with a Save Log button) | |
 | C | Open/close the chat panel (server games, and practice games for /flip and /roll -- see Chat commands below; not in LAN host/join games) | |
 | Ctrl + R | Open/close the Documents viewer (if the game has any PDF/Markdown file in its _documents folder), with a document picker and a collapsible table-of-contents sidebar. Also works in the Deck Editor and the Game Definition Editor. | |
+| Ctrl + Z | Undo the last action (practice games only; also Game Menu > Undo Last Action) | Your table |
 | Esc | Clear the selection; with nothing selected, open/close the Game Menu (save game, settings, controls, kick a player, leave/end game) | |
 | Ctrl (while dropping a token) | Duplicate the token instead of moving it | Token widgets |
 

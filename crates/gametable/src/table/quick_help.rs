@@ -58,6 +58,7 @@ const SECTIONS: &[HelpSection] = &[
             ("C / Enter", "Chat / quick message"),
             ("L", "Game log"),
             ("Ctrl + R", "Rulebook and documents"),
+            ("Ctrl + Z", "Undo the last action (practice games)"),
             ("? or F10", "This help"),
         ],
     },

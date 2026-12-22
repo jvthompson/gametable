@@ -48,6 +48,7 @@ const GAME_MENU_BUTTON_HEIGHT: f32 = 40.0;
 /// What a Game Menu button does when clicked.
 #[derive(Clone, Copy)]
 enum GameMenuButton {
+    UndoLastAction,
     Leave,
     SaveGame,
     Settings,
@@ -356,16 +357,23 @@ impl TableScreen {
                     frame.text(title, x, row_y + 8.0, options);
                 }
                 GameMenuRow::Button { id, label, icon, kind } => {
+                    let kind_is_undo = matches!(kind, GameMenuButton::UndoLastAction);
                     let options = ButtonOptions {
                         variant: ButtonVariant::Outlined,
                         icon: Some(icon),
-                        color: Some(if id == "gm:leave" { fixed::RED_ACCENT } else { WHITE }),
+                        color: Some(if kind_is_undo && !self.backend.can_undo() {
+                            Color::rgba(1.0, 1.0, 1.0, 0.38)
+                        } else if id == "gm:leave" {
+                            fixed::RED_ACCENT
+                        } else {
+                            WHITE
+                        }),
                         id: Some(id),
                         ..ButtonOptions::default()
                     };
                     let label = if id == "gm:leave" { self.leave_button_label.clone() } else { label.to_string() };
                     if frame.button(&label, x, row_y, Some(width), Some(GAME_MENU_BUTTON_HEIGHT), &options) {
-                        self.run_game_menu_button(kind);
+                        self.run_game_menu_button(frame, kind);
                     }
                 }
                 GameMenuRow::NoOtherPlayers => {
@@ -391,8 +399,12 @@ impl TableScreen {
     fn game_menu_rows(&self, show_load_scenario: bool, kickable_count: usize) -> Vec<GameMenuRow> {
         let button = |id, label, icon, kind| GameMenuRow::Button { id, label, icon, kind };
         let mut rows = Vec::new();
-        if self.can_save_game || show_load_scenario {
+        let can_undo = self.backend.supports_undo();
+        if self.can_save_game || show_load_scenario || can_undo {
             rows.push(GameMenuRow::Heading("Game"));
+            if can_undo {
+                rows.push(button("gm:undo", "Undo Last Action", "undo", GameMenuButton::UndoLastAction));
+            }
             if self.can_save_game {
                 rows.push(button("gm:save", "Save Game...", "save", GameMenuButton::SaveGame));
             }
@@ -415,8 +427,26 @@ impl TableScreen {
         rows
     }
 
-    fn run_game_menu_button(&mut self, button: GameMenuButton) {
+    /// Practice games only: puts the table back as it was before the last change.
+    pub(super) fn undo_last_action(&mut self, frame: &mut Frame) {
+        if !self.backend.supports_undo() {
+            return;
+        }
+        if self.backend.undo() {
+            self.table_changed_by_input = true;
+            self.clear_selection();
+            frame.ui.toast("Undid the last action.", None);
+        } else {
+            frame.ui.toast("Nothing to undo.", None);
+        }
+    }
+
+    fn run_game_menu_button(&mut self, frame: &mut Frame, button: GameMenuButton) {
         match button {
+            GameMenuButton::UndoLastAction => {
+                self.undo_last_action(frame);
+                self.game_menu_open = false;
+            }
             GameMenuButton::Leave => self.open_dialog(TableDialog::ConfirmLeave),
             GameMenuButton::SaveGame => self.events.push(TableEvent::SaveGame),
             GameMenuButton::Settings => {

@@ -1662,6 +1662,10 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       Files; folds to icons under 900 px or with the Collapse button); the Server tab is form cards (General, Cards, Limits,
       Shutdown) in two columns with Save Settings in a header that stays put; Games and Files are left-aligned under the rail.
       Every request and field is unchanged. Dev hooks: `GAMETABLE_ADMIN_TAB=<0-3>`, `GAMETABLE_LOBBY_OPEN=admin`.
-- [ ] Not started: shared look for Shop / Collection / Trade, docked table side panel, practice-only undo
+- [x] Practice-only undo: Ctrl+Z at the table or Game Menu -> "Undo Last Action". `PracticeBackend::perform` keeps the table as it
+      was before each action that changed it (`Session::record_undo_step`, up to 100; drag previews and pings are skipped) and
+      `Session::undo_last_step` restores it with a higher revision. Hosted and joined games have no undo (no protocol change, saved
+      games untouched). Tests: `tests/table_undo.rs`.
+- [ ] Not started: shared look for Shop / Collection / Trade, docked table side panel
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.

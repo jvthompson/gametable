@@ -137,6 +137,8 @@ pub struct Session {
     pub game: GameDefinition,
     pub local_player_id: String,
     state: TableState,
+    /// Earlier tables for Undo; only filled by [`Session::record_undo_step`] (practice games).
+    undo_steps: Vec<TableState>,
     pub is_local_practice: bool,
     environment: SessionEnvironment,
     clock_start_seconds: f64,
@@ -231,6 +233,7 @@ impl Session {
             clock_start_seconds,
             active_seat_id: None,
             notification_count: 0,
+            undo_steps: Vec::new(),
             timers: Vec::new(),
             card_drag_previews: HashMap::new(),
             arrow_drag_previews: HashMap::new(),
@@ -375,6 +378,33 @@ impl Session {
 
     fn notify(&mut self) {
         self.notification_count += 1;
+    }
+
+    /// The most Undo steps kept.
+    const MOST_UNDO_STEPS: usize = 100;
+
+    /// Keeps `before` (the table as it was ahead of a change) so [`Session::undo_last_step`] can bring
+    /// it back. Only practice games use it: it touches nothing a server or saved game sees.
+    pub fn record_undo_step(&mut self, before: TableState) {
+        self.undo_steps.push(before);
+        if self.undo_steps.len() > Self::MOST_UNDO_STEPS {
+            self.undo_steps.remove(0);
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_steps.is_empty()
+    }
+
+    /// Puts the table back as it was before the last recorded change. Returns false when there is
+    /// nothing to undo.
+    pub fn undo_last_step(&mut self) -> bool {
+        let Some(mut earlier) = self.undo_steps.pop() else { return false };
+        // A higher revision than any seen, so whoever caches the table knows it changed.
+        earlier.revision = self.state.revision + 1;
+        self.state = earlier;
+        self.notify();
+        true
     }
 
     pub fn acting_player_id(&self) -> &str {

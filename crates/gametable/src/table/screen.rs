@@ -1826,6 +1826,7 @@ impl TableScreen {
             "e" => self.rotate_hovered(frame, true, step),
             "x" => self.discard_hovered(frame),
             "f" => self.flip_hovered(),
+            "z" if ctrl => self.undo_last_action(frame),
             "z" => self.send_hovered_to_back(),
             "c" if self.is_chat_available() => self.chat_open = !self.chat_open,
             "r" if !ctrl => self.roll_selected_or_hovered_dice(frame),
