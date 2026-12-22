@@ -892,8 +892,12 @@ progress tray, remembered UI state, autosave recovery, and so on).
 - [x] Pages on them: Tokens, Sets, Zones, Custom Dice (one Dice/Glyphs switch), Boards (toolbar plus inspector), Scenarios (list and
       one-row header; placement toolbar has an Add button), Cards (Batch tools menu, form options menu)
 - [x] Problems page (`problems.rs`) with a rail badge; safe renames (`renames.rs`); round-trip test (`tests/gamedef_roundtrip.rs`)
-- [ ] General pages restyled (still the old layout, split into four pages)
-- [ ] Ctrl+K jump, progress tray, remembered UI state, autosave recovery, Save to Zip finish, text-measuring layout, shortcut cheat
+- [x] General pages restyled (form cards; Overview switches explain the page they add; Card Backs has a visible
+      Make default; Tags is groups on the left and tags on the right, with an Undo toast on delete)
+- [x] Progress tray (`progress_tray.rs`): Shrink, WebP (including deleting originals), Add Set, Suggest Titles and Extra Data
+      show a small non-modal card at the bottom right instead of a dialog; work keeps running and showing on every page.
+      File-changing jobs can't overlap (`mark_file_job`). Save to Zip keeps its dialog.
+- [ ] Ctrl+K jump, remembered UI state, autosave recovery, Save to Zip finish, text-measuring layout, shortcut cheat
       sheet, Scenarios' Zones and Deck Builder views restyled, per-frame game clones in Scenarios
 
 ## Quirks log (original behaviours to preserve or consciously handle)
@@ -1611,3 +1615,6 @@ progress tray, remembered UI state, autosave recovery, and so on).
   Suggest value for one card). Deletes of data show an Undo toast; only Shrink Card Art and Convert to WebP still confirm (they change
   files). Also Problems (rail badge), safe renames (zone and card ids update what refers to them, run when an edit settles) and a
   round-trip test (7 real folder games save back byte-identical). `Reorder::record_row` lets lists skip drawing off-screen rows.
+- 2026-12-21: GDE rework: General pages restyled and the progress tray added (see the checklist under "GDE rework").
+  Drawing a tray from `Screen::update` panics (that runs outside the frame's layers), so trays are drawn from the shell's
+  draw (`show_flows`, `show_progress`). Checked by capture on a temp copy of `hack` (Add Set); the library was not touched.
