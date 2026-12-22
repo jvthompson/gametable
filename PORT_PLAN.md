@@ -1658,6 +1658,10 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       creates a signed-in user with a waiting room and keeps it open; put the printed token in a temp identity's
       `settings.json` under `server_sessions["127.0.0.1:<port>"]` (`token`, `email`, `remember: true`) and open
       `GAMETABLE_SCREEN=join GAMETABLE_JOIN=127.0.0.1:<port>` with `--identity <name>`. The full example still passes.
-- [ ] Not started: shared look for Admin / Shop / Collection / Trade, docked table side panel, practice-only undo
+- [x] Admin (`screens/server/admin.rs`): the equal-width tab bar became the shared left rail (Users with a count, Server, Games,
+      Files; folds to icons under 900 px or with the Collapse button); the Server tab is form cards (General, Cards, Limits,
+      Shutdown) in two columns with Save Settings in a header that stays put; Games and Files are left-aligned under the rail.
+      Every request and field is unchanged. Dev hooks: `GAMETABLE_ADMIN_TAB=<0-3>`, `GAMETABLE_LOBBY_OPEN=admin`.
+- [ ] Not started: shared look for Shop / Collection / Trade, docked table side panel, practice-only undo
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.

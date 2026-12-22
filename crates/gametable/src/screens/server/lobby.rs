@@ -141,6 +141,7 @@ pub struct ServerLobby {
     waiting_trade: Option<(String, String)>,
     trade_invite: Option<(String, String)>,
     logging_out: bool,
+    open_admin_for_development: bool,
 }
 
 impl ServerLobby {
@@ -160,8 +161,11 @@ impl ServerLobby {
             waiting_trade: None,
             trade_invite: None,
             logging_out: false,
+            open_admin_for_development: false,
         };
         lobby.load_selected_game(frame);
+        // Development hook: `GAMETABLE_LOBBY_OPEN=admin` goes straight on to the Admin screen.
+        lobby.open_admin_for_development = std::env::var("GAMETABLE_LOBBY_OPEN").as_deref() == Ok("admin");
         lobby
     }
 
@@ -1299,6 +1303,9 @@ impl Screen for ServerLobby {
         if self.server.borrow().me.is_none() {
             frame.spinner(x + width / 2.0, y + height / 2.0, 18.0, None);
             return;
+        }
+        if std::mem::take(&mut self.open_admin_for_development) {
+            frame.commands.push(ScreenCommand::Push(Box::new(AdminScreen::new(self.server.clone()))));
         }
         let padding = 24.0;
         self.draw_header(frame, x + padding, y + 16.0, width - 2.0 * padding);
