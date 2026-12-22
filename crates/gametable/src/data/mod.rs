@@ -14,6 +14,7 @@ pub mod game_loader;
 pub mod game_package;
 pub mod gamedef_ops;
 pub mod image_dimensions;
+pub mod image_download;
 pub mod image_resolver;
 pub mod image_utils;
 pub mod legacy_migration;

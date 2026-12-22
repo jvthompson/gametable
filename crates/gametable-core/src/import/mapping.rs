@@ -345,7 +345,11 @@ mod tests {
     use super::*;
 
     fn record(pairs: &[(&str, JsonValue)]) -> Record {
-        Record { values: pairs.iter().map(|(key, value)| ((*key).to_string(), value.clone())).collect() }
+        let mut record = Record::default();
+        for (key, value) in pairs {
+            record.insert((*key).to_string(), value.clone());
+        }
+        record
     }
 
     fn text(value: &str) -> JsonValue {

@@ -101,9 +101,17 @@ fn search_children(objects: &[&JsonObject], path: &str, depth: usize, found: &mu
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Record {
     pub values: HashMap<String, JsonValue>,
+    /// The paths in the order the source lists them.
+    pub order: Vec<String>,
 }
 
 impl Record {
+    pub fn insert(&mut self, path: String, value: JsonValue) {
+        if self.values.insert(path.clone(), value).is_none() {
+            self.order.push(path);
+        }
+    }
+
     pub fn get(&self, path: &str) -> Option<&JsonValue> {
         self.values.get(path)
     }
@@ -189,7 +197,7 @@ fn flatten(object: &JsonObject, holders: &[&JsonObject]) -> Record {
         let prefix = "^".repeat(depth + 1);
         for (key, value) in holder.iter() {
             if is_plain(value) {
-                record.values.insert(format!("{prefix}{key}"), value.clone());
+                record.insert(format!("{prefix}{key}"), value.clone());
             }
         }
     }
@@ -203,13 +211,11 @@ fn flatten_into(record: &mut Record, prefix: &str, object: &JsonObject) {
             JsonValue::Object(inner) => flatten_into(record, &format!("{path}."), inner),
             JsonValue::Array(items) => {
                 if items.iter().all(|item| !matches!(item, JsonValue::Object(_) | JsonValue::Array(_))) {
-                    record.values.insert(path, value.clone());
+                    record.insert(path, value.clone());
                 }
             }
             JsonValue::Null => {}
-            _ => {
-                record.values.insert(path, value.clone());
-            }
+            _ => record.insert(path, value.clone()),
         }
     }
 }
@@ -259,10 +265,7 @@ pub fn summarize_fields(records: &[Record]) -> Vec<FieldSummary> {
     let mut order: Vec<String> = Vec::new();
     let mut tallies: HashMap<String, Tally> = HashMap::new();
     for record in records {
-        // A record's keys come out of a map: sort them so the order the fields appear in is stable.
-        let mut paths: Vec<&String> = record.values.keys().collect();
-        paths.sort();
-        for path in paths {
+        for path in &record.order {
             let value = &record.values[path];
             let tally = tallies.entry(path.clone()).or_insert_with(|| {
                 order.push(path.clone());

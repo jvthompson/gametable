@@ -255,9 +255,7 @@ fn update_card(
         let store_key = existing_key.clone().unwrap_or_else(|| key.clone());
         let before = existing_key.as_ref().and_then(|found| updated.extra_fields.get(found)).cloned();
         if before.as_ref() != Some(value) {
-            let text = |value: Option<&JsonValue>| {
-                value.and_then(|value| crate::models::value_as_text(value)).unwrap_or_default()
-            };
+            let text = |value: Option<&JsonValue>| value.and_then(crate::models::value_as_text).unwrap_or_default();
             note(&store_key, text(before.as_ref()), text(Some(value)));
             updated.extra_fields.insert(store_key, value.clone());
         }

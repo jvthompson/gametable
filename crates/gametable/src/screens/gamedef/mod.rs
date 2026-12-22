@@ -18,6 +18,7 @@ pub mod custom_dice_tab;
 pub mod dialogs;
 pub mod extra_data_suggestion_dialogs;
 pub mod fields_tab;
+pub mod import_rows;
 pub mod game_board_tab;
 pub mod history;
 pub mod list_picker_dialog;
