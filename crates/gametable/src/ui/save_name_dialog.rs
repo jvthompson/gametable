@@ -11,6 +11,9 @@ use crate::ui::text_field::{TextFieldOptions, text_field_height};
 use crate::ui::theme::{Weight, with_alpha};
 use crate::ui::widgets::ScrollbarStyle;
 
+/// Draws the optional row under the list: `(frame, x, y, width)`.
+pub type FooterDrawer<'a> = &'a mut dyn FnMut(&mut Frame, f32, f32, f32);
+
 /// One existing name in the list, with optional right-aligned detail (a date, a count).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExistingName {
@@ -99,11 +102,7 @@ impl SaveNameDialog {
     }
 
     /// Shows the dialog. `footer(frame, x, y, width)` draws the optional row under the list.
-    pub fn show(
-        &mut self,
-        frame: &mut Frame,
-        footer: Option<&mut dyn FnMut(&mut Frame, f32, f32, f32)>,
-    ) -> SaveNameResponse {
+    pub fn show(&mut self, frame: &mut Frame, footer: Option<FooterDrawer<'_>>) -> SaveNameResponse {
         let confirming = self.confirming.clone();
         let primary = if confirming.is_some() { "Overwrite" } else { "Save" };
         let actions = [DialogAction::text("Cancel"), DialogAction::filled(primary)];

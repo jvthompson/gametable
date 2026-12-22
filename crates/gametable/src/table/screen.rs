@@ -52,6 +52,9 @@ const PAN_SPEED: f32 = 600.0;
 pub(super) const MIN_ZOOM: f32 = 0.5;
 pub(super) const MAX_ZOOM: f32 = 2.5;
 const DOCK_ANIMATION_RATE: f32 = 14.0;
+
+/// A token in the table's token picker: display name, file, resolved path and type.
+pub(super) type TokenPickerEntry = (String, Option<String>, Option<String>, Option<String>);
 /// The UI id of the centred quick chat field.
 pub(super) const QUICK_CHAT_FIELD_ID: &str = "table:quickchat";
 /// A dropped card stacks onto a pile top within this many world units (with Alt).
@@ -1884,7 +1887,7 @@ impl TableScreen {
     }
 
     /// The game's tokens for the picker: (display name, file, resolved path, type).
-    pub(super) fn defined_token_entries(&self) -> Vec<(String, Option<String>, Option<String>, Option<String>)> {
+    pub(super) fn defined_token_entries(&self) -> Vec<TokenPickerEntry> {
         let Some(folder) = self.game.folder_path.as_deref() else { return Vec::new() };
         if !self.game.uses_tokens {
             return Vec::new();

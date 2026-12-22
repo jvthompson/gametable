@@ -38,6 +38,8 @@ const DIALOG_WIDTH: f32 = 760.0;
 const DIALOG_CONTENT_HEIGHT: f32 = 560.0 - 48.0;
 
 type ListSlot = Rc<RefCell<Option<(DeckScan, Option<String>)>>>;
+/// A save waiting for the server's answer: whether it also goes to the local library, and two names.
+type PendingSave = Rc<RefCell<Option<(bool, Option<String>, Option<String>)>>>;
 type DoneSlot = Rc<RefCell<Option<(bool, Option<String>)>>>;
 
 /// What the Load Deck dialog reports.
@@ -512,7 +514,7 @@ pub struct SaveDeckDialog {
     /// Offer the "Starter Deck" checkbox.
     show_starter: bool,
     also_local: bool,
-    pending_save: Rc<RefCell<Option<(bool, Option<String>, Option<String>)>>>,
+    pending_save: PendingSave,
     pending_list: ListSlot,
     saving_name: Option<String>,
     /// Waiting for a server's deck list before the name prompt can show.

@@ -66,7 +66,7 @@ enum GameMenuRow {
 impl GameMenuRow {
     fn height(&self) -> f32 {
         match self {
-            GameMenuRow::Heading(title) if title.is_empty() => 8.0,
+            GameMenuRow::Heading("") => 8.0,
             GameMenuRow::Heading(_) => 32.0,
             GameMenuRow::Button { .. } => GAME_MENU_BUTTON_HEIGHT + 12.0,
             GameMenuRow::NoOtherPlayers => 40.0,
@@ -738,7 +738,7 @@ impl TableScreen {
             cards = stack_of(self.state.cards(), &search.target_id).into_iter().cloned().collect();
             title = "Pile".to_string();
         }
-        cards.sort_by(|first, second| second.z_index.cmp(&first.z_index));
+        cards.sort_by_key(|card| std::cmp::Reverse(card.z_index));
         let mut title = title;
         let mut empty_message = "Nothing here to search.";
         if search.is_look_at_top() {

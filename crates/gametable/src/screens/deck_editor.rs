@@ -1419,7 +1419,7 @@ mod tests {
         assert_eq!(editor.builder.active().quantity["a"], 2);
         click_in_editor(&mut harness, &mut editor, "de:less:a");
         click_in_editor(&mut harness, &mut editor, "de:less:a");
-        assert!(editor.builder.active().quantity.get("a").is_none(), "the last copy takes the row away");
+        assert!(!editor.builder.active().quantity.contains_key("a"), "the last copy takes the row away");
     }
 
     #[test]

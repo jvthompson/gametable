@@ -455,7 +455,7 @@ impl GpuRenderer {
                 .with_store_op(StoreOp::RESOLVE)
                 .with_resolve_texture(&targets.frame),
             None => ColorTargetInfo::default()
-                .with_texture(&mut targets.frame)
+                .with_texture(&targets.frame)
                 .with_load_op(LoadOp::CLEAR)
                 .with_clear_color(clear)
                 .with_store_op(StoreOp::STORE),

@@ -224,8 +224,8 @@ impl RgbaImage {
                 for y in y0..y1 {
                     for x in x0..x1 {
                         let index = (y * source_width + x) * 4;
-                        for channel in 0..4 {
-                            sums[channel] += u64::from(self.pixels[index + channel]);
+                        for (sum, value) in sums.iter_mut().zip(&self.pixels[index..index + 4]) {
+                            *sum += u64::from(*value);
                         }
                         count += 1;
                     }

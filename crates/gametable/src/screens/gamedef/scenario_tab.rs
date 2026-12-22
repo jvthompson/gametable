@@ -1341,7 +1341,7 @@ impl ScenarioTab {
             let (moved_x, moved_y) = (mouse.0 - gate.press.0, mouse.1 - gate.press.1);
             gate.moving = moved_x.hypot(moved_y) >= DRAG_START_DISTANCE;
         }
-        gate.moving.then(|| (mouse.0 + gate.grab_offset.0, mouse.1 + gate.grab_offset.1))
+        gate.moving.then_some((mouse.0 + gate.grab_offset.0, mouse.1 + gate.grab_offset.1))
     }
 
     /// Moves a held placement (or its Ctrl-drag clone) to the mouse, kept inside the canvas.
