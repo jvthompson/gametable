@@ -15,19 +15,21 @@ pub enum TargetChoice {
     SetId,
     SetName,
     Tag,
+    TagWhenYes,
     Field,
     FreeCard,
     ScenarioCard,
 }
 
 impl TargetChoice {
-    pub const ALL: [TargetChoice; 9] = [
+    pub const ALL: [TargetChoice; 10] = [
         TargetChoice::Ignore,
         TargetChoice::Id,
         TargetChoice::Title,
         TargetChoice::SetId,
         TargetChoice::SetName,
         TargetChoice::Tag,
+        TargetChoice::TagWhenYes,
         TargetChoice::Field,
         TargetChoice::FreeCard,
         TargetChoice::ScenarioCard,
@@ -41,6 +43,7 @@ impl TargetChoice {
             TargetChoice::SetId => "Set (ID)",
             TargetChoice::SetName => "Set name",
             TargetChoice::Tag => "Tag group",
+            TargetChoice::TagWhenYes => "Tag if yes",
             TargetChoice::Field => "Card field",
             TargetChoice::FreeCard => "Free card flag",
             TargetChoice::ScenarioCard => "Scenario card flag",
@@ -49,7 +52,7 @@ impl TargetChoice {
 
     /// Whether the row also asks for a name (the tag group's name, the field's key).
     pub fn needs_name(self) -> bool {
-        matches!(self, TargetChoice::Tag | TargetChoice::Field)
+        matches!(self, TargetChoice::Tag | TargetChoice::TagWhenYes | TargetChoice::Field)
     }
 
     fn of(target: &Target) -> Option<(TargetChoice, String)> {
@@ -60,6 +63,7 @@ impl TargetChoice {
             Target::SetId => (TargetChoice::SetId, String::new()),
             Target::SetName => (TargetChoice::SetName, String::new()),
             Target::Tag { group } => (TargetChoice::Tag, group.clone()),
+            Target::TagWhenYes { group, tag } => (TargetChoice::TagWhenYes, format!("{group}|{tag}")),
             Target::Field { key } => (TargetChoice::Field, key.clone()),
             Target::FreeCard => (TargetChoice::FreeCard, String::new()),
             Target::ScenarioCard => (TargetChoice::ScenarioCard, String::new()),
@@ -75,6 +79,10 @@ impl TargetChoice {
             TargetChoice::SetId => Target::SetId,
             TargetChoice::SetName => Target::SetName,
             TargetChoice::Tag => Target::Tag { group: name.to_string() },
+            TargetChoice::TagWhenYes => {
+                let (group, tag) = name.split_once('|').unwrap_or(("Properties", name));
+                Target::TagWhenYes { group: group.trim().to_string(), tag: tag.trim().to_string() }
+            }
             TargetChoice::Field => Target::Field { key: name.to_string() },
             TargetChoice::FreeCard => Target::FreeCard,
             TargetChoice::ScenarioCard => Target::ScenarioCard,
@@ -102,6 +110,7 @@ impl Row {
     pub fn default_name_for(&self, choice: TargetChoice) -> String {
         match choice {
             TargetChoice::Tag => label_from_key(self.path.trim_end_matches("_name").trim_end_matches("_code")),
+            TargetChoice::TagWhenYes => format!("Properties|{}", label_from_key(&self.path)),
             TargetChoice::Field => self.path.replace('.', "_"),
             _ => String::new(),
         }

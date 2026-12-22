@@ -1749,7 +1749,26 @@ reader keeps existing games opening.
         and keys on cards that aren't declared (only for games that declare fields).
   - [ ] 2f (left for later, none blocks Stage 3): bulk form mixed-value markers, Suggest Extra Data validating against the kind, a dialog
         reporting what the schema inference found when a game without a schema is first opened, Ctrl+K jump already covers fields.
-- [ ] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
+- [x] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
+  - [x] 3a: engine in `gametable-core/src/import/`: `scan` (JSON or JSON Lines, finds record lists incl. cards inside sets with `^` holder
+        values, flattens nested objects, `list[].key` for lists of objects, per-field summaries), `mapping` (sources: field or `{template}`;
+        transforms: trim, case, take before/after/after-last, split, replace, keep number, strip HTML, yes-if-contains; targets: id, title, set,
+        set name, tag group, tag-if-yes, card field, image file/URL, free/scenario flags; JSON profile round trip), `build` (cards, sets, tag groups,
+        inferred typed fields, image jobs, warnings; duplicate ids made unique), `merge` (dry-run plan: new / changed with per-value before and
+        after / unchanged / missing from source; apply keeps untouched cards shared), `presets` (Destiny, ArkhamDB, Scryfall + a guesser).
+  - [x] 3b: `data/image_download.rs` (ureq, 10 s connect / 30 s response timeouts, one retry for temporary errors, `.part` then rename, magic-byte
+        check, skips existing files so a stopped run resumes; tested against a local std `TcpListener` server: success, 404, HTML page, slow, flaky 503).
+  - [x] 3c: File > Import Data (JSON)... wizard (`screens/gamedef/import_wizard.rs`, `import_rows.rs`): file picker, record-list and starting-point
+        dropdowns (recognised preset / guess / other presets / saved `_import/*.json` profiles), mapping table, image address template, review
+        (counts, new sets/tags/fields, changed cards, warnings, update/match options, download checkbox), applied as one undo step; downloads run
+        through `CardArtJob` with a progress tray; Ctrl+K action; dev hooks `import` (+`GAMETABLE_IMPORT_FILE`) and `importreview`.
+  - [x] Check against real data (ignored test `import_real_games`): the Destiny preset on `swdestiny/cards.json` reproduces the generator's
+        2,864 cards with 0 tag and 0 set differences; 19 newer cards only in cards.json.
+  - Known limits of Stage 3: the wizard reads the whole file at once (files over 250 MB are refused, so Scryfall's full bulk file needs the
+        oracle/default cards file); no regex transform (no regex crate); the ArkhamDB and Scryfall presets were written from the published field
+        names and are not yet checked against live data (the Destiny one is); the wizard edits one transform per field (split) in the table, richer
+        chains from presets or saved profiles are kept but shown as unchanged extras; image download progress shows in the tray, failures are
+        summarised in a toast (not yet listed on the Problems page; "Check image files" finds what is still missing).
 - [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server
 - [ ] Stage 5: docs and release
 

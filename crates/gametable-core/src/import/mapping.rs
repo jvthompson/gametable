@@ -38,6 +38,10 @@ pub enum Transform {
     },
     /// Keeps only the digits, `-` and `.`: "Cost: 3" becomes "3".
     KeepNumber,
+    /// Card text without HTML: line breaks and list items become lines, tags are dropped, entities decoded.
+    StripHtml,
+    /// `true` when the value contains the text, else `false` (a points value "12/15" holds a "/").
+    YesIfContains(String),
 }
 
 /// What a mapped value becomes on the card.
@@ -54,6 +58,11 @@ pub enum Target {
     /// Each item becomes a tag in this tag group (created if the game lacks it).
     Tag {
         group: String,
+    },
+    /// Adds one tag, `group|tag`, when the value is yes/true: a flag that becomes a tag.
+    TagWhenYes {
+        group: String,
+        tag: String,
     },
     /// A typed card field with this key; the editor's Fields page then describes it.
     Field {
@@ -141,8 +150,76 @@ fn apply_to_text(transform: &Transform, text: &str) -> String {
         }
         Transform::Replace { from, to } if !from.is_empty() => text.replace(from.as_str(), to),
         Transform::KeepNumber => text.chars().filter(|c| c.is_ascii_digit() || *c == '-' || *c == '.').collect(),
+        Transform::StripHtml => strip_html(text),
+        Transform::YesIfContains(part) => text.contains(part.as_str()).to_string(),
         _ => text.to_string(),
     }
+}
+
+/// Text from HTML card text: `<br>` and `<li>` become lines, other tags go, `&amp;` style entities are decoded,
+/// trailing spaces are trimmed from each line and the whole is trimmed.
+pub fn strip_html(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        text.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            // A lone `<` is just a character.
+            text.push_str(&rest[open..]);
+            rest = "";
+            break;
+        };
+        let tag = rest[open + 1..open + close].trim().trim_end_matches('/').trim().to_ascii_lowercase();
+        match tag.as_str() {
+            "br" => text.push('\n'),
+            "li" => text.push_str("\n- "),
+            _ => {}
+        }
+        rest = &rest[open + close + 1..];
+    }
+    text.push_str(rest);
+    let decoded = decode_entities(&text).replace('\u{a0}', " ");
+    decoded.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+fn decode_entities(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        result.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let decoded = after.find(';').filter(|end| *end <= 8).and_then(|end| {
+            let name = &after[..end];
+            let character = match name {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some('\u{a0}'),
+                _ => name
+                    .strip_prefix('#')
+                    .and_then(|number| match number.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                        None => number.parse().ok(),
+                    })
+                    .and_then(char::from_u32),
+            }?;
+            Some((character, end))
+        });
+        match decoded {
+            Some((character, end)) => {
+                result.push(character);
+                rest = &after[end + 1..];
+            }
+            None => {
+                result.push('&');
+                rest = after;
+            }
+        }
+    }
+    result.push_str(rest);
+    result
 }
 
 fn title_case(text: &str) -> String {
@@ -255,6 +332,7 @@ fn mapping_to_json(mapping: &FieldMapping) -> JsonValue {
         Target::SetId => ("setId", None),
         Target::SetName => ("setName", None),
         Target::Tag { group } => ("tag", Some(group)),
+        Target::TagWhenYes { group, tag } => ("tagWhenYes", Some(&format!("{group}|{tag}"))),
         Target::Field { key } => ("field", Some(key)),
         Target::ImageFile => ("imageFile", None),
         Target::ImageUrl => ("imageUrl", None),
@@ -284,6 +362,10 @@ fn mapping_from_json(value: &JsonValue) -> Result<FieldMapping, String> {
         Some("setId") => Target::SetId,
         Some("setName") => Target::SetName,
         Some("tag") => Target::Tag { group: name },
+        Some("tagWhenYes") => {
+            let (group, tag) = name.split_once('|').unwrap_or(("Properties", name.as_str()));
+            Target::TagWhenYes { group: group.to_string(), tag: tag.to_string() }
+        }
         Some("field") => Target::Field { key: name },
         Some("imageFile") => Target::ImageFile,
         Some("imageUrl") => Target::ImageUrl,
@@ -311,6 +393,8 @@ fn transform_to_json(transform: &Transform) -> JsonValue {
         Transform::Split(text) => ("split", Some(text), None),
         Transform::Replace { from, to } => ("replace", Some(from), Some(to)),
         Transform::KeepNumber => ("keepNumber", None, None),
+        Transform::StripHtml => ("stripHtml", None, None),
+        Transform::YesIfContains(text) => ("yesIfContains", Some(text), None),
     };
     object.insert("kind", kind);
     if let Some(first) = first {
@@ -336,6 +420,8 @@ fn transform_from_json(value: &JsonValue) -> Result<Transform, String> {
         Some("split") => Transform::Split(text("text")),
         Some("replace") => Transform::Replace { from: text("text"), to: text("with") },
         Some("keepNumber") => Transform::KeepNumber,
+        Some("stripHtml") => Transform::StripHtml,
+        Some("yesIfContains") => Transform::YesIfContains(text("text")),
         other => return Err(format!("Unknown transform {other:?}.")),
     })
 }
@@ -387,6 +473,20 @@ mod tests {
         let before = FieldMapping::new(SourceValue::Field("cost".into()), Target::Ignore)
             .with_transform(Transform::TakeBefore(":".into()));
         assert_eq!(before.text_for(&record).as_deref(), Some("Cost"));
+    }
+
+    #[test]
+    fn html_card_text_becomes_plain_lines() {
+        let html = "Blue <b>Character</b> only.<br/>Deal 2 &amp; <i>draw</i> 1.<ul><li>One</li><li>Two</li></ul> a&nbsp;b &#8212; &bogus; 5 < 6";
+        assert_eq!(strip_html(html), "Blue Character only.\nDeal 2 & draw 1.\n- One\n- Two a b — &bogus; 5 < 6");
+        assert_eq!(strip_html("  plain  "), "plain");
+        let record = record(&[("points", text("12/15")), ("cost", text("3"))]);
+        let elite = FieldMapping::new(SourceValue::Field("points".into()), Target::Ignore)
+            .with_transform(Transform::YesIfContains("/".into()));
+        assert_eq!(elite.text_for(&record).as_deref(), Some("true"));
+        let no = FieldMapping::new(SourceValue::Field("cost".into()), Target::Ignore)
+            .with_transform(Transform::YesIfContains("/".into()));
+        assert_eq!(no.text_for(&record).as_deref(), Some("false"));
     }
 
     #[test]

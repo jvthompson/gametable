@@ -18,9 +18,10 @@ pub mod custom_dice_tab;
 pub mod dialogs;
 pub mod extra_data_suggestion_dialogs;
 pub mod fields_tab;
-pub mod import_rows;
 pub mod game_board_tab;
 pub mod history;
+pub mod import_rows;
+pub mod import_wizard;
 pub mod list_picker_dialog;
 pub mod placement_inspector;
 pub mod problems;
@@ -52,6 +53,7 @@ use crate::data::gamedef_ops::{
     cards_outside_sets, create_game_definition, find_game_definition_file, load_game_definition_file,
     scan_game_library, validate_game_id, write_game_definition,
 };
+use crate::data::image_download::{DownloadItem, DownloadOutcome, fetch_image};
 use crate::data::image_resolver::clear_existence_cache;
 use crate::data::paths::set_games_folder;
 use crate::screens::file_picker::{FileFilter, FilePicker, FilePickerResponse, PickerMode};
@@ -67,6 +69,7 @@ use crate::ui::text_field::{TextFieldOptions, text_field_height};
 use crate::ui::theme::{Weight, with_alpha};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions};
 
+use self::card_art_job::CardArtJob;
 use self::card_view_tab::CardViewTab;
 use self::common::StableKeys;
 use self::convert_to_webp_dialog::apply_webp_conversion;
@@ -75,8 +78,10 @@ use self::dialogs::ToolDialog;
 use self::fields_tab::FieldsTab;
 use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
+use self::import_wizard::{ImportWizard, WizardResponse};
 use self::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
 use self::problems::{Problem, ProblemPage, Severity, find_missing_image_files, find_problems};
+use self::progress_tray::{TraySlot, mark_file_job};
 use self::renames::update_references_to_renamed_ids;
 use self::save_to_zip_dialog::SaveToZipFlow;
 use self::scenario_tab::ScenarioTab;
@@ -298,6 +303,7 @@ enum FileAction {
     Open,
     Save,
     SaveToZip,
+    Import,
     Rulebook,
     Shortcuts,
     Tool(Tool),
@@ -357,6 +363,10 @@ pub struct GameDefinitionEditor {
     cards_tab: CardViewTab,
     tokens_tab: Option<TokensTab>,
     fields_tab: Option<FieldsTab>,
+    /// File > Import Data while it is open.
+    import_wizard: Option<ImportWizard>,
+    /// The image downloads of an import while they run.
+    import_download: Option<CardArtJob<DownloadItem, DownloadOutcome>>,
     custom_dice_tab: Option<CustomDiceTab>,
     scenario_tab: Option<ScenarioTab>,
     rulebook: RulebookViewer,
@@ -415,6 +425,8 @@ impl GameDefinitionEditor {
             sets_tab: SetsTab::default(),
             tokens_tab: None,
             fields_tab: None,
+            import_wizard: None,
+            import_download: None,
             custom_dice_tab: None,
             scenario_tab: None,
             new_game: None,
@@ -498,6 +510,16 @@ impl GameDefinitionEditor {
                     self.game_board_tab.select_first(&self.model);
                 }
                 "cardzone" => self.zones_tab.select_card_zone_for_development(&self.model),
+                "import" => {
+                    if let Ok(path) = std::env::var("GAMETABLE_IMPORT_FILE") {
+                        self.import_wizard = Some(ImportWizard::for_development(&path, &self.model.folder_path));
+                    }
+                }
+                "importreview" => {
+                    if let Some(wizard) = &mut self.import_wizard {
+                        wizard.go_to_review_for_development(&self.model);
+                    }
+                }
                 "extratab" => self.cards_tab.show_extra_data_tab_for_development(),
                 "suggest" => self.cards_tab.open_suggest_title_for_development(),
                 "shrinkart" => self.cards_tab.open_shrink_card_art_for_development(&self.model),
@@ -690,6 +712,13 @@ impl GameDefinitionEditor {
             FileAction::Open => self.leave_or_confirm(frame, LeaveAction::OpenExisting),
             FileAction::Save => self.save(frame),
             FileAction::SaveToZip => self.save_to_zip(frame),
+            FileAction::Import => {
+                if self.import_download.is_some() {
+                    frame.ui.toast("Wait for the image download to finish first.", None);
+                } else {
+                    self.import_wizard = Some(ImportWizard::new(frame, &self.model.folder_path));
+                }
+            }
             FileAction::Rulebook => self.toggle_rulebook(frame),
             FileAction::Shortcuts => frame.ui.alert("Keyboard Shortcuts", SHORTCUTS_TEXT),
             FileAction::Tool(Tool::DuplicateIds) => {
@@ -713,6 +742,7 @@ impl GameDefinitionEditor {
             MenuItem::new("Save to Zip (a .gamedef file)", FileAction::SaveToZip)
                 .icon("folder_zip")
                 .disabled(!can_save_to_zip),
+            MenuItem::new("Import Data (JSON)...", FileAction::Import).icon("upload_file").disabled(busy),
             MenuItem::new("Rulebook    Ctrl+R", FileAction::Rulebook).icon("menu_book").disabled(busy),
             MenuItem::new("Keyboard Shortcuts...", FileAction::Shortcuts).icon("keyboard"),
             MenuItem::divider(),
@@ -744,6 +774,7 @@ impl GameDefinitionEditor {
         }
         self.add_item_entries(&mut entries);
         let actions = [
+            ("action:import", "Import Data (JSON)..."),
             ("action:save", "Save"),
             ("action:undo", "Undo"),
             ("action:redo", "Redo"),
@@ -848,6 +879,7 @@ impl GameDefinitionEditor {
                     self.rail_collapsed = Some(!collapsed);
                 }
                 "action:rulebook" => self.toggle_rulebook(frame),
+                "action:import" => self.carry_out_file_action(frame, FileAction::Import),
                 other if other.starts_with("item:") => self.jump_to_item(frame, other),
                 other => {
                     if let Some(page) = other.strip_prefix("page:").and_then(Page::from_id) {
@@ -1233,6 +1265,64 @@ impl GameDefinitionEditor {
         }
     }
 
+    /// The import wizard; when it finishes, the plan is applied to the game (one undoable step) and the
+    /// image downloads it asked for start.
+    fn show_import_wizard(&mut self, frame: &mut Frame) {
+        let Some(wizard) = &mut self.import_wizard else { return };
+        match wizard.show(frame, &self.model) {
+            WizardResponse::Open => {}
+            WizardResponse::Cancelled => self.import_wizard = None,
+            WizardResponse::Finished(request) => {
+                self.import_wizard = None;
+                request.plan.apply(&mut self.model.game);
+                let mut message = format!("Imported: {}.", request.summary);
+                if !request.downloads.is_empty() {
+                    message.push_str(&format!(" Downloading {} images...", request.downloads.len()));
+                    self.import_download = Some(CardArtJob::start(request.downloads, "import-images", fetch_image));
+                }
+                frame.ui.toast(&format!("{message} Undo with Ctrl+Z."), None);
+            }
+        }
+    }
+
+    /// The tray for the image downloads, and what to tell the designer when they are done.
+    fn show_import_download_progress(&mut self, frame: &mut Frame) {
+        mark_file_job(frame, "import", self.import_download.is_some());
+        let Some(job) = &mut self.import_download else { return };
+        if !job.poll() {
+            job.show_progress(frame, TraySlot::ImportImages, "Downloading card images");
+            return;
+        }
+        let results = job.take_results();
+        let stopped_early = job.stopped_early();
+        self.import_download = None;
+        let downloaded =
+            results.iter().filter(|(_, outcome)| matches!(outcome, DownloadOutcome::Downloaded { .. })).count();
+        let failures: Vec<&(DownloadItem, DownloadOutcome)> =
+            results.iter().filter(|(_, outcome)| matches!(outcome, DownloadOutcome::Failed(_))).collect();
+        for (item, outcome) in &results {
+            if matches!(outcome, DownloadOutcome::Downloaded { .. }) {
+                frame.images.invalidate(&item.destination.to_string_lossy());
+            }
+        }
+        clear_existence_cache();
+        let mut message = format!("Downloaded {downloaded} image{}.", if downloaded == 1 { "" } else { "s" });
+        if !failures.is_empty() {
+            let (item, outcome) = failures[0];
+            let reason = if let DownloadOutcome::Failed(reason) = outcome { reason.as_str() } else { "" };
+            message.push_str(&format!(
+                " {} failed (first: {} - {reason}); they show on the Problems page.",
+                failures.len(),
+                item.url
+            ));
+        }
+        if let Some((done, total)) = stopped_early {
+            message.push_str(&format!(" Stopped after {done} of {total}; run the import again to fetch the rest."));
+        }
+        self.image_problems = None;
+        frame.ui.toast(&message, Some(10.0));
+    }
+
     fn draw_dialogs(&mut self, frame: &mut Frame) {
         if let Some(dialog) = &mut self.new_game {
             match dialog.show(frame) {
@@ -1257,6 +1347,7 @@ impl GameDefinitionEditor {
                 }
             }
         }
+        self.show_import_wizard(frame);
         if let Some(dialog) = &mut self.tool_dialog
             && !dialog.show(frame, &mut self.model.game, &mut self.model.card_keys)
         {
@@ -1460,6 +1551,7 @@ impl Screen for GameDefinitionEditor {
             self.cards_tab.show_flows(frame, &mut self.model);
         }
         self.sets_tab.show_progress(frame);
+        self.show_import_download_progress(frame);
         self.apply_finished_webp_conversion(frame);
         if self.rulebook.is_open() {
             let close = frame.overlay(|frame| self.rulebook.draw(frame, None));

@@ -22,6 +22,7 @@ pub enum TraySlot {
     AddSet,
     SuggestTitles,
     SuggestExtraData,
+    ImportImages,
 }
 
 /// What the Cancel button offers.

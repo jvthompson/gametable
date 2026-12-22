@@ -129,6 +129,15 @@ pub fn build_import(records: &[Record], mapping: &ImportMapping) -> ImportOutput
                         add_tag(&mut output.tag_groups, group, item.trim());
                     }
                 }
+                Target::TagWhenYes { group, tag } => {
+                    if field_mapping.text_for(record).is_some_and(|text| is_yes(&text)) {
+                        let entry = encode_tag_entry(group, tag);
+                        if !card.types.contains(&entry) {
+                            card.types.push(entry);
+                        }
+                        add_tag(&mut output.tag_groups, group, tag);
+                    }
+                }
                 Target::Field { key } => {
                     if let Some(value) = field_mapping.text_for(record) {
                         card.extra_fields.insert(key.as_str(), JsonValue::String(value));

@@ -63,6 +63,15 @@ fn tag(path: &str, group: &str) -> FieldMapping {
     FieldMapping::new(field(path), Target::Tag { group: group.to_string() })
 }
 
+fn tag_when_yes(path: &str, group: &str, tag: &str) -> FieldMapping {
+    FieldMapping::new(field(path), Target::TagWhenYes { group: group.to_string(), tag: tag.to_string() })
+}
+
+/// A card field from HTML text.
+fn clean_value(path: &str, key: &str) -> FieldMapping {
+    value(path, key).with_transform(Transform::StripHtml)
+}
+
 fn value(path: &str, key: &str) -> FieldMapping {
     FieldMapping::new(field(path), Target::Field { key: key.to_string() })
 }
@@ -81,21 +90,32 @@ fn star_wars_destiny() -> ImportMapping {
             FieldMapping::new(field("imagesrc"), Target::ImageFile)
                 .with_transform(Transform::TakeAfterLast("/".to_string())),
             tag("type_name", "Type"),
+            FieldMapping::new(field("faction_code"), Target::Tag { group: "Color".to_string() })
+                .with_transform(Transform::TitleCase),
             tag("affiliation_name", "Affiliation"),
-            tag("faction_name", "Color"),
             tag("rarity_name", "Rarity"),
-            tag("subtypes", "Subtype"),
-            value("subtitle", "Subtitle"),
+            tag("subtypes[].name", "Subtype"),
+            tag_when_yes("is_unique", "Properties", "Unique"),
+            tag_when_yes("has_die", "Properties", "Has Die"),
+            tag_when_yes("has_errata", "Properties", "Has Errata"),
+            tag_when_yes("flip_card", "Properties", "Flip Card"),
+            FieldMapping::new(
+                field("points"),
+                Target::TagWhenYes { group: "Properties".to_string(), tag: "Can Be Elite".to_string() },
+            )
+            .with_transform(Transform::YesIfContains("/".to_string())),
+            clean_value("subtitle", "Subtitle"),
             value("cost", "Cost"),
             value("health", "Health"),
             value("points", "Points"),
             value("deck_limit", "Deck Limit"),
-            value("text", "Text"),
-            value("flavor", "Flavor"),
-            value("illustrator", "Illustrator"),
+            clean_value("text", "Text"),
+            clean_value("flavor", "Flavor"),
+            clean_value("illustrator", "Illustrator"),
             value("position", "Card Number"),
             value("reprint_of", "Reprint Of"),
-            value("is_unique", "Unique"),
+            value("reprints", "Reprints"),
+            value("parallel_die", "Parallel Die"),
         ],
     }
 }
@@ -174,7 +194,7 @@ fn looks_like_category(field: &FieldSummary) -> bool {
             !field.distinct_is_capped
                 && field.distinct >= 1
                 && field.distinct <= 30
-                && field.distinct * 3 <= field.present.max(1)
+                && field.distinct * 2 <= field.present.max(1)
         }
         SourceKind::Number | SourceKind::Flag => false,
     }

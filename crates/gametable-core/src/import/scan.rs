@@ -212,10 +212,37 @@ fn flatten_into(record: &mut Record, prefix: &str, object: &JsonObject) {
             JsonValue::Array(items) => {
                 if items.iter().all(|item| !matches!(item, JsonValue::Object(_) | JsonValue::Array(_))) {
                     record.insert(path, value.clone());
+                } else {
+                    flatten_list_of_objects(record, &path, items);
                 }
             }
             JsonValue::Null => {}
             _ => record.insert(path, value.clone()),
+        }
+    }
+}
+
+/// A list of objects (`subtypes: [{"name": "A"}, {"name": "B"}]`) offers each key as a list of that key's values
+/// from every item, under the path `subtypes[].name`.
+fn flatten_list_of_objects(record: &mut Record, path: &str, items: &[JsonValue]) {
+    let mut keys: Vec<&String> = Vec::new();
+    for item in items.iter().filter_map(JsonValue::as_object) {
+        for key in item.keys() {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    for key in keys {
+        let values: Vec<JsonValue> = items
+            .iter()
+            .filter_map(JsonValue::as_object)
+            .filter_map(|item| item.get(key))
+            .filter(|value| matches!(value, JsonValue::String(_) | JsonValue::Number(_) | JsonValue::Bool(_)))
+            .cloned()
+            .collect();
+        if !values.is_empty() {
+            record.insert(format!("{path}[].{key}"), JsonValue::Array(values));
         }
     }
 }
@@ -352,6 +379,7 @@ mod tests {
         assert_eq!(records[0].text("image.large").as_deref(), Some("https://x/1.jpg"));
         assert_eq!(records[0].text("unique").as_deref(), Some("true"));
         assert!(records[0].get("tiers").is_none());
+        assert_eq!(records[0].text("tiers[].a").as_deref(), Some("1"), "a list of objects offers each key as a list");
     }
 
     #[test]
