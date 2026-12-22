@@ -1380,7 +1380,8 @@ impl AdminScreen {
         let column_width = 900.0f32.min(width);
         let column_x = x;
         let offset = frame.begin_scroll("af:scroll", x, y, width, height);
-        let mut row_y = y - offset;
+        // A little room above the Game dropdown, whose label sits half above its border.
+        let mut row_y = y - offset + 8.0;
         let choices: Vec<Choice<String>> =
             games.iter().map(|game| Choice::new(game.id.clone(), game.name.clone())).collect();
         let current = self.files_game_id.clone().unwrap_or_default();
