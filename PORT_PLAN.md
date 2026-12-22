@@ -1741,7 +1741,14 @@ reader keeps existing games opening.
   - [x] 2b: card lists sort by a declared field (`field:<key>`; numbers by size, text ignoring case, missing last) from the filter bar's Sort menu.
   - [x] 2c: editor **Fields** page (list, label/key/kind/choices, filter/sort flags, usage and misfit counts, "Find fields on the cards" with
         a confirmation dialog); renaming a field key moves the value on every card (safe renames); dev hooks `findfields`/`applyfields`.
-  - [ ] 2d: Cards form typed inputs, bulk-form mixed values, numeric range filter, Problems checks, Suggest Extra Data validation, Deck Builder sort/filter
+  - [x] 2d: Cards form typed inputs for declared fields (number box with -/+ steppers, Yes/No list, choice list, long-text area, one-line text;
+        undeclared keys keep the old key/value rows; declared fields a card lacks show as empty inputs and stay out of the card while empty);
+        numeric tests in the field search (`:cost >=3`, `:cost 2..4`, `<`, `<=`, `>`, `=`, open ends; works with or without a schema);
+        the shared filter bar gives the Deck Builder the same sort-by-field and number search.
+  - [x] 2e: Problems page: duplicate or blank keys, choice fields with no choices, values that don't fit the kind, declared fields no card uses,
+        and keys on cards that aren't declared (only for games that declare fields).
+  - [ ] 2f (left for later, none blocks Stage 3): bulk form mixed-value markers, Suggest Extra Data validating against the kind, a dialog
+        reporting what the schema inference found when a game without a schema is first opened, Ctrl+K jump already covers fields.
 - [ ] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
 - [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server
 - [ ] Stage 5: docs and release

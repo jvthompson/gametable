@@ -232,7 +232,7 @@ impl Frame<'_> {
         let id = format!("{prefix}:search");
         let field_width = width - if state.query.is_empty() { 0.0 } else { 44.0 };
         let options = TextFieldOptions {
-            hint: Some("Search by name or ID, or :field text"),
+            hint: Some("Search by name or ID, or :field text (numbers: :cost >=3, :cost 2..4)"),
             height: Some(44.0),
             label_background,
             ..TextFieldOptions::label("Search")

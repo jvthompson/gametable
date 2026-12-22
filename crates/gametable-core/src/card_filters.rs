@@ -184,8 +184,61 @@ pub fn card_matches_filters(card: &CardDefinition, tag_groups: &[TagGroup], filt
     card.card_title.to_ascii_lowercase().contains(&query) || card.id.to_ascii_lowercase().contains(&query)
 }
 
+/// A numeric test typed after a field name in the search box: `>=3`, `<=3`, `>3`, `<3`, `=3`, `2..4`
+/// (both ends included), `..4` or `2..`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum NumberTest {
+    AtLeast(f64),
+    AtMost(f64),
+    MoreThan(f64),
+    LessThan(f64),
+    Equal(f64),
+    Between(Option<f64>, Option<f64>),
+}
+
+impl NumberTest {
+    /// The test `text` spells, or `None` when it is plain text to look for.
+    fn parse(text: &str) -> Option<NumberTest> {
+        let number = |text: &str| text.trim().parse::<f64>().ok().filter(|number| number.is_finite());
+        let text = text.trim();
+        if let Some(rest) = text.strip_prefix(">=") {
+            return number(rest).map(NumberTest::AtLeast);
+        }
+        if let Some(rest) = text.strip_prefix("<=") {
+            return number(rest).map(NumberTest::AtMost);
+        }
+        if let Some(rest) = text.strip_prefix('>') {
+            return number(rest).map(NumberTest::MoreThan);
+        }
+        if let Some(rest) = text.strip_prefix('<') {
+            return number(rest).map(NumberTest::LessThan);
+        }
+        if let Some(rest) = text.strip_prefix('=') {
+            return number(rest).map(NumberTest::Equal);
+        }
+        let (low, high) = text.split_once("..")?;
+        let end = |end: &str| if end.trim().is_empty() { Some(None) } else { number(end).map(Some) };
+        let (low, high) = (end(low)?, end(high)?);
+        (low.is_some() || high.is_some()).then_some(NumberTest::Between(low, high))
+    }
+
+    fn accepts(self, value: f64) -> bool {
+        match self {
+            NumberTest::AtLeast(limit) => value >= limit,
+            NumberTest::AtMost(limit) => value <= limit,
+            NumberTest::MoreThan(limit) => value > limit,
+            NumberTest::LessThan(limit) => value < limit,
+            NumberTest::Equal(wanted) => value == wanted,
+            NumberTest::Between(low, high) => {
+                low.is_none_or(|low| value >= low) && high.is_none_or(|high| value <= high)
+            }
+        }
+    }
+}
+
 /// Handles `":fieldName text"` (already lowercased, without the colon): the named extra field
-/// (compared case-insensitively) must contain the text.
+/// (compared case-insensitively) must contain the text. When the text is a number test such as `>=3` or
+/// `2..4`, the field's value must be a number that passes it.
 fn card_extra_field_matches(card: &CardDefinition, field_query: &str) -> bool {
     // Lua: query:sub(2):match("^(%S+)%s*(.*)$")
     let is_lua_space = |character: char| matches!(character, ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r');
@@ -197,7 +250,11 @@ fn card_extra_field_matches(card: &CardDefinition, field_query: &str) -> bool {
     let wanted_text = field_query[field_name_end..].trim_start_matches(is_lua_space);
     for (key, value) in card.extra_fields.iter() {
         if key.to_ascii_lowercase() == field_name {
-            return lua_tostring(value).to_ascii_lowercase().contains(wanted_text);
+            let value_text = lua_tostring(value).to_ascii_lowercase();
+            if let Some(test) = NumberTest::parse(wanted_text) {
+                return value_text.trim().parse::<f64>().is_ok_and(|number| test.accepts(number));
+            }
+            return value_text.contains(wanted_text);
         }
     }
     false
