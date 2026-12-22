@@ -1677,3 +1677,14 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       Not started: nothing left from the ui_rework list.
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.
+- [x] Smaller follow-ups on `ui_rework`:
+  - Home Join panel: the recent servers are a list of rows under "RECENT SERVERS" (click to connect, x to forget) in place of the
+    "last played" banner and the dropdown arrow (the arrow stays on the Join screen).
+  - Lobby rooms show the game's logo (`gamelogo.*` from the local copy of the game; a generic icon when the game hasn't been
+    downloaded, since the server sends no images).
+  - Sets page: "Add Images..." on a set picks a folder and imports it into that set with the same shrink / WebP choices as Add
+    Set; images whose file already has a card in the set are skipped and the toast says how many. Dev hook `addimages`.
+  - Scenarios > Card Placement: a 300 px inspector beside the canvas (windows 900 px and wider) lists every placed card, token
+    and zone (click to select) and edits the picked one's X / Y (percent), rotation (degrees, 45 steps), Face up (cards) or Scale
+    (zones) as typed numbers (`placement_inspector.rs`, tested).
+

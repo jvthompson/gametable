@@ -13,6 +13,7 @@ use gametable_core::util::trim_lua_whitespace;
 use crate::app::{Frame, Screen, ScreenCommand};
 use crate::data::deck_store::ServerDeckStore;
 use crate::data::game_loader::STANDARD_DECK_ID;
+use crate::data::image_resolver::resolve_game_logo_image_path;
 use crate::data::profile::resize_avatar_bytes;
 use crate::net::server_client::{
     ServerEvent, ServerStatus, SharedServer, clear_session, last_game_id, password_error, password_hash,
@@ -957,8 +958,22 @@ impl ServerLobby {
         {
             self.enter_room(frame, room, false);
         }
+        // The game's logo (or a generic picture) at the left, then the text.
+        let logo_size = 56.0;
+        let logo_x = x + 16.0;
+        let logo_y = y + (height - logo_size) / 2.0;
+        let game_folder = frame.paths.games_folder(frame.settings).join(&room.game_id);
+        let logo = resolve_game_logo_image_path(Some(&game_folder.to_string_lossy()));
+        match &logo {
+            Some(path) => frame.avatar(logo_x, logo_y, logo_size, 0xFF00_0000, Some(AvatarSource::Path(path)), false),
+            None => {
+                frame.fill_rect(logo_x, logo_y, logo_size, logo_size, 10.0, palette.surface_container_high);
+                frame.icon("style", logo_x + 16.0, logo_y + 16.0, 24.0, palette.on_surface_variant);
+            }
+        }
         // Text on the left.
-        let (text_x, text_width) = (x + 20.0, button_x - x - 28.0);
+        let text_x = logo_x + logo_size + 16.0;
+        let text_width = button_x - text_x - 8.0;
         let (chip, chip_color) =
             if playing { ("In progress", palette.primary) } else { ("Waiting for players", fixed::BLUE) };
         frame.text(&room.name, text_x, y + 14.0, TextOptions::new().bold().width(text_width).ellipsis());

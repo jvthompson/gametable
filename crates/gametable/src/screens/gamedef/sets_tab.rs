@@ -10,6 +10,8 @@
 use gametable_core::models::{GameDefinition, GameSet, PackSetting};
 use gametable_core::tag_match::parse_tag_entry;
 
+use std::collections::HashSet;
+
 use crate::app::Frame;
 use crate::data::file_system::join_path;
 use crate::data::gamedef_ops::{build_cards_from_image_folder, derive_id_from_folder_path, rarity_tags};
@@ -35,7 +37,7 @@ use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::panel::clamp_selection;
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{Weight, fixed};
-use crate::ui::widgets::{ScrollbarStyle, ToggleOptions};
+use crate::ui::widgets::{ButtonOptions, ButtonVariant, ScrollbarStyle, ToggleOptions};
 
 const LIST_WIDTH: f32 = 300.0;
 
@@ -43,12 +45,15 @@ const LIST_WIDTH: f32 = 300.0;
 struct PickedSetFolder {
     source_path: String,
     id: String,
+    /// True when the images go into a set the game already has (Add Images...), false for a new set.
+    into_existing_set: bool,
 }
 
 /// A set whose images are being copied in on background threads.
 struct SetBeingAdded {
     source_path: String,
     id: String,
+    into_existing_set: bool,
     job: CardArtJob<SetImageToImport, SetImageImport>,
 }
 
@@ -65,6 +70,8 @@ pub struct SetsTab {
     selected: Option<u64>,
     pub busy: bool,
     folder_picker: Option<FilePicker>,
+    /// The set an open folder picker is choosing images for (Add Images...); `None` while it adds a new set.
+    picking_images_for_set: Option<String>,
     picked_folder: Option<PickedSetFolder>,
     import_choices: ImportChoices,
     set_being_added: Option<SetBeingAdded>,
@@ -112,19 +119,49 @@ impl SetsTab {
         let results = adding.job.take_results();
         let imported_names = imported_file_names(&results);
         let existing: Vec<String> = model.game.cards().iter().map(|card| card.id.clone()).collect();
+        // Images already used by a card of this set (when adding to one) don't get a second card.
+        let images_in_set: HashSet<String> = if adding.into_existing_set {
+            model
+                .game
+                .cards()
+                .iter()
+                .filter(|card| card.set_id.as_deref() == Some(adding.id.as_str()))
+                .filter_map(|card| card.image_path.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let mut already_there = 0;
         let new_cards: Vec<_> = build_cards_from_image_folder(&adding.source_path, Some(&adding.id), &existing)
             .into_iter()
             .filter_map(|mut card| {
                 let imported_name = imported_names.get(card.image_path.as_deref()?)?;
                 card.image_path = Some(imported_name.clone());
+                if images_in_set.contains(imported_name) {
+                    already_there += 1;
+                    return None;
+                }
                 Some(card)
             })
             .collect();
-        model.game.sets.push(GameSet { id: adding.id.clone(), name: adding.id.clone(), pack_settings: Vec::new() });
+        let added_count = new_cards.len();
+        if !adding.into_existing_set {
+            model.game.sets.push(GameSet { id: adding.id.clone(), name: adding.id.clone(), pack_settings: Vec::new() });
+        }
         model.game.cards_mut().extend(new_cards);
         model.card_keys.sync(model.game.cards().len());
         self.keys.sync(model.game.sets.len());
-        self.selected = Some(self.keys.key(model.game.sets.len() - 1));
+        if adding.into_existing_set {
+            if let Some(index) = model.game.sets.iter().position(|set| set.id == adding.id) {
+                self.selected = Some(self.keys.key(index));
+            }
+            let skipped =
+                if already_there > 0 { format!(" ({already_there} already had cards)") } else { String::new() };
+            let plural = if added_count == 1 { "" } else { "s" };
+            frame.ui.toast(&format!("Added {added_count} card{plural} to \"{}\"{skipped}.", adding.id), None);
+        } else {
+            self.selected = Some(self.keys.key(model.game.sets.len() - 1));
+        }
         clear_existence_cache();
         if let Some((done, total)) = adding.job.stopped_early() {
             frame.ui.toast(&format!("Add Set was cancelled: {done} of {total} images were copied in."), None);
@@ -147,7 +184,15 @@ impl SetsTab {
     /// Development hook: as if `source_path` had just been picked with "Add Set...".
     pub fn open_import_options_for_development(&mut self, source_path: String) {
         let id = derive_id_from_folder_path(&source_path);
-        self.picked_folder = Some(PickedSetFolder { source_path, id });
+        self.picked_folder = Some(PickedSetFolder { source_path, id, into_existing_set: false });
+    }
+
+    /// Development hook: as if `source_path` had just been picked with "Add Images..." on the selected set.
+    pub fn open_images_import_for_development(&mut self, model: &EditorModel, source_path: String) {
+        self.select_index(model, self.selected.and_then(|key| self.keys.index_of(key)).unwrap_or(0));
+        let Some(index) = self.selected.and_then(|key| self.keys.index_of(key)) else { return };
+        let id = model.game.sets[index].id.clone();
+        self.picked_folder = Some(PickedSetFolder { source_path, id, into_existing_set: true });
     }
 
     /// Development hook: ticks both import options and clicks "Add Set".
@@ -170,6 +215,7 @@ impl SetsTab {
         self.set_being_added = Some(SetBeingAdded {
             source_path: picked.source_path,
             id: picked.id,
+            into_existing_set: picked.into_existing_set,
             job: CardArtJob::start(images, "import-set", import_set_image),
         });
     }
@@ -177,8 +223,12 @@ impl SetsTab {
     /// The choices offered before a set's images are copied in.
     fn show_import_options(&mut self, frame: &mut Frame, model: &EditorModel) {
         let Some(picked) = &self.picked_folder else { return };
-        let title = format!("Add Set \"{}\"", picked.id);
-        let actions = [DialogAction::text("Cancel"), DialogAction::filled("Add Set")];
+        let (title, confirm_label) = if picked.into_existing_set {
+            (format!("Add Images to \"{}\"", picked.id), "Add Images")
+        } else {
+            (format!("Add Set \"{}\"", picked.id), "Add Set")
+        };
+        let actions = [DialogAction::text("Cancel"), DialogAction::filled(confirm_label)];
         let spec = DialogSpec { title: Some(&title), width: 460.0, actions: &actions, ..DialogSpec::default() };
         let webp_available = webp::is_available();
         let choices = &mut self.import_choices;
@@ -357,6 +407,7 @@ impl SetsTab {
         let rarities = rarity_tags(&model.game.tag_groups);
         let has_rarity = !rarities.is_empty() && set_has_rarity(&model.game, &set_id, &rarities);
         let set = &mut model.game.sets[index];
+        let mut add_images = false;
 
         let title = if set.name.is_empty() { "(unnamed set)".to_string() } else { set.name.clone() };
         let delete = frame.detail_header(&id, x, row_y, width, &title, "Delete");
@@ -382,7 +433,13 @@ impl SetsTab {
                 let count_text = format!("{count}{} in this set", if count == 1 { " card" } else { " cards" });
                 let options = TextOptions::new().width(width).color(palette.on_surface_variant);
                 frame.text(&count_text, x, y + used, options);
-                used + 22.0
+                used += 22.0 + GAP;
+                let button_id = format!("{id}:addimages");
+                let button_options = ButtonOptions::variant(ButtonVariant::Outlined).icon("image").id(&button_id);
+                if frame.button("Add Images...", x, y + used, None, Some(40.0), &button_options) {
+                    add_images = true;
+                }
+                used + 40.0
             });
         layout.finish_card(height);
 
@@ -416,6 +473,10 @@ impl SetsTab {
         frame.end_scroll(scroll_id, row_y + offset - rect.y, &ScrollbarStyle::default());
         if delete {
             self.delete_set(frame, model, index);
+        } else if add_images {
+            let title = format!("Choose a folder of images for \"{set_id}\"");
+            self.folder_picker = Some(FilePicker::new(frame, PickerMode::Folder, Some(&title), None, None));
+            self.picking_images_for_set = Some(set_id);
         }
     }
 
@@ -440,15 +501,22 @@ impl SetsTab {
         if let Some(picker) = &mut self.folder_picker {
             match picker.show(frame) {
                 FilePickerResponse::Open => {}
-                FilePickerResponse::Cancelled => self.folder_picker = None,
+                FilePickerResponse::Cancelled => {
+                    self.folder_picker = None;
+                    self.picking_images_for_set = None;
+                }
                 FilePickerResponse::Picked(mut paths) => {
                     self.folder_picker = None;
                     let source_path = paths.remove(0);
+                    if let Some(set_id) = self.picking_images_for_set.take() {
+                        self.picked_folder = Some(PickedSetFolder { source_path, id: set_id, into_existing_set: true });
+                        return self.show_import_options(frame, model);
+                    }
                     let id = derive_id_from_folder_path(&source_path);
                     if model.game.sets.iter().any(|set| set.id == id) {
                         frame.ui.toast(&format!("A set named \"{id}\" already exists."), None);
                     } else {
-                        self.picked_folder = Some(PickedSetFolder { source_path, id });
+                        self.picked_folder = Some(PickedSetFolder { source_path, id, into_existing_set: false });
                     }
                 }
             }

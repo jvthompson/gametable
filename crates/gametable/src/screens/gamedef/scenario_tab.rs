@@ -29,6 +29,9 @@ use crate::screens::gamedef::common::{
     FIELD_HEIGHT, FileImport, GAP, ImportResponse, PAD, StableKeys, ToggleRow, display_card, display_card_backs,
     orientation_choices,
 };
+use crate::screens::gamedef::placement_inspector::{
+    INSPECTOR_MINIMUM_WINDOW_WIDTH, INSPECTOR_WIDTH, PlacementSelection, draw_placement_inspector,
+};
 use crate::screens::gamedef::table_board_placement::{
     MAXIMUM_PREVIEW_PLAYERS, PreviewCamera, ZOOM_STEP, clamp_to_reachable_table, draw_placed_boards, draw_preview_felt,
     draw_zoom_controls, is_on_reachable_table,
@@ -1570,7 +1573,29 @@ impl ScenarioTab {
 
         // The canvas: the whole table under the camera, game boards as the table places them.
         let area_y = view_row_y + view_row_height + 8.0;
-        let (area_x, area_width, area_height) = (x, width, (y + height - area_y).max(100.0));
+        // The inspector (the placed items and the picked one's numbers) takes the right side of a wide window.
+        let inspector_width = if width >= INSPECTOR_MINIMUM_WINDOW_WIDTH { INSPECTOR_WIDTH } else { 0.0 };
+        let inspector_gap = if inspector_width > 0.0 { 12.0 } else { 0.0 };
+        let (area_x, area_width, area_height) =
+            (x, width - inspector_width - inspector_gap, (y + height - area_y).max(100.0));
+        if inspector_width > 0.0 {
+            let mut selection = PlacementSelection {
+                card: &mut self.selected_placement,
+                token: &mut self.selected_token_placement,
+                zone: &mut self.selected_zone_placement,
+            };
+            draw_placement_inspector(
+                frame,
+                &mut model.game.scenarios[index],
+                &game,
+                &mut selection,
+                &format!("scen:inspect:{scenario_key}"),
+                x + width - inspector_width,
+                area_y,
+                inspector_width,
+                area_height,
+            );
+        }
         let (mouse_x, mouse_y) = frame.ui.mouse();
         let mut view = self.placement_camera.view(area_x, area_y, area_width, area_height);
         let wheel = frame.ui.input.wheel_y;

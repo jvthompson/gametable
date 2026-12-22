@@ -20,6 +20,7 @@ pub mod extra_data_suggestion_dialogs;
 pub mod game_board_tab;
 pub mod history;
 pub mod list_picker_dialog;
+pub mod placement_inspector;
 pub mod problems;
 pub mod progress_tray;
 pub mod renames;
@@ -498,6 +499,11 @@ impl GameDefinitionEditor {
                 "addset" => {
                     if let Ok(folder) = std::env::var("GAMETABLE_SET_FOLDER") {
                         self.sets_tab.open_import_options_for_development(folder);
+                    }
+                }
+                "addimages" => {
+                    if let Ok(folder) = std::env::var("GAMETABLE_SET_FOLDER") {
+                        self.sets_tab.open_images_import_for_development(&self.model, folder);
                     }
                 }
                 "importall" => self.sets_tab.add_set_with_every_option_for_development(&self.model),

@@ -138,4 +138,5 @@ Right-click a card in your hand and pick **Reveal to... > Everyone**, or one pla
 | Mouse wheel over a table canvas | Zoom in/out around the cursor (Game Boards' Table Preview and Scenarios' Card Placement); the zoom buttons and percentage sit above the canvas, and clicking the percentage fits the whole table again |
 | Drag empty felt, or middle-button drag | Pan a zoomed table canvas |
 | Players (Scenarios > Card Placement) | Lays the game boards out for that many seats, exactly where the table puts them for player 1, under the placed cards |
+| Placement inspector (right of the Card Placement canvas) | Lists every card, token and zone the scenario places; click one to select it, then type its exact X and Y (percent of the table), Rotation (degrees), Face up or Scale |
 | Right-click the Card Placement canvas > Add Zone | Sets one of the scenario's zones on the table where you clicked. Drag it anywhere on the table; select it and press Delete (or the Delete button) to take it off the table again. Once the scenario is loaded the zone sits at that spot for everyone and can't be moved during the game |
