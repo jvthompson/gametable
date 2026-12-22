@@ -53,6 +53,28 @@ pub fn safe_file_name(text: &str) -> String {
     cleaned.trim_matches('_').to_string()
 }
 
+/// A web address with the characters that cannot appear in one written as `%XX` (spaces and non-ASCII
+/// letters in a file name, mostly). Characters that already have a meaning in an address are left alone.
+pub fn encode_url(url: &str) -> String {
+    let mut encoded = String::with_capacity(url.len());
+    for character in url.chars() {
+        if character.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(character) {
+            encoded.push(character);
+        } else {
+            let mut buffer = [0u8; 4];
+            for byte in character.encode_utf8(&mut buffer).bytes() {
+                encoded.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    encoded
+}
+
+/// An image file name with the characters Windows does not allow in a file name replaced by `_`.
+pub fn safe_image_file_name(name: &str) -> String {
+    name.trim().chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect()
+}
+
 /// The extension (with its dot) a URL's path ends in, or `.jpg` when it has none.
 pub fn image_extension_of_url(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
@@ -103,8 +125,8 @@ pub fn build_import(records: &[Record], mapping: &ImportMapping) -> ImportOutput
         let mut card = CardDefinition::new(id.clone(), title);
         card.set_id = Some(set_id.clone());
 
-        let mut image_file = first_text(record, &Target::ImageFile).map(|name| name.trim().to_string());
-        let image_url = first_text(record, &Target::ImageUrl).map(|url| url.trim().to_string());
+        let mut image_file = first_text(record, &Target::ImageFile).map(|name| safe_image_file_name(&name));
+        let image_url = first_text(record, &Target::ImageUrl).map(|url| encode_url(url.trim()));
         if let Some(url) = &image_url {
             let file_name =
                 image_file.clone().unwrap_or_else(|| format!("{}{}", safe_file_name(&id), image_extension_of_url(url)));
@@ -316,6 +338,16 @@ mod tests {
         assert_eq!(output.cards[0].id, "imported-Fire_Bolt");
         assert_eq!(output.cards[0].set_id.as_deref(), Some("imported"));
         assert_eq!(output.sets[0].name, "Imported");
+    }
+
+    #[test]
+    fn image_addresses_and_file_names_are_made_safe() {
+        assert_eq!(
+            encode_url("https://x.test/a b/D\u{fa}rin's Bane.jpg?v=1&w=2"),
+            "https://x.test/a%20b/D%C3%BArin's%20Bane.jpg?v=1&w=2"
+        );
+        assert_eq!(encode_url("https://x.test/already%20fine.png"), "https://x.test/already%20fine.png");
+        assert_eq!(safe_image_file_name(" Who? Me: \"Yes\".jpg "), "Who_ Me_ _Yes_.jpg");
     }
 
     #[test]

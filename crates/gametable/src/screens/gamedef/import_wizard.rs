@@ -363,8 +363,10 @@ impl ImportWizard {
 fn starting_points_for(fields: &[FieldSummary], game_folder: &str) -> Vec<StartingPoint> {
     let mut points = Vec::new();
     match recognize_preset(fields) {
-        Some(preset) => points
-            .push(StartingPoint { label: format!("{} (recognised)", preset.name), mapping: Some(preset.mapping()) }),
+        Some(preset) => points.push(StartingPoint {
+            label: format!("{} (recognised)", preset.name),
+            mapping: Some(preset.mapping_for(fields)),
+        }),
         None => points.push(StartingPoint { label: "Guess from the field names".to_string(), mapping: None }),
     }
     if points[0].mapping.is_some() {
@@ -372,7 +374,7 @@ fn starting_points_for(fields: &[FieldSummary], game_folder: &str) -> Vec<Starti
     }
     for preset in built_in_presets() {
         if !points.iter().any(|point| point.label.starts_with(preset.name)) {
-            points.push(StartingPoint { label: preset.name.to_string(), mapping: Some(preset.mapping()) });
+            points.push(StartingPoint { label: preset.name.to_string(), mapping: Some(preset.mapping_for(fields)) });
         }
     }
     for (name, mapping) in saved_profiles(game_folder) {
@@ -737,8 +739,8 @@ mod tests {
         {"code": "core", "name": "Core Set", "cards": [{"id": "1", "name": "Roland", "type": "Investigator"}, {"id": "2", "name": "Daisy", "type": "Investigator"}]}
     ], "note": "x"}"#;
 
-    fn write_source() -> (std::path::PathBuf, std::path::PathBuf) {
-        let folder = std::env::temp_dir().join(format!("gametable_import_wizard_{}", std::process::id()));
+    fn write_source(test_name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let folder = std::env::temp_dir().join(format!("gametable_import_wizard_{test_name}_{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("cards.json");
         std::fs::write(&file, SOURCE).unwrap();
@@ -747,7 +749,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_with_its_biggest_list_chosen_and_a_guess_ready() {
-        let (folder, file) = write_source();
+        let (folder, file) = write_source("read");
         let source = read_source(file.to_str().unwrap()).unwrap();
         assert_eq!(source.record_path, "sets.cards");
         assert_eq!(source.records.len(), 2);
@@ -772,7 +774,7 @@ mod tests {
 
     #[test]
     fn a_saved_profile_is_offered_the_next_time() {
-        let (folder, file) = write_source();
+        let (folder, file) = write_source("profile");
         let source = read_source(file.to_str().unwrap()).unwrap();
         let wizard_table =
             MappingTable::from_mapping(&source.fields, &suggest_mapping(&source.fields, &source.record_path));

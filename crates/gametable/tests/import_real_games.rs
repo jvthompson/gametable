@@ -99,3 +99,49 @@ fn the_destiny_preset_reproduces_what_the_generator_made() {
     assert!(image_mismatches <= 3, "image names that differ: {image_mismatches}");
     assert!(extra_mismatches <= 1, "extra values that differ: {extra_mismatches}");
 }
+
+#[test]
+#[ignore = "needs the real game library"]
+fn the_middle_earth_file_is_found_recognised_and_imported() {
+    let path = format!("{LIBRARY}/METW TEST/cards.json");
+    let Ok(source_text) = std::fs::read_to_string(&path) else {
+        eprintln!("no {path}; skipping");
+        return;
+    };
+    let root = parse_source(&source_text).expect("cards.json reads");
+    let lists = gametable_core::import::find_record_lists(&root);
+    println!("record lists: {lists:?}");
+    assert_eq!(lists[0].path, "cards", "the cards are found even though they sit in tables keyed by id");
+    let records = extract_records(&root, &lists[0].path);
+    let fields = summarize_fields(&records);
+    let preset = recognize_preset(&fields).expect("the Middle-earth shape is recognised");
+    println!("recognised as {}", preset.name);
+    let mapping = preset.mapping_for(&fields);
+    let output = build_import(&records, &mapping);
+    println!(
+        "{} cards in {} sets, {} tag groups, {} fields, {} image jobs, {} warnings",
+        output.cards.len(),
+        output.sets.len(),
+        output.tag_groups.len(),
+        output.fields.len(),
+        output.image_jobs.len(),
+        output.warnings.len()
+    );
+    for warning in output.warnings.iter().take(5) {
+        println!("warning: {:?} {}", warning.record_number, warning.message);
+    }
+    for group in &output.tag_groups {
+        println!("tag group {}: {} tags", group.name, group.tags.len());
+    }
+    println!("first card: {:?}", output.cards.first());
+    println!("first image job: {:?}", output.image_jobs.first());
+    assert_eq!(output.cards.len(), records.len(), "every record becomes a card");
+    assert!(output.warnings.is_empty(), "no warnings: {:?}", output.warnings.first());
+    assert!(output.cards.iter().all(|card| !card.card_title.is_empty() && card.set_id.is_some()));
+    assert!(output.image_jobs.iter().all(|job| job.url.starts_with("https://") && !job.url.contains(' ')));
+    // The guesser alone should also get title, set and images right.
+    let guessed = build_import(&records, &gametable_core::import::suggest_mapping(&fields, &lists[0].path));
+    assert_eq!(guessed.cards.len(), records.len());
+    assert!(guessed.cards.iter().all(|card| !card.card_title.is_empty()));
+    assert_eq!(guessed.image_jobs.len(), output.image_jobs.len());
+}

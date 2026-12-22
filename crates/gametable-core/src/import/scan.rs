@@ -56,6 +56,11 @@ pub fn find_record_lists(root: &JsonValue) -> Vec<RecordList> {
                 search_children(&objects, "", 0, &mut found);
             }
         }
+        JsonValue::Object(object) if is_table_of_records(object) => {
+            let members = collection_members(object);
+            found.push(RecordList { path: String::new(), count: members.len() });
+            search_children(&members, "", 0, &mut found);
+        }
         JsonValue::Object(object) => search_children(&[object], "", 0, &mut found),
         _ => {}
     }
@@ -82,6 +87,7 @@ fn search_children(objects: &[&JsonObject], path: &str, depth: usize, found: &mu
         for value in objects.iter().filter_map(|object| object.get(key)) {
             match value {
                 JsonValue::Array(items) => list_items.extend(items.iter().filter_map(JsonValue::as_object)),
+                JsonValue::Object(object) if is_collection(object) => list_items.extend(collection_members(object)),
                 JsonValue::Object(object) => nested_objects.push(object),
                 _ => {}
             }
@@ -94,6 +100,21 @@ fn search_children(objects: &[&JsonObject], path: &str, depth: usize, found: &mu
             search_children(&nested_objects, &child_path, depth + 1, found);
         }
     }
+}
+
+/// Whether an object is a table of records keyed by id (`{"TW-1": {...}, "TW-2": {...}}`): at least two
+/// entries, every one of them an object. A card's own nested objects (`{"en": "...", "es": "..."}`) are not.
+fn is_collection(object: &JsonObject) -> bool {
+    object.len() >= 2 && object.iter().all(|(_, value)| matches!(value, JsonValue::Object(_)))
+}
+
+/// A whole file that is a table of records: every entry an object (a file with one set is still a table of sets).
+fn is_table_of_records(object: &JsonObject) -> bool {
+    !object.is_empty() && object.iter().all(|(_, value)| matches!(value, JsonValue::Object(_)))
+}
+
+fn collection_members(object: &JsonObject) -> Vec<&JsonObject> {
+    object.iter().filter_map(|(_, value)| value.as_object()).collect()
 }
 
 /// One record with every value flattened to a path. Lists of plain values stay lists; lists of objects
@@ -148,6 +169,7 @@ pub fn extract_records(root: &JsonValue, path: &str) -> Vec<Record> {
     let mut records = Vec::new();
     let roots: Vec<&JsonObject> = match root {
         JsonValue::Array(items) => items.iter().filter_map(JsonValue::as_object).collect(),
+        JsonValue::Object(object) if is_table_of_records(object) => collection_members(object),
         JsonValue::Object(object) => vec![object],
         _ => Vec::new(),
     };
@@ -157,7 +179,11 @@ pub fn extract_records(root: &JsonValue, path: &str) -> Vec<Record> {
         }
         return records;
     }
-    let root_is_list = matches!(root, JsonValue::Array(_));
+    let root_is_list = match root {
+        JsonValue::Array(_) => true,
+        JsonValue::Object(object) => is_table_of_records(object),
+        _ => false,
+    };
     // When the file is a list but the path names keys, each item of the list is a holder.
     for object in roots {
         let ancestors: Vec<&JsonObject> = if root_is_list { vec![object] } else { Vec::new() };
@@ -175,6 +201,7 @@ fn descend(object: &JsonObject, keys: &[&str], ancestors: &[&JsonObject], record
     }
     let children: Vec<&JsonObject> = match value {
         JsonValue::Array(items) => items.iter().filter_map(JsonValue::as_object).collect(),
+        JsonValue::Object(child) if is_collection(child) => collection_members(child),
         JsonValue::Object(child) => vec![child],
         _ => Vec::new(),
     };
@@ -194,12 +221,7 @@ fn flatten(object: &JsonObject, holders: &[&JsonObject]) -> Record {
     let mut record = Record::default();
     flatten_into(&mut record, "", object);
     for (depth, holder) in holders.iter().enumerate() {
-        let prefix = "^".repeat(depth + 1);
-        for (key, value) in holder.iter() {
-            if is_plain(value) {
-                record.insert(format!("{prefix}{key}"), value.clone());
-            }
-        }
+        flatten_into(&mut record, &"^".repeat(depth + 1), holder);
     }
     record
 }
@@ -208,6 +230,8 @@ fn flatten_into(record: &mut Record, prefix: &str, object: &JsonObject) {
     for (key, value) in object.iter() {
         let path = format!("{prefix}{key}");
         match value {
+            // A table of records inside a record (a set's cards) is not one of its values.
+            JsonValue::Object(inner) if is_collection(inner) => {}
             JsonValue::Object(inner) => flatten_into(record, &format!("{path}."), inner),
             JsonValue::Array(items) => {
                 if items.iter().all(|item| !matches!(item, JsonValue::Object(_) | JsonValue::Array(_))) {
@@ -244,17 +268,6 @@ fn flatten_list_of_objects(record: &mut Record, path: &str, items: &[JsonValue])
         if !values.is_empty() {
             record.insert(format!("{path}[].{key}"), JsonValue::Array(values));
         }
-    }
-}
-
-/// Whether a value is one a card field can hold directly (text, number, flag or a list of those).
-fn is_plain(value: &JsonValue) -> bool {
-    match value {
-        JsonValue::String(_) | JsonValue::Number(_) | JsonValue::Bool(_) => true,
-        JsonValue::Array(items) => {
-            items.iter().all(|item| matches!(item, JsonValue::String(_) | JsonValue::Number(_) | JsonValue::Bool(_)))
-        }
-        JsonValue::Null | JsonValue::Object(_) => false,
     }
 }
 
@@ -404,6 +417,39 @@ mod tests {
         let root = parse_source(r#"[{"code": "A", "cards": [{"n": "x"}]}]"#).unwrap();
         let records = extract_records(&root, "cards");
         assert_eq!(records[0].text("^code").as_deref(), Some("A"));
+    }
+
+    /// The shape of a card list keyed by id inside sets keyed by id, with values per language.
+    const KEYED_SETS: &str = r#"{
+        "TW": {"id": "TW", "name": {"en": "The Wizards", "es": "Los Magos"}, "imageBaseUrl": {"en": "https://cdn.test/en/tw/"},
+               "cards": {
+                   "TW-1": {"id": "TW-1", "set": "TW", "name": {"en": "Abductor", "es": "Secuestrador"}, "type": "Hazard", "attributes": {"prowess": "10"}, "image": "Abductor.jpg"},
+                   "TW-2": {"id": "TW-2", "set": "TW", "name": {"en": "Adamant Helm"}, "type": "Resource", "attributes": {"mind": "2"}, "image": "Adamant Helm.jpg"}}},
+        "BA": {"id": "BA", "name": {"en": "The Balrog"}, "imageBaseUrl": {"en": "https://cdn.test/en/ba/"},
+               "cards": {"BA-1": {"id": "BA-1", "set": "BA", "name": {"en": "Bridge"}, "type": "Site", "image": "Bridge.jpg"},
+                         "BA-2": {"id": "BA-2", "set": "BA", "name": {"en": "Durin's Bane"}, "type": "Hazard", "image": "Durin.jpg"}}}
+    }"#;
+
+    #[test]
+    fn cards_kept_in_a_table_keyed_by_id_inside_sets_are_found_with_their_set_values() {
+        let root = parse_source(KEYED_SETS).unwrap();
+        let lists = find_record_lists(&root);
+        assert_eq!(lists[0], RecordList { path: "cards".to_string(), count: 4 });
+        assert!(
+            lists.contains(&RecordList { path: String::new(), count: 2 }),
+            "the sets themselves are a list too: {lists:?}"
+        );
+        let records = extract_records(&root, "cards");
+        assert_eq!(records.len(), 4);
+        assert_eq!(records[0].text("name.en").as_deref(), Some("Abductor"));
+        assert_eq!(records[0].text("attributes.prowess").as_deref(), Some("10"));
+        assert_eq!(records[0].text("^name.en").as_deref(), Some("The Wizards"));
+        assert_eq!(records[0].text("^imageBaseUrl.en").as_deref(), Some("https://cdn.test/en/tw/"));
+        assert_eq!(records[3].text("^name.en").as_deref(), Some("The Balrog"));
+        assert!(records[0].get("^cards").is_none(), "a set's table of cards is not one of its values");
+        let sets = extract_records(&root, "");
+        assert_eq!(sets.len(), 2);
+        assert_eq!(sets[0].text("name.en").as_deref(), Some("The Wizards"));
     }
 
     #[test]
