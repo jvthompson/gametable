@@ -40,6 +40,41 @@ const CHAT_WIDTH: f32 = 340.0;
 const TOKEN_TILE: f32 = 96.0;
 const GRID_NAME_LINES: usize = 3;
 
+const GAME_MENU_PADDING: f32 = 16.0;
+/// The panel's title bar, which the height asked of `table_panel` has to include.
+const GAME_MENU_PANEL_HEADER_HEIGHT: f32 = 64.0;
+const GAME_MENU_BUTTON_HEIGHT: f32 = 40.0;
+
+/// What a Game Menu button does when clicked.
+#[derive(Clone, Copy)]
+enum GameMenuButton {
+    Leave,
+    SaveGame,
+    Settings,
+    Controls,
+    LoadScenario,
+}
+
+/// One line of the Game Menu: a section heading, a button, or a row of the kick list.
+enum GameMenuRow {
+    Heading(&'static str),
+    Button { id: &'static str, label: &'static str, icon: &'static str, kind: GameMenuButton },
+    NoOtherPlayers,
+    Player,
+}
+
+impl GameMenuRow {
+    fn height(&self) -> f32 {
+        match self {
+            GameMenuRow::Heading(title) if title.is_empty() => 8.0,
+            GameMenuRow::Heading(_) => 32.0,
+            GameMenuRow::Button { .. } => GAME_MENU_BUTTON_HEIGHT + 12.0,
+            GameMenuRow::NoOtherPlayers => 40.0,
+            GameMenuRow::Player => 48.0,
+        }
+    }
+}
+
 /// Lua's `tostring` of a number (e.g. `20`, `12.5`), as counters show their value.
 pub fn lua_number_text(number: f64) -> String {
     gametable_core::json::format_like_c_percent_g(number, 14)
@@ -303,96 +338,96 @@ impl TableScreen {
             Vec::new()
         };
         let show_load_scenario = self.can_load_scenario && self.game.has_scenarios && !self.game.scenarios.is_empty();
-        let mut height = 64.0
-            + 16.0
-            + 40.0
-            + if self.can_save_game { 52.0 } else { 0.0 }
-            + 52.0
-            + 52.0
-            + if show_load_scenario { 52.0 } else { 0.0 }
-            + 16.0;
-        if self.can_kick_players {
-            height += 20.0 + 24.0 + kickable.len().max(1) as f32 * 48.0;
-        }
+        let rows = self.game_menu_rows(show_load_scenario, kickable.len());
+        let height =
+            GAME_MENU_PANEL_HEADER_HEIGHT + GAME_MENU_PADDING * 2.0 + rows.iter().map(GameMenuRow::height).sum::<f32>();
         let (content, close) = self.table_panel(frame, "gamemenu", 360.0, height, "Game Menu", None);
         if close {
             self.toggle_game_menu();
         }
-        let (x, width) = (content.x, content.width);
-        let mut row_y = content.y + 16.0;
-        let button = |id: &'static str, icon: &'static str| ButtonOptions {
-            variant: ButtonVariant::Outlined,
-            icon: Some(icon),
-            color: Some(WHITE),
-            id: Some(id),
-            ..ButtonOptions::default()
-        };
-        let leave_label = self.leave_button_label.clone();
-        if frame.button(&leave_label, x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:leave", "logout")) {
-            self.open_dialog(TableDialog::ConfirmLeave);
-        }
-        row_y += 40.0;
-        if self.can_save_game {
-            row_y += 12.0;
-            if frame.button("Save Game...", x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:save", "save"))
-            {
-                self.events.push(TableEvent::SaveGame);
-            }
-            row_y += 40.0;
-        }
-        row_y += 12.0;
-        if frame.button("Settings", x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:settings", "settings"))
-        {
-            let dialog = self.settings_dialog();
-            self.open_dialog(dialog);
-        }
-        row_y += 40.0 + 12.0;
-        if frame.button("Controls", x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:controls", "keyboard"))
-        {
-            self.open_dialog(TableDialog::Controls);
-        }
-        row_y += 40.0;
-        if show_load_scenario {
-            row_y += 12.0;
-            if frame.button(
-                "Load Scenario...",
-                x + 16.0,
-                row_y,
-                Some(width - 32.0),
-                Some(40.0),
-                &button("gm:scenario", "layers"),
-            ) {
-                self.open_dialog(TableDialog::LoadScenario);
-            }
-            row_y += 40.0;
-        }
-        if self.can_kick_players {
-            row_y += 20.0;
-            frame.text(
-                "Kick a Player",
-                x + 16.0,
-                row_y,
-                TextOptions::new().bold().color(Color::rgba(1.0, 1.0, 1.0, 0.7)),
-            );
-            row_y += 24.0;
-            if kickable.is_empty() {
-                let options = TextOptions::new().color(Color::rgba(1.0, 1.0, 1.0, 0.54));
-                frame.text("No other players connected right now.", x + 16.0, row_y + 8.0, options);
-            }
-            for (player_id, name) in kickable {
-                frame.text(&name, x + 16.0, row_y, TextOptions::new().middle_of(48.0).color(WHITE));
-                let id = format!("gm:kick:{player_id}");
-                let tooltip = format!("Kick {name}");
-                let options = IconButtonOptions::tooltip(&tooltip).id(&id).color(fixed::RED_ACCENT);
-                if frame.icon_button("person_remove", x + width - 56.0, row_y + 4.0, &options) {
-                    self.open_dialog(TableDialog::ConfirmKick { player_id, name });
+        let (x, width) = (content.x + 16.0, content.width - 32.0);
+        let mut row_y = content.y + GAME_MENU_PADDING;
+        let mut kick_names = kickable.into_iter();
+        for row in rows {
+            let row_height = row.height();
+            match row {
+                GameMenuRow::Heading(title) => {
+                    let options = TextOptions::new().bold().color(Color::rgba(1.0, 1.0, 1.0, 0.7));
+                    frame.text(title, x, row_y + 8.0, options);
                 }
-                row_y += 48.0;
+                GameMenuRow::Button { id, label, icon, kind } => {
+                    let options = ButtonOptions {
+                        variant: ButtonVariant::Outlined,
+                        icon: Some(icon),
+                        color: Some(if id == "gm:leave" { fixed::RED_ACCENT } else { WHITE }),
+                        id: Some(id),
+                        ..ButtonOptions::default()
+                    };
+                    let label = if id == "gm:leave" { self.leave_button_label.clone() } else { label.to_string() };
+                    if frame.button(&label, x, row_y, Some(width), Some(GAME_MENU_BUTTON_HEIGHT), &options) {
+                        self.run_game_menu_button(kind);
+                    }
+                }
+                GameMenuRow::NoOtherPlayers => {
+                    let options = TextOptions::new().color(Color::rgba(1.0, 1.0, 1.0, 0.54));
+                    frame.text("No other players connected right now.", x, row_y + 8.0, options);
+                }
+                GameMenuRow::Player => {
+                    let Some((player_id, name)) = kick_names.next() else { continue };
+                    frame.text(&name, x, row_y, TextOptions::new().middle_of(48.0).color(WHITE));
+                    let id = format!("gm:kick:{player_id}");
+                    let tooltip = format!("Kick {name}");
+                    let options = IconButtonOptions::tooltip(&tooltip).id(&id).color(fixed::RED_ACCENT);
+                    if frame.icon_button("person_remove", x + width - 40.0, row_y + 4.0, &options) {
+                        self.open_dialog(TableDialog::ConfirmKick { player_id, name });
+                    }
+                }
             }
+            row_y += row_height;
         }
     }
 
-    /// The game log, docked to the left edge and sliding in and out.
+    /// The Game Menu from top to bottom: Game, Table, Players (the host only), then Leave on its own.
+    fn game_menu_rows(&self, show_load_scenario: bool, kickable_count: usize) -> Vec<GameMenuRow> {
+        let button = |id, label, icon, kind| GameMenuRow::Button { id, label, icon, kind };
+        let mut rows = Vec::new();
+        if self.can_save_game || show_load_scenario {
+            rows.push(GameMenuRow::Heading("Game"));
+            if self.can_save_game {
+                rows.push(button("gm:save", "Save Game...", "save", GameMenuButton::SaveGame));
+            }
+            if show_load_scenario {
+                rows.push(button("gm:scenario", "Load Scenario...", "layers", GameMenuButton::LoadScenario));
+            }
+        }
+        rows.push(GameMenuRow::Heading("Table"));
+        rows.push(button("gm:settings", "Settings", "settings", GameMenuButton::Settings));
+        rows.push(button("gm:controls", "Controls and Help", "keyboard", GameMenuButton::Controls));
+        if self.can_kick_players {
+            rows.push(GameMenuRow::Heading("Kick a Player"));
+            if kickable_count == 0 {
+                rows.push(GameMenuRow::NoOtherPlayers);
+            }
+            rows.extend((0..kickable_count).map(|_| GameMenuRow::Player));
+        }
+        rows.push(GameMenuRow::Heading(""));
+        rows.push(button("gm:leave", "", "logout", GameMenuButton::Leave));
+        rows
+    }
+
+    fn run_game_menu_button(&mut self, button: GameMenuButton) {
+        match button {
+            GameMenuButton::Leave => self.open_dialog(TableDialog::ConfirmLeave),
+            GameMenuButton::SaveGame => self.events.push(TableEvent::SaveGame),
+            GameMenuButton::Settings => {
+                let dialog = self.settings_dialog();
+                self.open_dialog(dialog);
+            }
+            GameMenuButton::Controls => self.open_dialog(TableDialog::QuickHelp),
+            GameMenuButton::LoadScenario => self.open_dialog(TableDialog::LoadScenario),
+        }
+    }
+
     fn draw_log(&mut self, frame: &mut Frame) {
         let entries: Vec<LogEntry> = self.state.log.clone();
         let has_save = self.game.folder_path.is_some();

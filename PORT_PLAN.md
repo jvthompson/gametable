@@ -1639,6 +1639,8 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
 - [x] Table Quick Help (`table/quick_help.rs`): `?` (Shift + /) or F10 opens a one-page cheat sheet with an "All Controls..."
       button; a dismissible hint strip at the top of the table shows until "Got it" is clicked once
       (settings key `table_hint_dismissed`). Dev hook: `GAMETABLE_TABLE_SETUP=help`.
-- [ ] Game Menu grouping, Home simplification, Deck Builder items, lobby, server screens, docked panel, practice undo
+- [x] Game Menu grouped into Game / Table / Kick a Player sections (`GameMenuRow` in `table/panels.rs`, heights summed from the
+      rows instead of by hand), Leave Game last in red, "Controls and Help" opens Quick Help.
+- [ ] Home simplification, Deck Builder items, lobby, server screens, docked panel, practice undo
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.
