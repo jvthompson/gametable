@@ -9,9 +9,6 @@ use gametable::table::{PracticeBackend, TableOptions, TableScreen};
 use gametable_core::models::{CardZone, PlayerInfo, PlayerRole};
 use gametable_core::session::{DealOptions, Session, SessionEnvironment};
 
-/// Shared sidebar slots at 1280×720: two zones centred vertically in a 110-wide column.
-const DECK: (f32, f32) = (55.0, 284.0);
-
 fn practice_table() -> TableScreen {
     let players = vec![
         PlayerInfo::new("seat1", "Ann", PlayerRole::Host, 0xFF45_5A64),
@@ -56,12 +53,6 @@ fn key(harness: &mut UiHarness, table: &mut TableScreen, key: &'static str) {
         table.key_pressed(frame, key, false);
         table.draw(frame, 0.0, 0.0, 1280.0, 720.0);
     });
-}
-
-fn hover(harness: &mut UiHarness, table: &mut TableScreen, at: (f32, f32)) {
-    harness.move_mouse(at.0, at.1);
-    frame(harness, table);
-    frame(harness, table);
 }
 
 fn settle(harness: &mut UiHarness, table: &mut TableScreen) {
