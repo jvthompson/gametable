@@ -9,12 +9,14 @@
 //! required fields, unknown enum values). A field holding the wrong JSON type is an error; the
 //! Dart app that produced these files could never write one.
 
+mod card_list;
 mod custom_dice;
 mod definitions;
 mod json_fields;
 mod state;
 mod timestamps;
 
+pub use card_list::CardList;
 pub use custom_dice::*;
 pub use definitions::*;
 pub use state::*;

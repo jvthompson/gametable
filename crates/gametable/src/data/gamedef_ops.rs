@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use gametable_core::json;
-use gametable_core::models::{CARD_BACK_FILE_SUFFIX, CardDefinition, GameDefinition, TagGroup};
+use gametable_core::models::{CARD_BACK_FILE_SUFFIX, CardDefinition, CardList, GameDefinition, TagGroup};
 use gametable_core::tag_match::{encode_tag_entry, parse_tag_entry};
 use gametable_core::util::trim_lua_whitespace;
 
@@ -200,7 +200,7 @@ pub struct CardGroup {
 
 /// Groups card indexes by `key_of` (`None` skips the card), keeping groups of two or more in
 /// first-seen order.
-fn duplicate_groups(cards: &[CardDefinition], key_of: impl Fn(&CardDefinition) -> Option<String>) -> Vec<CardGroup> {
+fn duplicate_groups(cards: &CardList, key_of: impl Fn(&CardDefinition) -> Option<String>) -> Vec<CardGroup> {
     let mut groups: Vec<CardGroup> = Vec::new();
     for (index, card) in cards.iter().enumerate() {
         let Some(key) = key_of(card) else { continue };
@@ -214,13 +214,13 @@ fn duplicate_groups(cards: &[CardDefinition], key_of: impl Fn(&CardDefinition) -
 }
 
 /// `O.duplicateIdGroups`: ids shared by more than one card.
-pub fn duplicate_id_groups(cards: &[CardDefinition]) -> Vec<CardGroup> {
+pub fn duplicate_id_groups(cards: &CardList) -> Vec<CardGroup> {
     duplicate_groups(cards, |card| Some(card.id.clone()))
 }
 
 /// `O.duplicateImageGroups`: cards sharing both their set and their exact image (cards without
 /// an image never count).
-pub fn duplicate_image_groups(cards: &[CardDefinition]) -> Vec<CardGroup> {
+pub fn duplicate_image_groups(cards: &CardList) -> Vec<CardGroup> {
     duplicate_groups(cards, |card| {
         let image = card.image_path.as_ref()?;
         Some(format!("{}\0{image}", card.set_id.as_deref().unwrap_or("")))
@@ -228,7 +228,7 @@ pub fn duplicate_image_groups(cards: &[CardDefinition]) -> Vec<CardGroup> {
 }
 
 /// `O.unionTypes`: the group's tags, first-seen order.
-pub fn union_types(cards: &[CardDefinition], indexes: &[usize]) -> Vec<String> {
+pub fn union_types(cards: &CardList, indexes: &[usize]) -> Vec<String> {
     let mut types: Vec<String> = Vec::new();
     for &index in indexes {
         for entry in &cards[index].types {
@@ -242,7 +242,7 @@ pub fn union_types(cards: &[CardDefinition], indexes: &[usize]) -> Vec<String> {
 
 /// `O.mergeDuplicateImageCards`: each same-set, same-image group becomes its first card with the
 /// group's tags combined; the others are dropped.
-pub fn merge_duplicate_image_cards(cards: &[CardDefinition]) -> Vec<CardDefinition> {
+pub fn merge_duplicate_image_cards(cards: &CardList) -> CardList {
     let mut merged: Vec<Option<CardDefinition>> = cards.iter().cloned().map(Some).collect();
     for group in duplicate_image_groups(cards) {
         let types = union_types(cards, &group.indexes);
@@ -279,15 +279,17 @@ pub fn rarity_tags(tag_groups: &[TagGroup]) -> Vec<String> {
 
 /// `O.renameTagGroupInCards`: rewrites `"old|Tag"` entries to `"new|Tag"` so renaming a group
 /// keeps its cards tagged. Other groups' and legacy bare entries are untouched.
-pub fn rename_tag_group_in_cards(cards: &mut [CardDefinition], old_name: &str, new_name: &str) {
-    for card in cards {
+pub fn rename_tag_group_in_cards(cards: &mut CardList, old_name: &str, new_name: &str) {
+    let in_old_group =
+        |card: &CardDefinition| card.types.iter().any(|entry| parse_tag_entry(entry).0 == Some(old_name));
+    cards.edit_where(in_old_group, |card| {
         for entry in &mut card.types {
             let (group, tag) = parse_tag_entry(entry);
             if group == Some(old_name) {
                 *entry = encode_tag_entry(new_name, tag);
             }
         }
-    }
+    });
 }
 
 #[cfg(test)]
@@ -320,14 +322,14 @@ mod tests {
 
     #[test]
     fn duplicates_and_merging() {
-        let cards = vec![
+        let cards = CardList::from(vec![
             card("a", Some("s"), Some("1.png"), &["T|x"]),
             card("a", Some("s"), Some("2.png"), &[]),
             card("b", Some("s"), Some("1.png"), &["T|y", "T|x"]),
             card("c", Some("t"), Some("1.png"), &[]),
             card("d", None, None, &[]),
             card("e", None, None, &[]),
-        ];
+        ]);
         assert_eq!(duplicate_id_groups(&cards), vec![CardGroup { key: "a".into(), indexes: vec![0, 1] }]);
         let image_groups = duplicate_image_groups(&cards);
         assert_eq!(image_groups.len(), 1);
@@ -356,7 +358,7 @@ mod tests {
         ];
         assert_eq!(rarity_tags(&groups), ["Common", "Rare"]);
         assert!(rarity_tags(&groups[..1]).is_empty());
-        let mut cards = vec![card("a", None, None, &["Old|X", "Other|X", "X"])];
+        let mut cards = CardList::from(vec![card("a", None, None, &["Old|X", "Other|X", "X"])]);
         rename_tag_group_in_cards(&mut cards, "Old", "New");
         assert_eq!(cards[0].types, ["New|X", "Other|X", "X"]);
     }

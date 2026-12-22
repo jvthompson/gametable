@@ -137,6 +137,7 @@ fn main() {
         .collect();
     folders.sort();
 
+    println!("size of one CardDefinition: {} bytes", std::mem::size_of::<gametable_core::models::CardDefinition>());
     println!(
         "| game | cards | file KB | heap MB | bytes/card | load ms | clone MB | clone ms | == ms | step KB | step ms |"
     );
@@ -146,7 +147,7 @@ fn main() {
             println!("| {name} | (could not load) |");
             continue;
         };
-        let per_card = if m.cards > 0 { m.heap_bytes / m.cards } else { 0 };
+        let per_card = m.heap_bytes.checked_div(m.cards).unwrap_or(0);
         println!(
             "| {} | {} | {} | {:.1} | {} | {:.0} | {:.1} | {:.1} | {:.1} | {:.0} | {:.1} |",
             m.name,

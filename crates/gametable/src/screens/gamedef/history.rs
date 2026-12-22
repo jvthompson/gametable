@@ -172,4 +172,28 @@ mod tests {
         assert!(!history.can_undo() && !history.can_redo());
         assert!(!history.has_uncommitted_changes(&9));
     }
+
+    #[test]
+    fn an_undo_step_of_a_game_shares_every_card_the_edit_did_not_touch() {
+        use gametable_core::models::{CardDefinition, GameDefinition};
+        use std::sync::Arc;
+
+        let cards: Vec<CardDefinition> =
+            (0..200).map(|index| CardDefinition::new(format!("c{index}"), format!("Card {index}"))).collect();
+        let mut game = GameDefinition::new("g", "Game").with_cards(cards);
+        let mut history = UndoHistory::new(game.clone());
+        game.cards_mut()[7].card_title = "Edited".to_string();
+        assert!(history.commit(&game, "Edit title"));
+
+        let before_the_edit = history.undo(&game).expect("one step to undo");
+        let shared = game
+            .cards()
+            .shared()
+            .iter()
+            .zip(before_the_edit.cards().shared())
+            .filter(|(now, before)| Arc::ptr_eq(now, before))
+            .count();
+        assert_eq!(shared, 199, "only the edited card was copied for the step");
+        assert_eq!(before_the_edit.cards()[7].card_title, "Card 7");
+    }
 }

@@ -1722,7 +1722,15 @@ reader keeps existing games opening.
       The editor's cost: one undo step of Arkham Horror is 7.6 MB (100 steps is about 760 MB), a whole-game clone is 7.4 MB, and the
       history's equality check against its snapshot is 2.8 ms (every frame the user isn't editing). Stage 1 targets: clone and step
       under 1% of these, heap at least 3x smaller.
-- [ ] Stage 1: memory (shared `Arc` cards, interned strings, cheap undo)
+- [ ] Stage 1: memory
+  - [x] 1a: `GameDefinition` stores its cards in a `CardList` (`models/card_list.rs`): one `Arc` per card, edited with `Arc::make_mut`
+        (`iter_mut`, `get_mut`, and `edit_where` for edits that touch only some cards). A game clone is a list of pointers, an undo
+        step shares every card the edit didn't touch, and comparing two copies skips shared cards. Files unchanged (round trip 7 games,
+        0 differ). Gotcha found on the way: collecting a `Vec<CardDefinition>` straight into `Vec<Arc<_>>` makes std reuse the
+        card-sized allocation for the pointers and keep it (+288 bytes per card), so `CardList::from_iter` pushes into a fresh list.
+        Results (ahlcg): heap 8.2 -> 7.7 MB, clone 7.4 MB / 7.6 ms -> 0.1 MB / 0.2 ms, equality 2.8 ms -> 0.0 ms, undo step
+        7.6 MB / 8.8 ms -> 0.1 MB / 0.1 ms (about 75x). Other games: clone and step cost fall the same way.
+  - [ ] 1b: share repeated strings (extra-field keys, tag strings, set and back ids)
 - [ ] Stage 2: typed fields (`fieldSchema` overlay) and the editor's Fields page
 - [ ] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
 - [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server

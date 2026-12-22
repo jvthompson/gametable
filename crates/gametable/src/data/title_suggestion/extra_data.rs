@@ -169,7 +169,7 @@ mod tests {
             cards.push(card);
         }
         cards.push(CardDefinition::new("none", "No Cost"));
-        *game.cards_mut() = cards;
+        *game.cards_mut() = cards.into();
         let examples = pick_example_values(&game, "Cost");
         assert_eq!(examples, vec!["0", "1", "2", "3", "4", "5", "6", "7"]);
     }
