@@ -1671,6 +1671,9 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       the Library tab straight onto the table (`tests/table_dock.rs`). A handle in the middle of the panel's edge hides and shows it
       (it rides the edge, so hidden it sits on the screen's edge); C / L / the right-click "Card Library" open their tabs; a dot
       on the Chat tab and the handle marks unread chat. The Library is no longer a modal window. Dev hooks `chat`, `log`, `library`.
-- [ ] Not started: shared look for Shop / Collection / Trade
+- [x] Shop / Collection / Trade checked against a collection-mode local server (dev hooks `GAMETABLE_LOBBY_OPEN=shop|collection`,
+      `GAMETABLE_LOBBY_GAME`, and `GAMETABLE_INTEROP_COLLECTION=1` on the seed). Collection already matched the other screens; the
+      Shop's full-width tab bar became a Packs / Decks switch on its heading row. Trade's tab bar sits inside its page, so it stays.
+      Not started: nothing left from the ui_rework list.
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.

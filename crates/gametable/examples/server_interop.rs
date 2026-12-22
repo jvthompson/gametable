@@ -188,6 +188,18 @@ fn main() {
         check(response_ok(&response), "create a waiting room");
         pump_until(&mut harness, &[&server], "chat echo", 10, || !server.borrow().chat.is_empty());
         println!("token {} email {email}", server.borrow().token.clone().unwrap_or_default());
+        // `GAMETABLE_INTEROP_COLLECTION=1` (the first account is the admin): collection mode with 50 starting tokens.
+        if std::env::var("GAMETABLE_INTEROP_COLLECTION").is_ok() && server.borrow().is_admin() {
+            let response = ask(&mut harness, &server, "adminSettingsGet", JsonObject::new());
+            let mut settings = response.get("settings").cloned().unwrap_or(JsonValue::Null);
+            if let JsonValue::Object(object) = &mut settings {
+                object.insert("mode", "collection");
+                object.insert("startingTokens", 50.0);
+                object.insert("packCost", 1.0);
+            }
+            let response = ask(&mut harness, &server, "adminSettingsSet", JsonObject::new().with("settings", settings));
+            check(response_ok(&response), "switch the server to collection mode");
+        }
         // `GAMETABLE_INTEROP_HOLD=<seconds>`: stay connected that long, so the room stays open for a screenshot.
         if let Some(seconds) = std::env::var("GAMETABLE_INTEROP_HOLD").ok().and_then(|text| text.parse::<u64>().ok()) {
             let deadline = Instant::now() + Duration::from_secs(seconds);

@@ -18,11 +18,11 @@ use crate::screens::server::{GameLoad, tokens_label};
 use crate::sound::SoundEffect;
 use crate::table::card_pool_grid::{NAME_LINES, TILE_CARD_HEIGHT, TILE_CARD_WIDTH, TILE_SCALE};
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, definition_faces, orientation_turns};
-use crate::ui::components::TAB_BAR_HEIGHT;
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::theme::Weight;
+use crate::ui::widgets::Choice;
 
 const TABS: [&str; 2] = ["Packs", "Decks"];
 const REVEAL_WIDTH: f32 = 480.0;
@@ -409,9 +409,22 @@ impl Screen for ShopScreen {
             return;
         }
         let padding = 24.0;
-        self.tab = frame.tab_bar("shop:tabs", x, y, width, &TABS, self.tab);
-        let body_y = y + TAB_BAR_HEIGHT + padding;
-        let (body_x, body_width, body_height) = (x + padding, width - 2.0 * padding, y + height - body_y - padding);
+        let (body_x, body_y) = (x + padding, y + padding);
+        let (body_width, body_height) = (width - 2.0 * padding, height - 2.0 * padding);
+        // Packs and Decks as a switch on the heading row, instead of a bar across the window.
+        let switch_width = 240.0f32.min(body_width);
+        let choices: Vec<Choice<usize>> =
+            TABS.iter().enumerate().map(|(index, label)| Choice::new(index, *label)).collect();
+        self.tab = frame.segmented(
+            "shop:tabs",
+            body_x + body_width - switch_width,
+            body_y,
+            switch_width,
+            &choices,
+            self.tab,
+            Some(40.0),
+            false,
+        );
         let packs = self.tab == 0;
         if let Some(index) = self.draw_tiles(frame, body_x, body_y, body_width, body_height, packs) {
             if packs {

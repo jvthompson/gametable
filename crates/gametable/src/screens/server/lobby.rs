@@ -141,7 +141,8 @@ pub struct ServerLobby {
     waiting_trade: Option<(String, String)>,
     trade_invite: Option<(String, String)>,
     logging_out: bool,
-    open_admin_for_development: bool,
+    /// Development hook: a screen to open on the first frame (see `GAMETABLE_LOBBY_OPEN`).
+    open_for_development: Option<String>,
 }
 
 impl ServerLobby {
@@ -161,11 +162,12 @@ impl ServerLobby {
             waiting_trade: None,
             trade_invite: None,
             logging_out: false,
-            open_admin_for_development: false,
+            open_for_development: None,
         };
         lobby.load_selected_game(frame);
-        // Development hook: `GAMETABLE_LOBBY_OPEN=admin` goes straight on to the Admin screen.
-        lobby.open_admin_for_development = std::env::var("GAMETABLE_LOBBY_OPEN").as_deref() == Ok("admin");
+        // Development hook: `GAMETABLE_LOBBY_OPEN=admin|shop|collection` goes straight on to that screen
+        // (shop and collection use `GAMETABLE_LOBBY_GAME`, default `hack`).
+        lobby.open_for_development = std::env::var("GAMETABLE_LOBBY_OPEN").ok();
         lobby
     }
 
@@ -1304,8 +1306,20 @@ impl Screen for ServerLobby {
             frame.spinner(x + width / 2.0, y + height / 2.0, 18.0, None);
             return;
         }
-        if std::mem::take(&mut self.open_admin_for_development) {
-            frame.commands.push(ScreenCommand::Push(Box::new(AdminScreen::new(self.server.clone()))));
+        if let Some(screen) = self.open_for_development.take() {
+            let game = std::env::var("GAMETABLE_LOBBY_GAME").unwrap_or_else(|_| "hack".to_string());
+            match screen.as_str() {
+                "admin" => frame.commands.push(ScreenCommand::Push(Box::new(AdminScreen::new(self.server.clone())))),
+                "shop" => {
+                    self.select_game(frame, &game);
+                    self.with_selected_game(frame, "Card Shop", LobbyAction::Shop, true);
+                }
+                "collection" => {
+                    self.select_game(frame, &game);
+                    self.with_selected_game(frame, "Collection", LobbyAction::Collection, true);
+                }
+                _ => {}
+            }
         }
         let padding = 24.0;
         self.draw_header(frame, x + padding, y + 16.0, width - 2.0 * padding);
