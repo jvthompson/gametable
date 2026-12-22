@@ -1641,6 +1641,8 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       (settings key `table_hint_dismissed`). Dev hook: `GAMETABLE_TABLE_SETUP=help`.
 - [x] Game Menu grouped into Game / Table / Kick a Player sections (`GameMenuRow` in `table/panels.rs`, heights summed from the
       rows instead of by hand), Leave Game last in red, "Controls and Help" opens Quick Help.
-- [ ] Home simplification, Deck Builder items, lobby, server screens, docked panel, practice undo
+- [x] Home (small, low-risk step): each of Host / Join / Practice has a one-line description under it and the button of the open
+      panel is filled. The larger simplification (inline recent servers, one primary row) is left for later.
+- [ ] Deck Builder items, lobby, server screens, docked panel, practice undo
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.

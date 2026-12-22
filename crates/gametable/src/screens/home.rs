@@ -55,7 +55,9 @@ const RECONNECT_BANNER_HEIGHT: f32 = 76.0;
 /// The left column's Host Game / Join Game / Practice Offline buttons.
 const ACTION_BUTTON_HEIGHT: f32 = 48.0;
 const ACTION_BUTTON_GAP: f32 = 16.0;
-const ACTION_COLUMN_HEIGHT: f32 = 3.0 * ACTION_BUTTON_HEIGHT + 2.0 * ACTION_BUTTON_GAP;
+/// The line under each action button saying what it is for.
+const ACTION_NOTE_HEIGHT: f32 = 20.0;
+const ACTION_COLUMN_HEIGHT: f32 = 3.0 * (ACTION_BUTTON_HEIGHT + ACTION_NOTE_HEIGHT) + 2.0 * ACTION_BUTTON_GAP;
 
 /// The right-hand card: padding, then the title row (icon, title, Back), then the panel.
 const CARD_PADDING: f32 = 24.0;
@@ -375,17 +377,24 @@ impl Home {
     /// The left column: Host Game, Join Game, Practice Offline.
     fn draw_action_buttons(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32) {
         let actions = [
-            (HomeAction::Host, "Host Game", "home:host"),
-            (HomeAction::Join, "Join Game", "home:join"),
-            (HomeAction::Practice, "Practice Offline", "home:practice"),
+            (HomeAction::Host, "Host Game", "home:host", "Let friends join you over the network"),
+            (HomeAction::Join, "Join Game", "home:join", "Connect to a game someone is hosting"),
+            (HomeAction::Practice, "Practice Offline", "home:practice", "Play on this computer, no network needed"),
         ];
+        let palette = frame.palette();
         let mut button_y = y;
-        for (action, label, id) in actions {
-            let options = ButtonOptions::variant(ButtonVariant::Outlined).id(id);
+        for (action, label, id, note) in actions {
+            // The button for the panel that is open shows as chosen.
+            let is_open = self.panel.action() == Some(action);
+            let variant = if is_open { ButtonVariant::Filled } else { ButtonVariant::Outlined };
+            let options = ButtonOptions::variant(variant).id(id);
             if frame.button(label, x, button_y, Some(width), Some(ACTION_BUTTON_HEIGHT), &options) {
                 self.open_action(frame, action);
             }
-            button_y += ACTION_BUTTON_HEIGHT + ACTION_BUTTON_GAP;
+            let note_options =
+                TextOptions::new().size(12.0).width(width).centered().ellipsis().color(palette.on_surface_variant);
+            frame.text(note, x, button_y + ACTION_BUTTON_HEIGHT + 4.0, note_options);
+            button_y += ACTION_BUTTON_HEIGHT + ACTION_NOTE_HEIGHT + ACTION_BUTTON_GAP;
         }
     }
 
