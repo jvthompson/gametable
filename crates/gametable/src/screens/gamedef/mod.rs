@@ -1103,6 +1103,7 @@ impl GameDefinitionEditor {
             ProblemPage::Scenarios => Page::Scenarios,
             ProblemPage::CustomDice => Page::CustomDice,
             ProblemPage::Cards => Page::Cards,
+            ProblemPage::Fields => Page::Fields,
             ProblemPage::Tokens => Page::Tokens,
             ProblemPage::CardBacks => Page::CardBacks,
         }

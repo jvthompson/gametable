@@ -3,11 +3,12 @@
 
 use std::collections::HashSet;
 
-use gametable_core::models::{GameDefinition, UNIQUE_CARD_BACK_ID, glyph_id_problem};
+use gametable_core::models::{FieldKind, GameDefinition, UNIQUE_CARD_BACK_ID, glyph_id_problem};
 
 use crate::data::file_system::join_path;
 use crate::data::gamedef_ops::{cards_outside_sets, duplicate_id_groups};
 use crate::data::image_resolver::resolve_bare_image_path;
+use crate::screens::gamedef::fields_tab::kind_label;
 
 /// How serious a problem is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub enum ProblemPage {
     Cards,
     Tokens,
     CardBacks,
+    Fields,
 }
 
 impl ProblemPage {
@@ -41,6 +43,7 @@ impl ProblemPage {
             ProblemPage::Cards => "Go to Cards",
             ProblemPage::Tokens => "Go to Tokens",
             ProblemPage::CardBacks => "Go to Card Backs",
+            ProblemPage::Fields => "Go to Fields",
         }
     }
 }
@@ -63,6 +66,98 @@ fn agree<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
 
 fn plural(count: usize, one: &str, many: &str) -> String {
     if count == 1 { format!("{count} {one}") } else { format!("{count} {many}") }
+}
+
+/// What the declared card fields and the cards' values say about each other: keys that clash, values that
+/// don't fit their kind, declared fields no card uses, and (once a game declares any field) values under keys
+/// that are not declared.
+fn find_field_problems(game: &GameDefinition, found: &mut Vec<Problem>) {
+    let schema = &game.field_schema;
+    if schema.is_empty() {
+        return;
+    }
+    let mut seen_keys = HashSet::new();
+    for field in schema {
+        let lowered = field.key.trim().to_lowercase();
+        if lowered.is_empty() {
+            found.push(problem(
+                Severity::Error,
+                ProblemPage::Fields,
+                format!("The field \"{}\" has no key.", field.label),
+            ));
+        } else if !seen_keys.insert(lowered) {
+            found.push(problem(
+                Severity::Error,
+                ProblemPage::Fields,
+                format!("More than one field uses the key \"{}\".", field.key),
+            ));
+        }
+        if field.kind == FieldKind::Choice && field.choices.is_empty() {
+            found.push(problem(
+                Severity::Warning,
+                ProblemPage::Fields,
+                format!("The field \"{}\" is a list of choices but has none.", field.label),
+            ));
+        }
+    }
+    let mut values_in_use = vec![0usize; schema.len()];
+    let mut misfits = vec![0usize; schema.len()];
+    let mut undeclared: HashSet<&str> = HashSet::new();
+    for card in game.cards().iter() {
+        for key in card.extra_fields.keys() {
+            if !schema.iter().any(|field| field.key.eq_ignore_ascii_case(key)) {
+                undeclared.insert(key.as_str());
+            }
+        }
+        for (position, field) in schema.iter().enumerate() {
+            match field.value_of(card) {
+                None => {}
+                Some(Ok(_)) => values_in_use[position] += 1,
+                Some(Err(_)) => {
+                    values_in_use[position] += 1;
+                    misfits[position] += 1;
+                }
+            }
+        }
+    }
+    for (position, field) in schema.iter().enumerate() {
+        if misfits[position] > 0 {
+            found.push(problem(
+                Severity::Warning,
+                ProblemPage::Fields,
+                format!(
+                    "{} the field \"{}\" ({}).",
+                    plural(misfits[position], "card has a value that doesn't fit", "cards have values that don't fit"),
+                    field.label,
+                    kind_label(field.kind).to_lowercase()
+                ),
+            ));
+        } else if values_in_use[position] == 0 && !game.cards().is_empty() {
+            found.push(problem(
+                Severity::Warning,
+                ProblemPage::Fields,
+                format!("No card has a value for the field \"{}\".", field.label),
+            ));
+        }
+    }
+    if !undeclared.is_empty() {
+        let mut names: Vec<&str> = undeclared.iter().copied().collect();
+        names.sort_unstable();
+        let shown: Vec<&str> = names.iter().copied().take(4).collect();
+        let more =
+            if names.len() > shown.len() { format!(" and {} more", names.len() - shown.len()) } else { String::new() };
+        found.push(problem(
+            Severity::Warning,
+            ProblemPage::Fields,
+            format!(
+                "{} on cards {} not declared as {}: {}{more} (Fields > Find fields on the cards).",
+                plural(names.len(), "key", "keys"),
+                agree(names.len(), "is", "are"),
+                agree(names.len(), "a field", "fields"),
+                shown.join(", ")
+            ),
+        ));
+    }
 }
 
 /// Every problem in the game, errors first.
@@ -237,6 +332,8 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
         ));
     }
 
+    find_field_problems(game, &mut found);
+
     // Tokens.
     let unnamed = game.tokens.iter().filter(|token| token.display_name().trim().is_empty()).count();
     if unnamed > 0 {
@@ -359,6 +456,51 @@ mod tests {
 
     fn game() -> GameDefinition {
         GameDefinition::new("game", "Game")
+    }
+
+    fn card_with(id: &str, extra: &[(&str, &str)]) -> CardDefinition {
+        let mut card = CardDefinition::new(id, id);
+        for (key, value) in extra {
+            card.extra_fields.insert(*key, gametable_core::json::JsonValue::String((*value).to_string()));
+        }
+        card.set_id = Some("set".to_string());
+        card
+    }
+
+    #[test]
+    fn a_game_without_declared_fields_is_not_nagged_about_its_extra_data() {
+        let game = game().with_cards(vec![card_with("a", &[("cost", "x")])]);
+        assert!(find_problems(&game).iter().all(|problem| problem.page != ProblemPage::Fields));
+    }
+
+    #[test]
+    fn declared_fields_are_checked_against_the_cards() {
+        use gametable_core::models::{FieldDefinition, FieldKind};
+        let mut game = game().with_cards(vec![
+            card_with("a", &[("cost", "3"), ("rarity", "common")]),
+            card_with("b", &[("cost", "three")]),
+            card_with("c", &[("cost", "1")]),
+        ]);
+        game.field_schema = vec![
+            FieldDefinition::new("cost", FieldKind::Integer),
+            FieldDefinition::new("power", FieldKind::Integer),
+            FieldDefinition::new("Cost", FieldKind::Text),
+        ];
+        let messages: Vec<String> = find_problems(&game)
+            .into_iter()
+            .filter(|problem| problem.page == ProblemPage::Fields)
+            .map(|problem| problem.message)
+            .collect();
+        assert!(messages.iter().any(|message| message.contains("More than one field uses the key")), "{messages:?}");
+        assert!(
+            messages.iter().any(|message| message.starts_with("1 card has a value that doesn't fit")),
+            "{messages:?}"
+        );
+        assert!(messages.iter().any(|message| message.contains("No card has a value for the field")), "{messages:?}");
+        assert!(
+            messages.iter().any(|message| message.contains("1 key on cards is not declared as a field")),
+            "{messages:?}"
+        );
     }
 
     #[test]
