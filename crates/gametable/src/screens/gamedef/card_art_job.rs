@@ -1,6 +1,6 @@
 //! Background work over a game's card art files, shared by the Cards tab's "Shrink Card Art"
 //! and "Convert to WebP": a few worker threads take items from a queue until it is empty or the
-//! user cancels, and a progress dialog shows how far they have got.
+//! user cancels, and a progress tray shows how far they have got.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,8 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
 use crate::app::Frame;
-use crate::ui::draw::TextOptions;
-use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
+use crate::screens::gamedef::progress_tray::{CancelButton, TraySlot, counted_entry, show_tray};
 
 /// The most files worked on at once.
 const MAX_WORKER_THREADS: usize = 4;
@@ -112,26 +111,13 @@ impl<Item: Send + 'static, Outcome: Send + 'static> CardArtJob<Item, Outcome> {
         (self.completed < self.total).then_some((self.completed, self.total))
     }
 
-    /// The progress dialog: "<done> of <total> images", a bar and Cancel.
-    pub fn show_progress(&mut self, frame: &mut Frame, dialog_id: &str, title: &str) {
-        let (done, total) = (self.completed, self.total);
+    /// Shows this job's progress in the tray: "<done> of <total> images", a bar and Cancel.
+    pub fn show_progress(&mut self, frame: &mut Frame, slot: TraySlot, title: &str) {
         let cancelled = self.cancelled.load(Ordering::Relaxed);
-        let status = if cancelled { "Stopping...".to_string() } else { format!("{done} of {total} images") };
-        let actions = [DialogAction::text("Cancel").disabled(cancelled)];
-        let spec = DialogSpec {
-            title: Some(title),
-            width: 420.0,
-            actions: &actions,
-            dismissible: false,
-            ..DialogSpec::default()
-        };
-        let progress = if total == 0 { None } else { Some(done as f32 / total as f32) };
-        let response = frame.dialog(dialog_id, &spec, |frame, x, y, width| {
-            frame.text(&status, x, y, TextOptions::new().width(width));
-            frame.progress_bar(x, y + 28.0, width, 4.0, progress, None);
-            40.0
-        });
-        if response == DialogResponse::Action(0) {
+        let status = format!("{} of {} images", self.completed, self.total);
+        let cancel = if cancelled { CancelButton::Stopping } else { CancelButton::Available };
+        let entry = counted_entry(title, &status, self.completed, self.total, cancel);
+        if show_tray(frame, slot, &entry) {
             self.cancelled.store(true, Ordering::Relaxed);
         }
     }

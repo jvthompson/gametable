@@ -31,6 +31,7 @@ use crate::screens::gamedef::common::{
 use crate::screens::gamedef::convert_to_webp_dialog::{AppliedConversion, ConvertToWebpFlow, ConvertedCardArt};
 use crate::screens::gamedef::custom_dice_tab::draw_card_dice;
 use crate::screens::gamedef::extra_data_suggestion_dialogs::SuggestExtraDataFlow;
+use crate::screens::gamedef::progress_tray::{mark_file_job, other_file_job_running, refuse_overlapping_file_job};
 use crate::screens::gamedef::shrink_card_art_dialog::ShrinkCardArtFlow;
 use crate::screens::gamedef::title_suggestion_dialogs::SuggestTitleFlow;
 use crate::table::card_pool_grid::{CardZoom, NAME_LINES, TILE_CARD_HEIGHT, TILE_SCALE, any_card_turned};
@@ -1434,6 +1435,13 @@ impl CardViewTab {
         }
     }
 
+    /// Development hook: starts the open Shrink Card Art flow without confirming.
+    pub fn start_shrink_card_art_for_development(&mut self) {
+        if let Some(flow) = &mut self.shrink_card_art {
+            flow.start_without_confirming_for_development();
+        }
+    }
+
     /// A finished "Convert to WebP" for the editor to apply (it also updates the saved game).
     pub fn take_webp_conversion_to_apply(&mut self) -> Option<ConvertedCardArt> {
         self.convert_to_webp.as_mut()?.take_conversion_to_apply()
@@ -1447,7 +1455,10 @@ impl CardViewTab {
         }
     }
 
-    fn finish_dialogs(&mut self, frame: &mut Frame, model: &mut EditorModel) {
+    /// Background work and its dialogs. The editor calls this on every page, so a job started
+    /// here keeps going (and shows its tray) after the user moves on.
+    pub fn show_flows(&mut self, frame: &mut Frame, model: &mut EditorModel) {
+        mark_file_job(frame, "cards", self.shrink_card_art.is_some() || self.convert_to_webp.is_some());
         if std::mem::take(&mut self.open_suggest_title_next_frame) {
             self.suggest_title = Some(SuggestTitleFlow::open(frame, self.selected, Vec::new()));
         }
@@ -1471,6 +1482,10 @@ impl CardViewTab {
         {
             self.convert_to_webp = None;
         }
+    }
+
+    fn finish_dialogs(&mut self, frame: &mut Frame, model: &mut EditorModel) {
+        self.show_flows(frame, model);
         if let Some((import, key)) = &mut self.import {
             let key = *key;
             match import.show(frame) {
@@ -1498,6 +1513,13 @@ impl CardViewTab {
                     match action {
                         BatchAction::SuggestTitles => {
                             self.suggest_title = Some(SuggestTitleFlow::open(frame, self.selected, Vec::new()));
+                        }
+                        BatchAction::ShrinkCardArt | BatchAction::ConvertToWebp
+                            if other_file_job_running(frame, "cards")
+                                || self.shrink_card_art.is_some()
+                                || self.convert_to_webp.is_some() =>
+                        {
+                            refuse_overlapping_file_job(frame);
                         }
                         BatchAction::ShrinkCardArt => {
                             self.shrink_card_art = Some(ShrinkCardArtFlow::open(&model.folder_path, &model.game));

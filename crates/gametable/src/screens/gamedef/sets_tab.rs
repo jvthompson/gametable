@@ -23,6 +23,9 @@ use crate::screens::file_picker::{FilePicker, FilePickerResponse, PickerMode};
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::card_art_job::CardArtJob;
 use crate::screens::gamedef::common::{FIELD_HEIGHT, GAP, PAD, StableKeys, TypedText};
+use crate::screens::gamedef::progress_tray::{
+    TraySlot, mark_file_job, other_file_job_running, refuse_overlapping_file_job,
+};
 use crate::screens::gamedef::shrink_card_art_dialog::MAX_CARD_ART_HEIGHT;
 use crate::ui::components::move_item;
 use crate::ui::context::Rect;
@@ -121,6 +124,16 @@ impl SetsTab {
             frame.ui.toast(&format!("Added set \"{}\": {problems}", adding.id), None);
         }
         self.busy = false;
+    }
+
+    /// The Add Set progress tray. Drawn on every page, so the job stays visible after the user
+    /// leaves the Sets page.
+    pub fn show_progress(&mut self, frame: &mut Frame) {
+        mark_file_job(frame, "sets", self.set_being_added.is_some());
+        if let Some(adding) = &mut self.set_being_added {
+            let title = format!("Adding Set \"{}\"", adding.id);
+            adding.job.show_progress(frame, TraySlot::AddSet, &title);
+        }
     }
 
     /// Development hook: as if `source_path` had just been picked with "Add Set...".
@@ -237,7 +250,9 @@ impl SetsTab {
             add_disabled: self.busy,
         };
         let response = frame.master_list(&list, rect, |_, _, _, _| 0.0);
-        if response.add_clicked {
+        if response.add_clicked && other_file_job_running(frame, "sets") {
+            refuse_overlapping_file_job(frame);
+        } else if response.add_clicked {
             self.folder_picker =
                 Some(FilePicker::new(frame, PickerMode::Folder, Some("Choose a folder of card images"), None, None));
         }
@@ -431,9 +446,5 @@ impl SetsTab {
             }
         }
         self.show_import_options(frame, model);
-        if let Some(adding) = &mut self.set_being_added {
-            let title = format!("Adding Set \"{}\"", adding.id);
-            adding.job.show_progress(frame, "st:importprogress", &title);
-        }
     }
 }

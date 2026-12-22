@@ -20,6 +20,7 @@ pub mod game_board_tab;
 pub mod history;
 pub mod list_picker_dialog;
 pub mod problems;
+pub mod progress_tray;
 pub mod renames;
 pub mod save_to_zip_dialog;
 pub mod scenario_tab;
@@ -437,6 +438,7 @@ impl GameDefinitionEditor {
                 "suggest" => self.cards_tab.open_suggest_title_for_development(),
                 "shrinkart" => self.cards_tab.open_shrink_card_art_for_development(&self.model),
                 "towebp" => self.cards_tab.open_convert_to_webp_for_development(&self.model),
+                "startshrink" => self.cards_tab.start_shrink_card_art_for_development(),
                 "start" => self.cards_tab.start_convert_to_webp_for_development(),
                 "addset" => {
                     if let Ok(folder) = std::env::var("GAMETABLE_SET_FOLDER") {
@@ -1067,6 +1069,10 @@ impl Screen for GameDefinitionEditor {
             self.draw_feature_off(frame, self.page, page_x, body_y, page_width, body_height);
         }
         frame.ui.pop_clip();
+        if self.page != Page::Cards {
+            self.cards_tab.show_flows(frame, &mut self.model);
+        }
+        self.sets_tab.show_progress(frame);
         self.apply_finished_webp_conversion(frame);
         if self.rulebook.is_open() {
             let close = frame.overlay(|frame| self.rulebook.draw(frame, None));
