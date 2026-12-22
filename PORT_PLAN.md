@@ -1689,3 +1689,4 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
     (zones) as typed numbers (`placement_inspector.rs`, tested).
   - Scenarios > Card Placement: pressing a placed item only selects it; it starts moving after 10 px of mouse travel and keeps its grip
     offset (`DragGate` in `scenario_tab.rs`), so it no longer jumps to the cursor. Tests: click, small wobble, off-centre drag.
+  - Ctrl+drag clones a placed card or token only once the 10 px drag starts (`pending_clone`); a Ctrl+click clones nothing.

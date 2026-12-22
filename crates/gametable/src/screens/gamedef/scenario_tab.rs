@@ -196,6 +196,8 @@ pub struct ScenarioTab {
     /// The scenario zone (by id) selected on the placement canvas.
     selected_zone_placement: Option<String>,
     clone_drag: Option<CloneDrag>,
+    /// A Ctrl+press on a card (false) or token (true) at this index: the clone is made once the drag really starts.
+    pending_clone: Option<(bool, usize)>,
     drag_gate: Option<DragGate>,
     /// The canvas fraction last right-clicked (where Add Token... drops).
     placement_click: (f64, f64),
@@ -249,6 +251,7 @@ impl ScenarioTab {
             selected_token_placement: None,
             selected_zone_placement: None,
             clone_drag: None,
+            pending_clone: None,
             drag_gate: None,
             placement_click: (0.0, 0.0),
             hovered_id: None,
@@ -1615,6 +1618,7 @@ impl ScenarioTab {
         // Letting go of the button ends any press-and-drag on a placed item.
         if !frame.ui.input.is_down(1) {
             self.drag_gate = None;
+            self.pending_clone = None;
         }
 
         // The canvas: the whole table under the camera, game boards as the table places them.
@@ -1712,21 +1716,23 @@ impl ScenarioTab {
             if region.pressed {
                 placement_pressed = true;
                 self.begin_drag_gate((mouse_x, mouse_y), (screen_x, screen_y));
-                if ctrl {
-                    // Ctrl+drag clones: the clone follows the drag, added after this loop.
-                    let clone_index = placement_count + usize::from(card_clone.is_some());
-                    card_clone = Some(placement.clone());
-                    self.clone_drag = Some(CloneDrag { tokens: false, original: placement_index, clone: clone_index });
-                    self.selected_placement = Some(clone_index);
-                } else {
-                    self.clone_drag = None;
-                    self.selected_placement = Some(placement_index);
-                }
+                // Ctrl+drag clones, but only once the drag really starts (below); a Ctrl+click just selects.
+                self.pending_clone = ctrl.then_some((false, placement_index));
+                self.clone_drag = None;
+                self.selected_placement = Some(placement_index);
                 self.selected_token_placement = None;
             }
             if region.held
                 && let Some(dragged_to) = self.dragged_center((mouse_x, mouse_y))
             {
+                if self.pending_clone == Some((false, placement_index)) {
+                    // The drag has started: the clone appears now, is selected, and follows the mouse.
+                    self.pending_clone = None;
+                    let clone_index = placement_count + usize::from(card_clone.is_some());
+                    card_clone = Some(placement.clone());
+                    self.clone_drag = Some(CloneDrag { tokens: false, original: placement_index, clone: clone_index });
+                    self.selected_placement = Some(clone_index);
+                }
                 let target = self.drag_target(false, placement_index);
                 let (fraction_x, fraction_y) =
                     reachable_table_fraction(dragged_to, (canvas_x, canvas_y), scale, (half_width, half_height));
@@ -1787,20 +1793,21 @@ impl ScenarioTab {
             if region.pressed {
                 placement_pressed = true;
                 self.begin_drag_gate((mouse_x, mouse_y), (screen_x, screen_y));
-                if ctrl {
-                    let clone_index = token_count;
-                    token_clone = Some(placement.clone());
-                    self.clone_drag = Some(CloneDrag { tokens: true, original: token_index, clone: clone_index });
-                    self.selected_token_placement = Some(clone_index);
-                } else {
-                    self.clone_drag = None;
-                    self.selected_token_placement = Some(token_index);
-                }
+                self.pending_clone = ctrl.then_some((true, token_index));
+                self.clone_drag = None;
+                self.selected_token_placement = Some(token_index);
                 self.selected_placement = None;
             }
             if region.held
                 && let Some(dragged_to) = self.dragged_center((mouse_x, mouse_y))
             {
+                if self.pending_clone == Some((true, token_index)) {
+                    self.pending_clone = None;
+                    let clone_index = token_count;
+                    token_clone = Some(placement.clone());
+                    self.clone_drag = Some(CloneDrag { tokens: true, original: token_index, clone: clone_index });
+                    self.selected_token_placement = Some(clone_index);
+                }
                 let target = self.drag_target(true, token_index);
                 let (fraction_x, fraction_y) =
                     reachable_table_fraction(dragged_to, (canvas_x, canvas_y), scale, (size / 2.0, size / 2.0));
@@ -2195,6 +2202,59 @@ mod tests {
         harness.frame(|frame| draw(&mut tab, &mut model, frame));
         harness.frame(|frame| draw(&mut tab, &mut model, frame));
         (before, model.game.scenarios[0].placements[0].clone(), tab.selected_placement)
+    }
+
+    /// Ctrl+presses the placed card, moves the mouse by `by` and lets go; returns the card's placements
+    /// before and after, and which one is selected.
+    fn ctrl_press_card_and_move(by: (f32, f32)) -> (Vec<ScenarioPlacement>, Vec<ScenarioPlacement>, Option<usize>) {
+        let mut harness = UiHarness::new();
+        let mut model = model_with_a_placed_card_and_a_board();
+        let mut tab = ScenarioTab::new();
+        tab.set_view_for_development("placement");
+        tab.keys.sync(1);
+        let card_id = format!("scen:place:{}:0", tab.keys.key(0));
+        let draw = |tab: &mut ScenarioTab, model: &mut EditorModel, frame: &mut Frame| {
+            tab.draw(frame, model, 0.0, 0.0, 1280.0, 800.0)
+        };
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        let before = model.game.scenarios[0].placements.clone();
+        let center = harness.region_center(&card_id).expect("the placed card");
+        harness.move_mouse(center.0, center.1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.hold("lctrl");
+        harness.press(center.0, center.1, 1, 1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.move_mouse(center.0 + by.0, center.1 + by.1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.release(center.0 + by.0, center.1 + by.1, 1);
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        harness.let_go("lctrl");
+        harness.frame(|frame| draw(&mut tab, &mut model, frame));
+        (before, model.game.scenarios[0].placements.clone(), tab.selected_placement)
+    }
+
+    #[test]
+    fn ctrl_click_on_a_placed_card_selects_it_without_cloning() {
+        let (before, after, selected) = ctrl_press_card_and_move((0.0, 0.0));
+        assert_eq!(after.len(), 1, "no clone without a drag");
+        assert_eq!(after[0], before[0]);
+        assert_eq!(selected, Some(0));
+    }
+
+    #[test]
+    fn a_ctrl_wobble_under_ten_pixels_does_not_clone_either() {
+        let (_, after, _) = ctrl_press_card_and_move((5.0, 4.0));
+        assert_eq!(after.len(), 1);
+    }
+
+    #[test]
+    fn ctrl_dragging_ten_pixels_or_more_clones_the_card_and_moves_only_the_clone() {
+        let (before, after, selected) = ctrl_press_card_and_move((60.0, 0.0));
+        assert_eq!(after.len(), 2, "the clone appeared once the drag began");
+        assert_eq!(after[0], before[0], "the original stays put");
+        assert!(after[1].x > before[0].x, "the clone followed the mouse");
+        assert_eq!(selected, Some(1), "the clone is the selected one");
     }
 
     #[test]
