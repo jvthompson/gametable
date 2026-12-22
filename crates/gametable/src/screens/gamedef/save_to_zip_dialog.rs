@@ -13,11 +13,14 @@ use crate::ui::overlays::{ConfirmResponse, DialogAction, DialogResponse, DialogS
 enum Stage {
     ConfirmingReplace { game_folder_path: String, package_path: String },
     Packing(GamePackageJob),
-    Finished(String),
+    /// The message, and the package's path when it was written (for Show in folder).
+    Finished { message: String, written_path: Option<String> },
 }
 
 pub struct SaveToZipFlow {
     stage: Stage,
+    /// Set once the package has been written.
+    packed: bool,
 }
 
 /// "1.4 MB", or "850 KB" below a megabyte.
@@ -32,7 +35,7 @@ fn size_text(bytes: u64) -> String {
 fn start_packing(game_folder_path: &str) -> Stage {
     match GamePackageJob::start(game_folder_path) {
         Ok(job) => Stage::Packing(job),
-        Err(error) => Stage::Finished(format!("Could not save to zip: {error}")),
+        Err(error) => Stage::Finished { message: format!("Could not save to zip: {error}"), written_path: None },
     }
 }
 
@@ -45,7 +48,7 @@ impl SaveToZipFlow {
         } else {
             start_packing(game_folder_path)
         };
-        SaveToZipFlow { stage }
+        SaveToZipFlow { stage, packed: false }
     }
 
     /// Draws the current step; false once the flow is over.
@@ -66,19 +69,26 @@ impl SaveToZipFlow {
                     match result {
                         Ok(summary) => {
                             let plural = if summary.file_count == 1 { "" } else { "s" };
-                            self.stage = Stage::Finished(format!(
-                                "Saved {file_name} ({} file{plural}, {}) to:\n{}",
-                                summary.file_count,
-                                size_text(summary.package_bytes),
-                                job.package_path
-                            ));
+                            self.packed = true;
+                            self.stage = Stage::Finished {
+                                message: format!(
+                                    "Saved {file_name} ({} file{plural}, {}) to:\n{}",
+                                    summary.file_count,
+                                    size_text(summary.package_bytes),
+                                    job.package_path
+                                ),
+                                written_path: Some(job.package_path.clone()),
+                            };
                         }
                         Err(PackageError::Cancelled) => {
                             frame.ui.toast(&format!("Save to Zip was cancelled; {file_name} was not written."), None);
                             return false;
                         }
                         Err(PackageError::Failed(error)) => {
-                            self.stage = Stage::Finished(format!("Could not save {file_name}: {error}"));
+                            self.stage = Stage::Finished {
+                                message: format!("Could not save {file_name}: {error}"),
+                                written_path: None,
+                            };
                         }
                     }
                     return true;
@@ -86,7 +96,41 @@ impl SaveToZipFlow {
                 Self::show_progress(frame, job);
                 true
             }
-            Stage::Finished(message) => !frame.alert_dialog("savetozipdone", "Save to Zip", message),
+            Stage::Finished { message, written_path } => Self::show_finished(frame, message, written_path.as_deref()),
+        }
+    }
+
+    /// Whether the package was written (once the flow is over).
+    pub fn packed(&self) -> bool {
+        self.packed
+    }
+
+    /// The result, with buttons to find the file when there is one. False once dismissed.
+    fn show_finished(frame: &mut Frame, message: &str, written_path: Option<&str>) -> bool {
+        let actions = match written_path {
+            Some(_) => vec![DialogAction::text("Show in folder"), DialogAction::text("Copy path"), DialogAction::filled("OK")],
+            None => vec![DialogAction::filled("OK")],
+        };
+        let spec = DialogSpec {
+            title: Some("Save to Zip"),
+            message: Some(message),
+            width: 460.0,
+            actions: &actions,
+            ..DialogSpec::default()
+        };
+        let response = frame.dialog("savetozipdone", &spec, |_, _, _, _| 0.0);
+        match (response, written_path) {
+            (DialogResponse::Open, _) => true,
+            (DialogResponse::Action(0), Some(path)) if actions.len() == 3 => {
+                show_in_folder(path);
+                true
+            }
+            (DialogResponse::Action(1), Some(path)) if actions.len() == 3 => {
+                frame.clipboard.set_text(path);
+                frame.ui.toast("Path copied.", None);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -113,6 +157,19 @@ impl SaveToZipFlow {
             job.cancel();
         }
     }
+}
+
+/// Opens the file manager with the file selected where the system supports it, otherwise at its folder.
+fn show_in_folder(file_path: &str) {
+    let result = if cfg!(target_os = "windows") {
+        std::process::Command::new("explorer").arg(format!("/select,{}", file_path.replace('/', "\\"))).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg("-R").arg(file_path).spawn()
+    } else {
+        let folder = Path::new(file_path).parent().map_or_else(|| ".".to_string(), |parent| parent.to_string_lossy().into_owned());
+        std::process::Command::new("xdg-open").arg(folder).spawn()
+    };
+    let _ = result;
 }
 
 #[cfg(test)]

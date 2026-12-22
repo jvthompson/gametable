@@ -343,6 +343,11 @@ pub struct GameDefinitionEditor {
     save_to_zip: Option<SaveToZipFlow>,
     /// "Save to Zip" saved first and is waiting on the "Cards Without a Set" warning.
     save_to_zip_after_saving: bool,
+    /// How many times the game has been saved this session.
+    save_count: u64,
+    /// The save count the package was last written at; the "Save to Zip to update it" note shows
+    /// unless it equals the current one.
+    zip_current_at: Option<u64>,
 }
 
 impl GameDefinitionEditor {
@@ -378,6 +383,8 @@ impl GameDefinitionEditor {
             pending_leave: None,
             save_to_zip: None,
             save_to_zip_after_saving: false,
+            save_count: 0,
+            zip_current_at: None,
         }
     }
 
@@ -578,6 +585,7 @@ impl GameDefinitionEditor {
         match result {
             Ok(()) => {
                 self.saved_game = self.model.game.clone();
+                self.save_count += 1;
                 frame.ui.toast(&format!("Saved to {}", self.model.folder_path), None)
             }
             Err(error) => frame.ui.toast(&format!("Could not save: {error}"), None),
@@ -849,7 +857,8 @@ impl GameDefinitionEditor {
         }
         if !self.model.folder_path.is_empty() {
             let package_path = game_package_path(&self.model.folder_path);
-            if std::path::Path::new(&package_path).is_file() {
+            let zip_is_current = self.zip_current_at == Some(self.save_count) && !self.has_unsaved_changes();
+            if std::path::Path::new(&package_path).is_file() && !zip_is_current {
                 let note = format!("Plays from {}. Save to Zip to update it.", base_name(&package_path));
                 let options = TextOptions::new()
                     .size(12.0)
@@ -1032,6 +1041,9 @@ impl GameDefinitionEditor {
         if let Some(flow) = &mut self.save_to_zip
             && !flow.show(frame)
         {
+            if flow.packed() {
+                self.zip_current_at = Some(self.save_count);
+            }
             self.save_to_zip = None;
         }
         self.draw_unsaved_changes_prompt(frame);
