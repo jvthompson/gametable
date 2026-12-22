@@ -1416,7 +1416,7 @@ impl TableScreen {
     fn draw_table_piles(&mut self, frame: &mut Frame) {
         enum LayerEntry {
             Pile(String),
-            CardToken(BoardWidgetInstance),
+            CardToken(Box<BoardWidgetInstance>),
         }
         let mut layer: Vec<(i64, LayerEntry)> = self
             .derived
@@ -1429,7 +1429,7 @@ impl TableScreen {
             .collect();
         for widget in self.state.widgets() {
             if widget.kind == BoardWidgetKind::CardToken {
-                layer.push((widget.z_index, LayerEntry::CardToken(widget.clone())));
+                layer.push((widget.z_index, LayerEntry::CardToken(Box::new(widget.clone()))));
             }
         }
         layer.sort_by_key(|(z, _)| *z);

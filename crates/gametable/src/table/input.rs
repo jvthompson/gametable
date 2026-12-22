@@ -929,7 +929,7 @@ impl TableScreen {
             }
             DragSourceKind::CardToken(widget) => {
                 drag.widget_id = Some(widget.instance_id.clone());
-                let item = PickupItem::CardToken(widget.clone());
+                let item = PickupItem::CardToken(Box::new(widget.clone()));
                 drag.group = if self.alt_down { self.pickup_group(&item) } else { vec![item] };
                 if drag.group.len() > 1 {
                     drag.group_ids = drag.group.iter().map(|item| item.instance_id().to_string()).collect();

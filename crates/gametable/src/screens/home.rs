@@ -106,7 +106,7 @@ enum HomePanel {
     Join,
     HostPlayerCount,
     /// Waiting for players, then Start Game.
-    Hosting(HostSetup),
+    Hosting(Box<HostSetup>),
     PracticePlayerCount,
 }
 
@@ -251,7 +251,7 @@ impl Home {
             Some("host") => self.switch_panel(HomePanel::HostPlayerCount),
             Some(host) if host.starts_with("host:") => {
                 let player_count = host[5..].parse().unwrap_or(2);
-                self.switch_panel(HomePanel::Hosting(HostSetup::new(frame, player_count)));
+                self.switch_panel(HomePanel::Hosting(Box::new(HostSetup::new(frame, player_count))));
             }
             Some("practice") => self.switch_panel(HomePanel::PracticePlayerCount),
             Some("choosegame") => Self::push_active_game_select(frame),
@@ -579,7 +579,7 @@ impl Home {
     fn choose_player_count(&mut self, frame: &mut Frame, action: HomeAction, count: usize) {
         let Some(game) = self.active_game_or_choose(frame, action) else { return };
         match action {
-            HomeAction::Host => self.switch_panel(HomePanel::Hosting(HostSetup::new(frame, count))),
+            HomeAction::Host => self.switch_panel(HomePanel::Hosting(Box::new(HostSetup::new(frame, count)))),
             _ => {
                 // Built-deck zones start empty: each seat loads a deck at the table.
                 let players = build_practice_players(frame.profile, count);

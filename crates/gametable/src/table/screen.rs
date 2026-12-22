@@ -97,7 +97,7 @@ pub struct TableOptions {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PickupItem {
     Card(CardInstance),
-    CardToken(BoardWidgetInstance),
+    CardToken(Box<BoardWidgetInstance>),
 }
 
 impl PickupItem {
@@ -845,7 +845,7 @@ impl TableScreen {
             if widget.kind == BoardWidgetKind::CardToken
                 && widget.owner_id.as_deref().is_none_or(|owner| owner == acting)
             {
-                derived.pickup_candidates.push(PickupItem::CardToken(widget.clone()));
+                derived.pickup_candidates.push(PickupItem::CardToken(Box::new(widget.clone())));
             }
         }
         for search in &self.state.searches {
