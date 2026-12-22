@@ -12,6 +12,7 @@
 mod card_list;
 mod custom_dice;
 mod definitions;
+mod field_schema;
 mod json_fields;
 mod state;
 mod timestamps;
@@ -19,6 +20,7 @@ mod timestamps;
 pub use card_list::CardList;
 pub use custom_dice::*;
 pub use definitions::*;
+pub use field_schema::*;
 pub use state::*;
 pub use timestamps::*;
 
@@ -135,6 +137,19 @@ json_string_enum!(
         DeckBuilder => "deckBuilder",
         TokenBag => "tokenBag",
         CustomDie => "customDie",
+    }
+);
+json_string_enum!(
+    /// What kind of value a declared card field holds.
+    #[derive(Default)]
+    FieldKind {
+        #[default]
+        Text => "text",
+        LongText => "longText",
+        Integer => "integer",
+        Decimal => "decimal",
+        Flag => "flag",
+        Choice => "choice",
     }
 );
 json_string_enum!(

@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 use super::json_fields::{FieldReader, SparseObjectWriter, string_list_to_json};
 use super::{
     BoardKind, CardList, CardOrientation, CustomDie, CustomGlyph, DEFAULT_BOARD_WIDGET_BACKGROUND_COLOR,
-    DEFAULT_BOARD_WIDGET_TEXT_COLOR, ModelError, STANDARD_DECK_ID_PREFIX, SharedZoneSide, ZoneKind, ZoneWidgetKind,
+    DEFAULT_BOARD_WIDGET_TEXT_COLOR, FieldDefinition, ModelError, STANDARD_DECK_ID_PREFIX, SharedZoneSide, ZoneKind,
+    ZoneWidgetKind,
 };
 use crate::color::ArgbColor;
 use crate::json::{JsonObject, JsonValue};
@@ -1109,6 +1110,9 @@ pub struct GameDefinition {
     pub card_backs: Vec<CardBackDefinition>,
     pub zones: Vec<ZoneDefinition>,
     pub tag_groups: Vec<TagGroup>,
+    /// The extra-data fields cards of this game use (a GameTable addition; empty for a game that
+    /// declares none, in which case every key is free text).
+    pub field_schema: Vec<FieldDefinition>,
     pub sets: Vec<GameSet>,
     /// Named colours offered by the editor's colour fields.
     pub game_colors: Vec<GameColor>,
@@ -1254,6 +1258,7 @@ impl GameDefinition {
             card_backs,
             zones: fields.list_of("zones", ZoneDefinition::from_json)?,
             tag_groups: fields.list_of("tagGroups", TagGroup::from_json)?,
+            field_schema: fields.list_of("fieldSchema", FieldDefinition::from_json)?,
             sets,
             game_colors: fields.list_of("gameColors", GameColor::from_json)?,
             table_color: fields.optional_string("tableColor")?,
@@ -1302,6 +1307,7 @@ impl GameDefinition {
             .non_empty_list("cardBacks", &self.card_backs, CardBackDefinition::to_json)
             .non_empty_list("zones", &self.zones, ZoneDefinition::to_json)
             .non_empty_list("tagGroups", &self.tag_groups, TagGroup::to_json)
+            .non_empty_list("fieldSchema", &self.field_schema, FieldDefinition::to_json)
             .non_empty_list("gameColors", &self.game_colors, GameColor::to_json)
             .optional("tableColor", self.table_color.as_ref())
             .optional("playmatBorderColor", self.playmat_border_color.as_ref())
