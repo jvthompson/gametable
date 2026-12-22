@@ -38,6 +38,7 @@ use crate::table::coin_flip::{CoinFlipAnnouncement, CoinTosses, HeadsPicture};
 use crate::table::custom_dice::{CustomDieLook, CustomDieThrow};
 use crate::table::dice::DiceTray;
 use crate::table::menus::{TableDialog, TableMenu};
+use crate::table::quick_help;
 use crate::table::selection::half_extents;
 use crate::table::view::{DropZone, HitItem, ItemKind};
 use crate::ui::card_filter_bar::CardFilterState;
@@ -552,6 +553,7 @@ impl TableScreen {
                     }
                 }
                 "menu" => self.game_menu_open = true,
+                "help" => self.dialog = Some(TableDialog::QuickHelp),
                 "library" => self.library_open = true,
                 "log" => {
                     self.log_open = true;
@@ -1785,6 +1787,10 @@ impl TableScreen {
                 return;
             }
             self.toggle_game_menu();
+            return;
+        }
+        if !is_repeat && quick_help::is_help_key(key, frame.keyboard.shift()) && self.dialog.is_none() {
+            self.open_dialog(TableDialog::QuickHelp);
             return;
         }
         if self.game_menu_open {

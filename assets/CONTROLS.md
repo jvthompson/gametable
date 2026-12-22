@@ -62,6 +62,7 @@ Hotkeys act on the card (or token, for Q / E; a card token also responds to Z) u
 | F1 | Show/hide the ownership border on every card | This session only |
 | F2 | Toggle zone/hand backgrounds between player-color tint and black | This session only |
 | F12 | Show/hide the game boards marked "Can be toggled" on the Game Boards tab (boards placed without it always stay). With no boards placed on the table, shows/hides your player board; pick which one from the table's right-click menu (Player Board). You toggle your own player boards; the host also toggles shared boards | Persists across sessions |
+| ? (Shift + /) or F10 | Quick Help: a one-page cheat sheet of the keys above, with a button to this full list. A hint strip at the top of the table points to it until you click Got it | |
 | L | Open/close the Game Log (with a Save Log button) | |
 | C | Open/close the chat panel (server games, and practice games for /flip and /roll -- see Chat commands below; not in LAN host/join games) | |
 | Ctrl + R | Open/close the Documents viewer (if the game has any PDF/Markdown file in its _documents folder), with a document picker and a collapsible table-of-contents sidebar. Also works in the Deck Editor and the Game Definition Editor. | |

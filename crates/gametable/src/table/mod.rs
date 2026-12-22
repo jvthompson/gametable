@@ -31,6 +31,7 @@ pub mod input;
 pub mod menus;
 pub mod network;
 pub mod panels;
+pub mod quick_help;
 pub mod screen;
 pub mod selection;
 pub mod table_ping;

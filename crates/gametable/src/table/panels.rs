@@ -25,6 +25,7 @@ use crate::table::coin_flip::{CoinFlipAnnouncement, draw_coin_tosses};
 use crate::table::dice::draw_dice_tray;
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::menus::TableDialog;
+use crate::table::quick_help;
 use crate::table::screen::{ChatLine, PickupItem, QUICK_CHAT_FIELD_ID, TableEvent, TableScreen};
 use crate::table::view::CUSTOM_DIE_SIZE;
 use crate::ui::context::RegionOptions;
@@ -1153,6 +1154,12 @@ impl TableScreen {
             && let Some(zone) = self.game.zones.iter().find(|zone| zone.deals_built_deck && !zone.shared).cloned()
         {
             self.open_load_deck_for_development(frame, zone);
+        }
+        if self.dialog.is_none() && !self.game_menu_open {
+            let wants_full_help = frame.overlay(|frame| quick_help::draw_first_time_hint(frame, x, y, width));
+            if wants_full_help {
+                self.open_dialog(TableDialog::QuickHelp);
+            }
         }
         self.show_menus_and_dialogs(frame);
     }

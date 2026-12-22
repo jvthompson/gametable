@@ -22,6 +22,7 @@ use crate::screens::token_choosers::{ChooserResponse, STEPPER_WIDTH, TokenChoose
 use crate::sound::SoundEffect;
 use crate::table::actions::TableAction;
 use crate::table::board_layout::{BoardToggle, board_at, board_toggle, default_shared_board};
+use crate::table::quick_help::{QuickHelpResponse, show_quick_help};
 use crate::table::screen::{TableEvent, TableScreen, top_card};
 use crate::table::view::{HitItem, ItemKind};
 use crate::ui::context::RegionOptions;
@@ -206,6 +207,7 @@ pub enum TableDialog {
     LoadScenario,
     Settings(SettingsDialog),
     Controls,
+    QuickHelp,
     ConfirmGive {
         instance_ids: Vec<String>,
         new_owner_id: Option<String>,
@@ -1403,6 +1405,11 @@ impl TableScreen {
             }
             TableDialog::Settings(mut dialog) => dialog.show(frame).then_some(TableDialog::Settings(dialog)),
             TableDialog::Controls => show_controls_dialog(frame).then_some(TableDialog::Controls),
+            TableDialog::QuickHelp => match show_quick_help(frame) {
+                QuickHelpResponse::Open => Some(TableDialog::QuickHelp),
+                QuickHelpResponse::Closed => None,
+                QuickHelpResponse::ShowFullControls => Some(TableDialog::Controls),
+            },
             TableDialog::ConfirmGive { instance_ids, new_owner_id, title, message, confirm } => {
                 match frame.confirm_dialog("table:confirmgive", &title, &message, &confirm, false) {
                     ConfirmResponse::Open => {
