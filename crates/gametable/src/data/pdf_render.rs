@@ -183,8 +183,10 @@ impl PdfDocument {
                 let mut pixels = vec![0u8; width * height * 4];
                 for (row, destination_row) in pixels.chunks_exact_mut(width * 4).enumerate() {
                     let source_row = &source[row * stride..row * stride + width * 4];
-                    for (destination, bgra) in destination_row.chunks_exact_mut(4).zip(source_row.chunks_exact(4)) {
-                        destination.copy_from_slice(&[bgra[2], bgra[1], bgra[0], bgra[3]]);
+                    let (destination_pixels, _) = destination_row.as_chunks_mut::<4>();
+                    let (source_pixels, _) = source_row.as_chunks::<4>();
+                    for (destination, bgra) in destination_pixels.iter_mut().zip(source_pixels) {
+                        *destination = [bgra[2], bgra[1], bgra[0], bgra[3]];
                     }
                 }
                 Ok(RgbaImage { width: pixel_width, height: pixel_height, pixels })

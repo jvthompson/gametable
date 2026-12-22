@@ -197,7 +197,7 @@ pub fn move_to_hand(state: &TableState, instance_id: &str, owner_id: &str) -> Ta
 }
 
 /// Cards ordered by z-index; equal z-indexes keep their original order.
-pub fn sorted_by_z_index<'cards>(mut cards: Vec<&'cards CardInstance>) -> Vec<&'cards CardInstance> {
+pub fn sorted_by_z_index(mut cards: Vec<&CardInstance>) -> Vec<&CardInstance> {
     cards.sort_by_key(|card| card.z_index); // stable
     cards
 }
@@ -734,13 +734,7 @@ pub fn attach_widget_to_card(state: &TableState, instance_id: &str, card_id: &st
 
 /// Sets a counter's value, clamped to 0..=99999.
 pub fn set_widget_value(state: &TableState, instance_id: &str, value: f64) -> TableState {
-    let clamped = if value < BOARD_WIDGET_COUNTER_MINIMUM {
-        BOARD_WIDGET_COUNTER_MINIMUM
-    } else if value > BOARD_WIDGET_COUNTER_MAXIMUM {
-        BOARD_WIDGET_COUNTER_MAXIMUM
-    } else {
-        value
-    };
+    let clamped = value.clamp(BOARD_WIDGET_COUNTER_MINIMUM, BOARD_WIDGET_COUNTER_MAXIMUM);
     bumped_with_each_widget_change(state, instance_id, |widget| widget.value = clamped)
 }
 
@@ -937,8 +931,7 @@ pub fn place_bag_token_on_table(
         .iter()
         .filter(|widget| widget.instance_id == instance_id)
         .flat_map(|widget| widget.bag_revealed.iter())
-        .filter(|revealed| revealed.slot_id == slot_id)
-        .last()
+        .rfind(|revealed| revealed.slot_id == slot_id)
         .cloned();
     let Some(revealed_entry) = revealed_entry else { return state.clone() };
     let front_z = next_widget_z_index(state);
@@ -990,8 +983,7 @@ pub fn return_image_token_to_bag(
     token_instance_id: &str,
     return_to_bag: bool,
 ) -> TableState {
-    let Some(token) = state.widgets().iter().filter(|widget| widget.instance_id == token_instance_id).last().cloned()
-    else {
+    let Some(token) = state.widgets().iter().rfind(|widget| widget.instance_id == token_instance_id).cloned() else {
         return state.clone();
     };
     let mut next = bumped(state);

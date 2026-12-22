@@ -78,12 +78,12 @@ impl std::error::Error for ModelError {}
 macro_rules! json_string_enum {
     (
         $(#[$attribute:meta])*
-        $name:ident { $($variant:ident => $text:literal),+ $(,)? }
+        $name:ident { $($(#[$variant_attribute:meta])* $variant:ident => $text:literal),+ $(,)? }
     ) => {
         $(#[$attribute])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum $name {
-            $($variant),+
+            $($(#[$variant_attribute])* $variant),+
         }
 
         impl $name {
@@ -114,7 +114,8 @@ macro_rules! json_string_enum {
 
 json_string_enum!(
     /// Which way a card (or card back) image is drawn.
-    CardOrientation { Portrait => "portrait", Left => "left", Right => "right" }
+    #[derive(Default)]
+    CardOrientation { #[default] Portrait => "portrait", Left => "left", Right => "right" }
 );
 json_string_enum!(
     /// Where a card instance currently lives.
@@ -136,15 +137,18 @@ json_string_enum!(
 );
 json_string_enum!(
     /// Which side of the table a shared zone is drawn on.
-    SharedZoneSide { Left => "left", Right => "right" }
+    #[derive(Default)]
+    SharedZoneSide { #[default] Left => "left", Right => "right" }
 );
 json_string_enum!(
     /// Whether a zone holds cards or a widget.
-    ZoneKind { Card => "card", Widget => "widget" }
+    #[derive(Default)]
+    ZoneKind { #[default] Card => "card", Widget => "widget" }
 );
 json_string_enum!(
     /// The widget a widget zone holds.
-    ZoneWidgetKind { Counter => "counter", TokenBag => "tokenBag" }
+    #[derive(Default)]
+    ZoneWidgetKind { #[default] Counter => "counter", TokenBag => "tokenBag" }
 );
 json_string_enum!(
     /// Whether a player hosts the game or joined it.
@@ -157,5 +161,6 @@ json_string_enum!(
 json_string_enum!(
     /// Whether a game board is one per player (each player gets their own copy) or one shared
     /// by everyone.
-    BoardKind { Player => "player", Shared => "shared" }
+    #[derive(Default)]
+    BoardKind { #[default] Player => "player", Shared => "shared" }
 );

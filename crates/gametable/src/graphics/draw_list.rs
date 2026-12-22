@@ -543,7 +543,7 @@ impl DrawList {
 }
 
 fn pairs_to_points(coordinates: &[f32]) -> Vec<Point> {
-    coordinates.chunks_exact(2).map(|pair| Point::new(pair[0], pair[1])).collect()
+    coordinates.as_chunks::<2>().0.iter().map(|pair| Point::new(pair[0], pair[1])).collect()
 }
 
 #[cfg(test)]

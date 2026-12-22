@@ -31,8 +31,7 @@ pub fn split_http_url(url: &str) -> Option<(String, u16, String)> {
 /// Decodes a `Transfer-Encoding: chunked` body.
 fn decode_chunked(mut data: &[u8]) -> Vec<u8> {
     let mut body = Vec::new();
-    loop {
-        let Some(line_end) = data.windows(2).position(|window| window == b"\r\n") else { break };
+    while let Some(line_end) = data.windows(2).position(|window| window == b"\r\n") {
         let size_text = String::from_utf8_lossy(&data[..line_end]);
         let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16).unwrap_or(0);
         data = &data[line_end + 2..];

@@ -675,8 +675,10 @@ impl HostEngine {
             "cardDragPreview" => {
                 let ids = p.list("instanceIds");
                 let first_id = ids.first().and_then(JsonValue::as_str);
-                if first_id.is_some() && self.allowed_card(first_id, client_id) {
-                    let mut allowed_ids = vec![first_id.unwrap().to_string()];
+                if let Some(first) = first_id
+                    && self.allowed_card(first_id, client_id)
+                {
+                    let mut allowed_ids = vec![first.to_string()];
                     allowed_ids.extend(
                         ids[1..]
                             .iter()

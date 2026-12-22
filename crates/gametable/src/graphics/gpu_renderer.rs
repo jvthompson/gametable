@@ -585,7 +585,7 @@ impl GpuRenderer {
         let mut rgba = mapped.mem()[..byte_count as usize].to_vec();
         mapped.unmap();
         if matches!(self.swapchain_format, TextureFormat::B8g8r8a8Unorm | TextureFormat::B8g8r8a8UnormSrgb) {
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
         }

@@ -594,13 +594,13 @@ impl Decoder<'_> {
         };
         let mut next_index = backslash_index + 6;
         let is_high_surrogate = (0xD800..=0xDBFF).contains(&code_point);
-        if is_high_surrogate && self.source.get(next_index..next_index + 2) == Some(b"\\u") {
-            if let Some(low_surrogate) = parse_four_hex_digits(next_index + 2)
-                && (0xDC00..=0xDFFF).contains(&low_surrogate)
-            {
-                code_point = 0x10000 + (code_point - 0xD800) * 0x400 + (low_surrogate - 0xDC00);
-                next_index += 6;
-            }
+        if is_high_surrogate
+            && self.source.get(next_index..next_index + 2) == Some(b"\\u")
+            && let Some(low_surrogate) = parse_four_hex_digits(next_index + 2)
+            && (0xDC00..=0xDFFF).contains(&low_surrogate)
+        {
+            code_point = 0x10000 + (code_point - 0xD800) * 0x400 + (low_surrogate - 0xDC00);
+            next_index += 6;
         }
         Ok((code_point, next_index))
     }
