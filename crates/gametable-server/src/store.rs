@@ -1043,9 +1043,7 @@ mod tests {
     fn settings_round_trip_over_defaults() {
         let mut store = Store::open_in_memory().unwrap();
         assert_eq!(store.settings().unwrap(), ServerSettings::default());
-        let mut settings = ServerSettings::default();
-        settings.mode = "collection".into();
-        settings.max_rooms = 7;
+        let settings = ServerSettings { mode: "collection".into(), max_rooms: 7, ..ServerSettings::default() };
         store.save_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);
     }

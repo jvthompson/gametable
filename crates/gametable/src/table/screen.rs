@@ -37,7 +37,9 @@ use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH};
 use crate::table::coin_flip::{CoinFlipAnnouncement, CoinTosses, HeadsPicture};
 use crate::table::custom_dice::{CustomDieLook, CustomDieThrow};
 use crate::table::dice::DiceTray;
+use crate::table::dock::DockTab;
 use crate::table::menus::{TableDialog, TableMenu};
+use crate::table::quick_help;
 use crate::table::selection::half_extents;
 use crate::table::view::{DropZone, HitItem, ItemKind};
 use crate::ui::card_filter_bar::CardFilterState;
@@ -49,10 +51,12 @@ pub(super) const PREVIEW_THROTTLE: f64 = 0.05;
 const PAN_SPEED: f32 = 600.0;
 pub(super) const MIN_ZOOM: f32 = 0.5;
 pub(super) const MAX_ZOOM: f32 = 2.5;
-const CHAT_ANIMATION_RATE: f32 = 14.0;
+const DOCK_ANIMATION_RATE: f32 = 14.0;
+
+/// A token in the table's token picker: display name, file, resolved path and type.
+pub(super) type TokenPickerEntry = (String, Option<String>, Option<String>, Option<String>);
 /// The UI id of the centred quick chat field.
 pub(super) const QUICK_CHAT_FIELD_ID: &str = "table:quickchat";
-const LOG_ANIMATION_RATE: f32 = 14.0;
 /// A dropped card stacks onto a pile top within this many world units (with Alt).
 pub(super) const STACK_HIT_RADIUS: f64 = CARD_WIDTH as f64 * 0.6;
 
@@ -93,7 +97,7 @@ pub struct TableOptions {
 #[derive(Debug, Clone, PartialEq)]
 pub enum PickupItem {
     Card(CardInstance),
-    CardToken(BoardWidgetInstance),
+    CardToken(Box<BoardWidgetInstance>),
 }
 
 impl PickupItem {
@@ -303,10 +307,11 @@ pub struct TableScreen {
 
     // Panels.
     pub(super) game_menu_open: bool,
-    pub(super) log_open: bool,
-    pub(super) log_animation: f32,
+    /// The docked Chat / Log / Library panel: whether it is showing, which tab, and how far it has slid in.
+    pub(super) dock_open: bool,
+    pub(super) dock_tab: DockTab,
+    pub(super) dock_animation: f32,
     pub(super) log_scroll_to_end: bool,
-    pub(super) library_open: bool,
     pub(super) token_picker_open: bool,
     pub(super) dice_library_open: bool,
     /// The die under the pointer in the Dice Library this frame (for the Space preview).
@@ -327,8 +332,6 @@ pub struct TableScreen {
     pub(super) library: CardFilterState,
     pub(super) library_scenario: bool,
     pub(super) library_hover_definition: Option<String>,
-    pub(super) chat_open: bool,
-    pub(super) chat_animation: f32,
     pub(super) chat_text: String,
     pub(super) seen_chat: usize,
     pub(super) local_chat: Vec<ChatLine>,
@@ -443,10 +446,10 @@ impl TableScreen {
             space_down: false,
             alt_down: false,
             game_menu_open: false,
-            log_open: false,
-            log_animation: 0.0,
+            dock_open: false,
+            dock_tab: DockTab::default(),
+            dock_animation: 0.0,
             log_scroll_to_end: false,
-            library_open: false,
             token_picker_open: false,
             dice_library_open: false,
             dice_library_hover: None,
@@ -460,8 +463,6 @@ impl TableScreen {
             library,
             library_scenario: false,
             library_hover_definition: None,
-            chat_open: false,
-            chat_animation: 0.0,
             chat_text: String::new(),
             seen_chat: 0,
             local_chat: Vec::new(),
@@ -552,10 +553,14 @@ impl TableScreen {
                     }
                 }
                 "menu" => self.game_menu_open = true,
-                "library" => self.library_open = true,
+                "help" => self.dialog = Some(TableDialog::QuickHelp),
+                "library" => {
+                    self.open_dock(DockTab::Library);
+                    self.dock_animation = 1.0;
+                }
                 "log" => {
-                    self.log_open = true;
-                    self.log_animation = 1.0;
+                    self.open_dock(DockTab::Log);
+                    self.dock_animation = 1.0;
                 }
                 "tokens" => self.token_picker_open = true,
                 // Every seat's boards (and the shared ones) shown: placed toggleable boards, or with
@@ -639,8 +644,8 @@ impl TableScreen {
                 // Shows the Space preview of the first custom die, as if hovered with Space held.
                 "previewdie" => self.development_preview_die = true,
                 "chat" => {
-                    self.chat_open = true;
-                    self.chat_animation = 1.0;
+                    self.open_dock(DockTab::Chat);
+                    self.dock_animation = 1.0;
                 }
                 // `dice` throws 1, 3 and 5 on three d6; `dice:4d20` throws that roll.
                 "dice" => {
@@ -709,7 +714,7 @@ impl TableScreen {
 
     /// Whether the chat panel is open (or opening).
     pub fn is_chat_open(&self) -> bool {
-        self.chat_open
+        self.dock_open && self.dock_tab == DockTab::Chat
     }
 
     /// The results of each roll whose dice or banner are showing, oldest first.
@@ -840,7 +845,7 @@ impl TableScreen {
             if widget.kind == BoardWidgetKind::CardToken
                 && widget.owner_id.as_deref().is_none_or(|owner| owner == acting)
             {
-                derived.pickup_candidates.push(PickupItem::CardToken(widget.clone()));
+                derived.pickup_candidates.push(PickupItem::CardToken(Box::new(widget.clone())));
             }
         }
         for search in &self.state.searches {
@@ -1627,17 +1632,12 @@ impl TableScreen {
     pub(super) fn toggle_game_menu(&mut self) {
         self.game_menu_open = !self.game_menu_open;
         if self.game_menu_open {
-            self.log_open = false;
             self.release_held_keys();
         }
     }
 
     pub(super) fn toggle_log(&mut self) {
-        self.log_open = !self.log_open;
-        if self.log_open {
-            self.release_held_keys();
-            self.log_scroll_to_end = true;
-        }
+        self.toggle_dock_tab(DockTab::Log);
     }
 
     /// Ctrl+R: the documents viewer.
@@ -1787,6 +1787,10 @@ impl TableScreen {
             self.toggle_game_menu();
             return;
         }
+        if !is_repeat && quick_help::is_help_key(key, frame.keyboard.shift()) && self.dialog.is_none() {
+            self.open_dialog(TableDialog::QuickHelp);
+            return;
+        }
         if self.game_menu_open {
             return;
         }
@@ -1801,7 +1805,7 @@ impl TableScreen {
         }
         if self.spectator {
             if key == "c" && self.room_chat.is_some() {
-                self.chat_open = !self.chat_open;
+                self.toggle_dock_tab(DockTab::Chat);
             } else if matches!(key, "return" | "kpenter") && self.room_chat.is_some() {
                 self.open_quick_chat(frame);
             } else {
@@ -1820,8 +1824,9 @@ impl TableScreen {
             "e" => self.rotate_hovered(frame, true, step),
             "x" => self.discard_hovered(frame),
             "f" => self.flip_hovered(),
+            "z" if ctrl => self.undo_last_action(frame),
             "z" => self.send_hovered_to_back(),
-            "c" if self.is_chat_available() => self.chat_open = !self.chat_open,
+            "c" if self.is_chat_available() => self.toggle_dock_tab(DockTab::Chat),
             "r" if !ctrl => self.roll_selected_or_hovered_dice(frame),
             "return" | "kpenter" if self.is_chat_available() => self.open_quick_chat(frame),
             _ => {
@@ -1842,10 +1847,8 @@ impl TableScreen {
         self.throw_new_dice(frame, dt);
         self.toss_new_coins(dt);
         self.advance_custom_die_throws(dt);
-        let chat_target = if self.chat_open { 1.0 } else { 0.0 };
-        self.chat_animation += (chat_target - self.chat_animation) * (1.0 - (-CHAT_ANIMATION_RATE * dt).exp());
-        let log_target = if self.log_open { 1.0 } else { 0.0 };
-        self.log_animation += (log_target - self.log_animation) * (1.0 - (-LOG_ANIMATION_RATE * dt).exp());
+        let dock_target = if self.dock_open { 1.0 } else { 0.0 };
+        self.dock_animation += (dock_target - self.dock_animation) * (1.0 - (-DOCK_ANIMATION_RATE * dt).exp());
         let available = self.keys_available(frame);
         let dragging = self.drag.as_ref().is_some_and(|drag| drag.started);
         let tab = available && frame.keyboard.is_down(&["tab"]) && !dragging;
@@ -1884,7 +1887,7 @@ impl TableScreen {
     }
 
     /// The game's tokens for the picker: (display name, file, resolved path, type).
-    pub(super) fn defined_token_entries(&self) -> Vec<(String, Option<String>, Option<String>, Option<String>)> {
+    pub(super) fn defined_token_entries(&self) -> Vec<TokenPickerEntry> {
         let Some(folder) = self.game.folder_path.as_deref() else { return Vec::new() };
         if !self.game.uses_tokens {
             return Vec::new();

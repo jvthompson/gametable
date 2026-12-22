@@ -217,7 +217,9 @@ impl TtfFont {
             return None;
         }
         // Blank glyphs (spaces) come back as a transparent pixel; LÖVE has no image for them.
-        RgbaImage::from_surface(&surface).ok().filter(|image| image.pixels.chunks_exact(4).any(|pixel| pixel[3] != 0))
+        RgbaImage::from_surface(&surface)
+            .ok()
+            .filter(|image| image.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0))
     }
 }
 

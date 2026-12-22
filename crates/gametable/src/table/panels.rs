@@ -23,21 +23,57 @@ use crate::table::card_render::{
 };
 use crate::table::coin_flip::{CoinFlipAnnouncement, draw_coin_tosses};
 use crate::table::dice::draw_dice_tray;
+use crate::table::dock::DockTab;
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::menus::TableDialog;
+use crate::table::quick_help;
 use crate::table::screen::{ChatLine, PickupItem, QUICK_CHAT_FIELD_ID, TableEvent, TableScreen};
 use crate::table::view::CUSTOM_DIE_SIZE;
-use crate::ui::context::RegionOptions;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{self, Weight, fixed};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
 
-const LOG_WIDTH: f32 = 340.0;
-const CHAT_WIDTH: f32 = 340.0;
 const TOKEN_TILE: f32 = 96.0;
 const GRID_NAME_LINES: usize = 3;
+
+const GAME_MENU_PADDING: f32 = 16.0;
+/// The panel's title bar, which the height asked of `table_panel` has to include.
+const GAME_MENU_PANEL_HEADER_HEIGHT: f32 = 64.0;
+const GAME_MENU_BUTTON_HEIGHT: f32 = 40.0;
+
+/// What a Game Menu button does when clicked.
+#[derive(Clone, Copy)]
+enum GameMenuButton {
+    UndoLastAction,
+    Leave,
+    SaveGame,
+    Settings,
+    Controls,
+    LoadScenario,
+}
+
+/// One line of the Game Menu: a section heading, a button, or a row of the kick list.
+enum GameMenuRow {
+    Heading(&'static str),
+    Button { id: &'static str, label: &'static str, icon: &'static str, kind: GameMenuButton },
+    NoOtherPlayers,
+    Player,
+}
+
+impl GameMenuRow {
+    fn height(&self) -> f32 {
+        match self {
+            GameMenuRow::Heading("") => 8.0,
+            GameMenuRow::Heading(_) => 32.0,
+            GameMenuRow::Button { .. } => GAME_MENU_BUTTON_HEIGHT + 12.0,
+            GameMenuRow::NoOtherPlayers => 40.0,
+            GameMenuRow::Player => 48.0,
+        }
+    }
+}
 
 /// Lua's `tostring` of a number (e.g. `20`, `12.5`), as counters show their value.
 pub fn lua_number_text(number: f64) -> String {
@@ -302,107 +338,131 @@ impl TableScreen {
             Vec::new()
         };
         let show_load_scenario = self.can_load_scenario && self.game.has_scenarios && !self.game.scenarios.is_empty();
-        let mut height = 64.0
-            + 16.0
-            + 40.0
-            + if self.can_save_game { 52.0 } else { 0.0 }
-            + 52.0
-            + 52.0
-            + if show_load_scenario { 52.0 } else { 0.0 }
-            + 16.0;
-        if self.can_kick_players {
-            height += 20.0 + 24.0 + kickable.len().max(1) as f32 * 48.0;
-        }
+        let rows = self.game_menu_rows(show_load_scenario, kickable.len());
+        let height =
+            GAME_MENU_PANEL_HEADER_HEIGHT + GAME_MENU_PADDING * 2.0 + rows.iter().map(GameMenuRow::height).sum::<f32>();
         let (content, close) = self.table_panel(frame, "gamemenu", 360.0, height, "Game Menu", None);
         if close {
             self.toggle_game_menu();
         }
-        let (x, width) = (content.x, content.width);
-        let mut row_y = content.y + 16.0;
-        let button = |id: &'static str, icon: &'static str| ButtonOptions {
-            variant: ButtonVariant::Outlined,
-            icon: Some(icon),
-            color: Some(WHITE),
-            id: Some(id),
-            ..ButtonOptions::default()
-        };
-        let leave_label = self.leave_button_label.clone();
-        if frame.button(&leave_label, x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:leave", "logout")) {
-            self.open_dialog(TableDialog::ConfirmLeave);
-        }
-        row_y += 40.0;
-        if self.can_save_game {
-            row_y += 12.0;
-            if frame.button("Save Game...", x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:save", "save"))
-            {
-                self.events.push(TableEvent::SaveGame);
-            }
-            row_y += 40.0;
-        }
-        row_y += 12.0;
-        if frame.button("Settings", x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:settings", "settings"))
-        {
-            let dialog = self.settings_dialog();
-            self.open_dialog(dialog);
-        }
-        row_y += 40.0 + 12.0;
-        if frame.button("Controls", x + 16.0, row_y, Some(width - 32.0), Some(40.0), &button("gm:controls", "keyboard"))
-        {
-            self.open_dialog(TableDialog::Controls);
-        }
-        row_y += 40.0;
-        if show_load_scenario {
-            row_y += 12.0;
-            if frame.button(
-                "Load Scenario...",
-                x + 16.0,
-                row_y,
-                Some(width - 32.0),
-                Some(40.0),
-                &button("gm:scenario", "layers"),
-            ) {
-                self.open_dialog(TableDialog::LoadScenario);
-            }
-            row_y += 40.0;
-        }
-        if self.can_kick_players {
-            row_y += 20.0;
-            frame.text(
-                "Kick a Player",
-                x + 16.0,
-                row_y,
-                TextOptions::new().bold().color(Color::rgba(1.0, 1.0, 1.0, 0.7)),
-            );
-            row_y += 24.0;
-            if kickable.is_empty() {
-                let options = TextOptions::new().color(Color::rgba(1.0, 1.0, 1.0, 0.54));
-                frame.text("No other players connected right now.", x + 16.0, row_y + 8.0, options);
-            }
-            for (player_id, name) in kickable {
-                frame.text(&name, x + 16.0, row_y, TextOptions::new().middle_of(48.0).color(WHITE));
-                let id = format!("gm:kick:{player_id}");
-                let tooltip = format!("Kick {name}");
-                let options = IconButtonOptions::tooltip(&tooltip).id(&id).color(fixed::RED_ACCENT);
-                if frame.icon_button("person_remove", x + width - 56.0, row_y + 4.0, &options) {
-                    self.open_dialog(TableDialog::ConfirmKick { player_id, name });
+        let (x, width) = (content.x + 16.0, content.width - 32.0);
+        let mut row_y = content.y + GAME_MENU_PADDING;
+        let mut kick_names = kickable.into_iter();
+        for row in rows {
+            let row_height = row.height();
+            match row {
+                GameMenuRow::Heading(title) => {
+                    let options = TextOptions::new().bold().color(Color::rgba(1.0, 1.0, 1.0, 0.7));
+                    frame.text(title, x, row_y + 8.0, options);
                 }
-                row_y += 48.0;
+                GameMenuRow::Button { id, label, icon, kind } => {
+                    let kind_is_undo = matches!(kind, GameMenuButton::UndoLastAction);
+                    let options = ButtonOptions {
+                        variant: ButtonVariant::Outlined,
+                        icon: Some(icon),
+                        color: Some(if kind_is_undo && !self.backend.can_undo() {
+                            Color::rgba(1.0, 1.0, 1.0, 0.38)
+                        } else if id == "gm:leave" {
+                            fixed::RED_ACCENT
+                        } else {
+                            WHITE
+                        }),
+                        id: Some(id),
+                        ..ButtonOptions::default()
+                    };
+                    let label = if id == "gm:leave" { self.leave_button_label.clone() } else { label.to_string() };
+                    if frame.button(&label, x, row_y, Some(width), Some(GAME_MENU_BUTTON_HEIGHT), &options) {
+                        self.run_game_menu_button(frame, kind);
+                    }
+                }
+                GameMenuRow::NoOtherPlayers => {
+                    let options = TextOptions::new().color(Color::rgba(1.0, 1.0, 1.0, 0.54));
+                    frame.text("No other players connected right now.", x, row_y + 8.0, options);
+                }
+                GameMenuRow::Player => {
+                    let Some((player_id, name)) = kick_names.next() else { continue };
+                    frame.text(&name, x, row_y, TextOptions::new().middle_of(48.0).color(WHITE));
+                    let id = format!("gm:kick:{player_id}");
+                    let tooltip = format!("Kick {name}");
+                    let options = IconButtonOptions::tooltip(&tooltip).id(&id).color(fixed::RED_ACCENT);
+                    if frame.icon_button("person_remove", x + width - 40.0, row_y + 4.0, &options) {
+                        self.open_dialog(TableDialog::ConfirmKick { player_id, name });
+                    }
+                }
             }
+            row_y += row_height;
         }
     }
 
-    /// The game log, docked to the left edge and sliding in and out.
-    fn draw_log(&mut self, frame: &mut Frame) {
+    /// The Game Menu from top to bottom: Game, Table, Players (the host only), then Leave on its own.
+    fn game_menu_rows(&self, show_load_scenario: bool, kickable_count: usize) -> Vec<GameMenuRow> {
+        let button = |id, label, icon, kind| GameMenuRow::Button { id, label, icon, kind };
+        let mut rows = Vec::new();
+        let can_undo = self.backend.supports_undo();
+        if self.can_save_game || show_load_scenario || can_undo {
+            rows.push(GameMenuRow::Heading("Game"));
+            if can_undo {
+                rows.push(button("gm:undo", "Undo Last Action", "undo", GameMenuButton::UndoLastAction));
+            }
+            if self.can_save_game {
+                rows.push(button("gm:save", "Save Game...", "save", GameMenuButton::SaveGame));
+            }
+            if show_load_scenario {
+                rows.push(button("gm:scenario", "Load Scenario...", "layers", GameMenuButton::LoadScenario));
+            }
+        }
+        rows.push(GameMenuRow::Heading("Table"));
+        rows.push(button("gm:settings", "Settings", "settings", GameMenuButton::Settings));
+        rows.push(button("gm:controls", "Controls and Help", "keyboard", GameMenuButton::Controls));
+        if self.can_kick_players {
+            rows.push(GameMenuRow::Heading("Kick a Player"));
+            if kickable_count == 0 {
+                rows.push(GameMenuRow::NoOtherPlayers);
+            }
+            rows.extend((0..kickable_count).map(|_| GameMenuRow::Player));
+        }
+        rows.push(GameMenuRow::Heading(""));
+        rows.push(button("gm:leave", "", "logout", GameMenuButton::Leave));
+        rows
+    }
+
+    /// Practice games only: puts the table back as it was before the last change.
+    pub(super) fn undo_last_action(&mut self, frame: &mut Frame) {
+        if !self.backend.supports_undo() {
+            return;
+        }
+        if self.backend.undo() {
+            self.table_changed_by_input = true;
+            self.clear_selection();
+            frame.ui.toast("Undid the last action.", None);
+        } else {
+            frame.ui.toast("Nothing to undo.", None);
+        }
+    }
+
+    fn run_game_menu_button(&mut self, frame: &mut Frame, button: GameMenuButton) {
+        match button {
+            GameMenuButton::UndoLastAction => {
+                self.undo_last_action(frame);
+                self.game_menu_open = false;
+            }
+            GameMenuButton::Leave => self.open_dialog(TableDialog::ConfirmLeave),
+            GameMenuButton::SaveGame => self.events.push(TableEvent::SaveGame),
+            GameMenuButton::Settings => {
+                let dialog = self.settings_dialog();
+                self.open_dialog(dialog);
+            }
+            GameMenuButton::Controls => self.open_dialog(TableDialog::QuickHelp),
+            GameMenuButton::LoadScenario => self.open_dialog(TableDialog::LoadScenario),
+        }
+    }
+
+    /// The Log tab, in the rectangle the dock gives it.
+    pub(super) fn draw_log(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let entries: Vec<LogEntry> = self.state.log.clone();
         let has_save = self.game.folder_path.is_some();
-        let (_, screen_height) = frame.ui.screen_size();
-        let top = frame.ui.content_top;
-        let (x, y, width, height) = (LOG_WIDTH * (self.log_animation - 1.0), top, LOG_WIDTH, screen_height - top);
-        frame.ui.cover(x, y, width, height);
-        frame.fill_rect(x, y, width, height, 0.0, fixed::OVERLAY_PANEL);
-        frame.text("Game Log", x + 16.0, y + 16.0, TextOptions::new().bold().color(WHITE));
-        let list_top = y + 48.0;
-        let list_height = height - 48.0 - if has_save { 73.0 } else { 0.0 };
+        let list_top = y;
+        let list_height = height - if has_save { 73.0 } else { 0.0 };
         if entries.is_empty() {
             let options = TextOptions::new()
                 .width(width)
@@ -532,7 +592,7 @@ impl TableScreen {
                 self.send_chat_message(&message);
                 // A roll's or flip's result shows on its banner, so only other messages open the chat.
                 if parse_roll_command(&message).is_none() && !is_flip_command(&message) {
-                    self.chat_open = true;
+                    self.open_dock(DockTab::Chat);
                 }
             }
             self.close_quick_chat();
@@ -547,21 +607,14 @@ impl TableScreen {
         }
     }
 
-    /// The chat panel docked to the right edge.
-    fn draw_chat(&mut self, frame: &mut Frame) {
+    /// The Chat tab, in the rectangle the dock gives it.
+    pub(super) fn draw_chat(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let lines = match &self.room_chat {
             Some(chat) => chat.lines(),
             None => self.local_chat.clone(),
         };
-        let (screen_width, screen_height) = frame.ui.screen_size();
-        let top = frame.ui.content_top;
-        let (x, y, width, height) =
-            (screen_width - CHAT_WIDTH * self.chat_animation, top, CHAT_WIDTH, screen_height - top);
-        frame.ui.cover(x, y, width, height);
-        frame.fill_rect(x, y, width, height, 0.0, fixed::OVERLAY_PANEL);
-        frame.text("Chat", x + 16.0, y + 16.0, TextOptions::new().bold().color(WHITE));
         let input_height = 48.0;
-        let (list_y, list_height) = (y + 48.0, height - 48.0 - input_height - 24.0);
+        let (list_y, list_height) = (y + 8.0, height - 8.0 - input_height - 24.0);
         let offset = frame.begin_scroll("table:chat", x + 8.0, list_y, width - 16.0, list_height);
         let mut line_y = list_y - offset;
         let text_width = width - 32.0;
@@ -627,13 +680,11 @@ impl TableScreen {
         &mut self,
         frame: &mut Frame,
         id: &str,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        area: Rect,
         count: usize,
         mut draw_tile: impl FnMut(&mut TableScreen, &mut Frame, usize, f32, f32, f32),
     ) {
+        let Rect { x, y, width, height } = area;
         let name_height = GRID_NAME_LINES as f32 * frame.fonts.height(theme::font(11.0, Weight::Regular));
         let (max_extent, tile_height, gap) = (TILE_CARD_WIDTH + 24.0, TILE_CARD_HEIGHT + 6.0 + name_height + 4.0, 12.0);
         let inner = width - 24.0;
@@ -685,7 +736,7 @@ impl TableScreen {
             cards = stack_of(self.state.cards(), &search.target_id).into_iter().cloned().collect();
             title = "Pile".to_string();
         }
-        cards.sort_by(|first, second| second.z_index.cmp(&first.z_index));
+        cards.sort_by_key(|card| std::cmp::Reverse(card.z_index));
         let mut title = title;
         let mut empty_message = "Nothing here to search.";
         if search.is_look_at_top() {
@@ -717,83 +768,69 @@ impl TableScreen {
             frame.text(empty_message, content.x, content.y, options);
             return;
         }
-        self.draw_card_grid(
-            frame,
-            "search:grid",
-            content.x,
-            content.y,
-            content.width,
-            content.height,
-            cards.len(),
-            |table, frame, index, x, y, width| {
-                let card = &cards[index];
-                let definition = table.definition(&card.definition_id);
-                let (center_x, center_y) = (x + width / 2.0, y + TILE_CARD_HEIGHT / 2.0);
-                let region = frame.ui.region(
-                    &format!("search:{}", card.instance_id),
-                    center_x - TILE_CARD_WIDTH / 2.0,
-                    y,
-                    TILE_CARD_WIDTH,
-                    TILE_CARD_HEIGHT,
-                    RegionOptions::hand(),
+        self.draw_card_grid(frame, "search:grid", content, cards.len(), |table, frame, index, x, y, width| {
+            let card = &cards[index];
+            let definition = table.definition(&card.definition_id);
+            let (center_x, center_y) = (x + width / 2.0, y + TILE_CARD_HEIGHT / 2.0);
+            let region = frame.ui.region(
+                &format!("search:{}", card.instance_id),
+                center_x - TILE_CARD_WIDTH / 2.0,
+                y,
+                TILE_CARD_WIDTH,
+                TILE_CARD_HEIGHT,
+                RegionOptions::hand(),
+            );
+            let angle = definition.map_or(0.0, |definition| orientation_turns(definition.orientation) * 2.0 * PI);
+            let alpha = if table.is_dragging(&card.instance_id) { 0.3 } else { 1.0 };
+            let draw = CardDraw::new(
+                definition,
+                definition.is_some(),
+                center_x,
+                center_y,
+                &table.game.card_backs,
+                table.game.scenario_card_back_id.as_deref(),
+            )
+            .scale(TILE_SCALE)
+            .angle(angle)
+            .alpha(alpha);
+            frame.draw_card(&draw);
+            let name = definition.map_or(String::new(), |definition| definition.card_title.clone());
+            TableScreen::grid_name(frame, &name, x, y, width);
+            if region.hovered {
+                table.overlay_hover_id = Some(card.instance_id.clone());
+            }
+            if region.pressed {
+                let (mouse_x, mouse_y) = frame.ui.mouse();
+                let source = crate::table::input::CardSource {
+                    force_face_up: true,
+                    ..crate::table::input::CardSource::plain(card.clone())
+                };
+                table.press_source(
+                    DragSource::new(DragSourceKind::Card(source), (center_x, center_y), TILE_SCALE),
+                    mouse_x,
+                    mouse_y,
                 );
-                let angle = definition.map_or(0.0, |definition| orientation_turns(definition.orientation) * 2.0 * PI);
-                let alpha = if table.is_dragging(&card.instance_id) { 0.3 } else { 1.0 };
-                let draw = CardDraw::new(
-                    definition,
-                    definition.is_some(),
-                    center_x,
-                    center_y,
-                    &table.game.card_backs,
-                    table.game.scenario_card_back_id.as_deref(),
-                )
-                .scale(TILE_SCALE)
-                .angle(angle)
-                .alpha(alpha);
-                frame.draw_card(&draw);
-                let name = definition.map_or(String::new(), |definition| definition.card_title.clone());
-                TableScreen::grid_name(frame, &name, x, y, width);
-                if region.hovered {
-                    table.overlay_hover_id = Some(card.instance_id.clone());
-                }
-                if region.pressed {
-                    let (mouse_x, mouse_y) = frame.ui.mouse();
-                    let source = crate::table::input::CardSource {
-                        force_face_up: true,
-                        ..crate::table::input::CardSource::plain(card.clone())
-                    };
-                    table.press_source(
-                        DragSource::new(DragSourceKind::Card(source), (center_x, center_y), TILE_SCALE),
-                        mouse_x,
-                        mouse_y,
-                    );
-                }
-            },
-        );
+            }
+        });
     }
 
     /// The Card Library: filter bar, search and a grid to drag cards onto the table from.
-    fn draw_library(&mut self, frame: &mut Frame) {
+    /// The Library tab, in the rectangle the dock gives it. Dragging a card from it onto the table
+    /// puts a copy there, as before.
+    pub(super) fn draw_library(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let game = self.game.clone();
         let mut visible: Vec<&CardDefinition> = self.library.visible(&game);
         if game.has_scenarios {
             visible.retain(|definition| definition.is_scenario_card == self.library_scenario);
         }
         let visible_ids: Vec<String> = visible.iter().map(|definition| definition.id.clone()).collect();
-        let (screen_width, screen_height) = frame.ui.screen_size();
-        let panel_width = 1280f32.min(screen_width - 40.0);
-        let panel_height = 720f32.min(screen_height - frame.ui.content_top - 40.0);
         frame.theme.force_dark = true;
         let card_count = game.cards().len();
-        let trailing =
+        let count_text =
             format!("{} of {} card{}", visible_ids.len(), card_count, if card_count == 1 { "" } else { "s" });
-        let (content, close) =
-            self.table_panel(frame, "library", panel_width, panel_height, "Card Library", Some(&trailing));
-        if close {
-            self.library_open = false;
-        }
-        let (x, y, width, height) = (content.x, content.y, content.width, content.height);
-        let mut row_y = y;
+        let count_options = TextOptions::new().size(12.0).color(Color::rgba(1.0, 1.0, 1.0, 0.54));
+        frame.text(&count_text, x + 16.0, y + 8.0, count_options);
+        let mut row_y = y + 32.0;
         if game.has_scenarios {
             let choices = [Choice::new(false, "Player Cards"), Choice::new(true, "Scenario Cards")];
             self.library_scenario = frame.segmented(
@@ -833,10 +870,7 @@ impl TableScreen {
             self.draw_card_grid(
                 frame,
                 "library:grid",
-                x,
-                row_y,
-                width,
-                grid_height,
+                Rect::new(x, row_y, width, grid_height),
                 visible_ids.len(),
                 |table, frame, index, tile_x, tile_y, tile_width| {
                     let Some(definition) = table.game.card_by_id(&visible_ids[index]).cloned() else { return };
@@ -1088,15 +1122,11 @@ impl TableScreen {
         }
         self.library_hover_definition = None;
         self.dice_library_hover = None;
-        let chat_squeeze = if self.is_chat_available() { CHAT_WIDTH * self.chat_animation } else { 0.0 };
-        let log_squeeze = LOG_WIDTH * self.log_animation;
-        self.draw_view(frame, x + log_squeeze, y, width - log_squeeze - chat_squeeze, height);
+        let dock_squeeze = self.dock_squeeze();
+        self.draw_view(frame, x, y, width - dock_squeeze, height);
         self.previous_items = std::mem::take(&mut self.items);
         if self.my_search_open() {
             frame.overlay(|frame| self.draw_search(frame));
-        }
-        if self.library_open {
-            frame.overlay(|frame| self.draw_library(frame));
         }
         if self.token_picker_open {
             frame.overlay(|frame| self.draw_token_picker(frame));
@@ -1104,9 +1134,7 @@ impl TableScreen {
         if self.dice_library_open {
             frame.overlay(|frame| self.draw_dice_library(frame));
         }
-        if self.log_animation > 0.001 {
-            frame.overlay(|frame| self.draw_log(frame));
-        }
+        frame.overlay(|frame| self.draw_dock(frame));
         if self.rulebook.is_open() {
             let scenario = self.active_scenario_with_guide();
             let close = frame.overlay(|frame| self.rulebook.draw(frame, scenario.as_ref()));
@@ -1116,9 +1144,6 @@ impl TableScreen {
         }
         if self.game_menu_open {
             frame.overlay(|frame| self.draw_game_menu(frame));
-        }
-        if self.is_chat_available() && self.chat_animation > 0.001 {
-            frame.overlay(|frame| self.draw_chat(frame));
         }
         if self.quick_chat_open {
             frame.overlay(|frame| self.draw_quick_chat(frame));
@@ -1153,6 +1178,12 @@ impl TableScreen {
             && let Some(zone) = self.game.zones.iter().find(|zone| zone.deals_built_deck && !zone.shared).cloned()
         {
             self.open_load_deck_for_development(frame, zone);
+        }
+        if self.dialog.is_none() && !self.game_menu_open {
+            let wants_full_help = frame.overlay(|frame| quick_help::draw_first_time_hint(frame, x, y, width));
+            if wants_full_help {
+                self.open_dialog(TableDialog::QuickHelp);
+            }
         }
         self.show_menus_and_dialogs(frame);
     }

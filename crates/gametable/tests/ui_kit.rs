@@ -256,20 +256,20 @@ fn dropdown_picks_an_option() {
 #[test]
 fn wheel_scrolls_a_hovered_view() {
     let mut harness = UiHarness::new();
-    let mut draw = |frame: &mut Frame| {
+    let draw = |frame: &mut Frame| {
         frame.begin_scroll("list", 100.0, 100.0, 300.0, 200.0);
         frame.end_scroll("list", 1000.0, &ScrollbarStyle::default());
     };
     harness.move_mouse(200.0, 200.0);
-    harness.frame(&mut draw);
+    harness.frame(draw);
     harness.ui.on_wheel(0.0, -2.0);
     for _ in 0..30 {
-        harness.frame(&mut draw);
+        harness.frame(draw);
     }
     assert_eq!(harness.ui.scroll_offset("list"), 120.0);
     harness.ui.on_wheel(0.0, -100.0);
     for _ in 0..30 {
-        harness.frame(&mut draw);
+        harness.frame(draw);
     }
     assert_eq!(harness.ui.scroll_offset("list"), 800.0, "clamped to content minus view");
 }

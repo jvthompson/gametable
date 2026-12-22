@@ -45,6 +45,9 @@ pub struct ToolbarAction<'a> {
     pub disabled: bool,
 }
 
+/// Draws a small picture at `(frame, x, y)`, for widgets that take a custom leading icon.
+pub type IconDrawer<'a> = &'a mut dyn FnMut(&mut Frame, f32, f32);
+
 /// Options for [`Frame::chip`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ChipOptions<'a> {
@@ -208,7 +211,7 @@ impl Frame<'_> {
         y: f32,
         label: &str,
         tooltip: Option<&str>,
-        draw_icon: Option<&mut dyn FnMut(&mut Frame, f32, f32)>,
+        draw_icon: Option<IconDrawer<'_>>,
     ) -> (f32, bool) {
         let palette = self.palette();
         let icon_space = if draw_icon.is_some() { 36.0 } else { 16.0 };

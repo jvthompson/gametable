@@ -270,6 +270,17 @@ pub trait TableBackend {
     /// For local-only changes (timers, the practice seat being acted as).
     fn session_mut(&mut self) -> &mut Session;
     fn perform(&mut self, action: TableAction);
+    /// Whether this kind of game keeps an Undo history (practice games only).
+    fn supports_undo(&self) -> bool {
+        false
+    }
+    fn can_undo(&self) -> bool {
+        false
+    }
+    /// Undoes the last change to the table; false when there is nothing to undo.
+    fn undo(&mut self) -> bool {
+        false
+    }
     /// Called once per frame before drawing (network backends pump messages here).
     fn update(&mut self, _frame_index: u64) {
         self.session_mut().update();
@@ -574,7 +585,34 @@ impl TableBackend for PracticeBackend {
     }
 
     fn perform(&mut self, action: TableAction) {
+        // Drag previews and pings don't change the table, so they are neither copied nor undoable.
+        let changes_table = !matches!(
+            action,
+            TableAction::PreviewCardDrag { .. }
+                | TableAction::EndCardDragPreview
+                | TableAction::PreviewArrowDrag { .. }
+                | TableAction::EndArrowDragPreview
+                | TableAction::PingTable { .. }
+        );
+        let before = changes_table.then(|| self.session.state().clone());
         apply_as_host(&mut self.session, action);
+        if let Some(before) = before
+            && self.session.state().revision != before.revision
+        {
+            self.session.record_undo_step(before);
+        }
+    }
+
+    fn supports_undo(&self) -> bool {
+        true
+    }
+
+    fn can_undo(&self) -> bool {
+        self.session.can_undo()
+    }
+
+    fn undo(&mut self) -> bool {
+        self.session.undo_last_step()
     }
 }
 

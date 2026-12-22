@@ -41,6 +41,9 @@ struct PendingConnection {
     since: Instant,
 }
 
+/// Says whether a player id may take back a disconnected seat.
+pub type ReclaimCheck = Box<dyn Fn(&str) -> bool>;
+
 pub struct HostServer {
     listener: Option<TcpListener>,
     pub port: u16,
@@ -53,7 +56,7 @@ pub struct HostServer {
     pending: Vec<PendingConnection>,
     seat_order: Option<Vec<String>>,
     /// While set (a game is in progress), a hello must reclaim a disconnected seat or is refused.
-    reclaimable_ids: Option<Box<dyn Fn(&str) -> bool>>,
+    reclaimable_ids: Option<ReclaimCheck>,
     /// Queue events for an engine (set once a game starts).
     pub collect_events: bool,
     events: Vec<HostServerEvent>,
@@ -129,7 +132,7 @@ impl HostServer {
     }
 
     /// While a game runs: who may reconnect (a disconnected seat).
-    pub fn set_reclaimable_check(&mut self, check: Option<Box<dyn Fn(&str) -> bool>>) {
+    pub fn set_reclaimable_check(&mut self, check: Option<ReclaimCheck>) {
         self.reclaimable_ids = check;
     }
 

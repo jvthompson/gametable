@@ -17,10 +17,11 @@ use crate::net::server_diagnostics::write_server_diagnostic;
 use crate::net::server_models::{ServerGameInfo, ServerUser};
 use crate::screens::file_picker::{FileFilter, FilePicker, FilePickerResponse, PickerMode};
 use crate::screens::server::{format_bytes, user_row};
-use crate::ui::components::TAB_BAR_HEIGHT;
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
+use crate::ui::master_detail::{FormLayout, place_form_card};
+use crate::ui::nav_rail::{RailBadge, RailEntry, RailGroup, rail_width};
 use crate::ui::overlays::{ConfirmResponse, DialogAction, DialogResponse, DialogSpec};
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{Weight, fixed, with_alpha};
@@ -28,6 +29,7 @@ use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions
 use gametable_core::game_archive::{GAME_PACKAGE_EXTENSION, is_game_package_path};
 
 const TABS: [&str; 4] = ["Users", "Server", "Games", "Files"];
+const TAB_IDS: [&str; 4] = ["users", "server", "games", "files"];
 /// Games upload as a `.gamedef` package (kept as one on the server) or a `.zip` (unzipped there).
 const GAME_UPLOAD_FILTERS: &[FileFilter] =
     &[FileFilter { name: "Game package or zip", extensions: &[GAME_PACKAGE_EXTENSION, "zip"] }];
@@ -225,6 +227,7 @@ enum PickerPurpose {
 pub struct AdminScreen {
     server: SharedServer,
     tab: usize,
+    rail_collapsed: bool,
     search: String,
     users: Option<Vec<ServerUser>>,
     settings: Option<JsonValue>,
@@ -248,6 +251,7 @@ impl AdminScreen {
         let mut screen = AdminScreen {
             server,
             tab: 0,
+            rail_collapsed: false,
             search: String::new(),
             users: None,
             settings: None,
@@ -265,6 +269,10 @@ impl AdminScreen {
             files_entries: None,
             upload_batch: None,
         };
+        // Development hook: `GAMETABLE_ADMIN_TAB=<0-3>` opens that tab.
+        if let Some(tab) = std::env::var("GAMETABLE_ADMIN_TAB").ok().and_then(|text| text.parse::<usize>().ok()) {
+            screen.tab = tab.min(TABS.len() - 1);
+        }
         screen.refresh_users();
         screen.refresh_settings();
         screen
@@ -633,6 +641,35 @@ impl AdminScreen {
         }
     }
 
+    /// The left rail: Users, Server, Games and Files.
+    fn draw_rail(&mut self, frame: &mut Frame, x: f32, y: f32, height: f32, collapsed: bool) {
+        let icons = ["group", "settings", "layers", "folder"];
+        let user_count = self.users.as_ref().map(Vec::len);
+        let entries: Vec<RailEntry> = TABS
+            .iter()
+            .zip(TAB_IDS)
+            .zip(icons)
+            .enumerate()
+            .map(|(index, ((label, id), icon))| RailEntry {
+                id,
+                icon,
+                label,
+                badge: (index == 0).then_some(user_count).flatten().map(RailBadge::Count),
+                dimmed: false,
+            })
+            .collect();
+        let groups = [RailGroup { title: "Administration", entries }];
+        let response = frame.nav_rail("admin:rail", x, y, height, &groups, TAB_IDS[self.tab], collapsed);
+        if let Some(clicked) = response.clicked
+            && let Some(index) = TAB_IDS.iter().position(|id| *id == clicked)
+        {
+            self.tab = index;
+        }
+        if response.toggled {
+            self.rail_collapsed = !self.rail_collapsed;
+        }
+    }
+
     fn draw_users(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let palette = frame.palette();
         let options =
@@ -748,65 +785,86 @@ impl AdminScreen {
         self.requests.push(AdminRequest::SaveSettings(rid));
     }
 
-    fn section_label(frame: &mut Frame, text: &str, x: f32, y: f32) -> f32 {
-        let color = frame.palette().primary;
-        frame.text(text, x, y, TextOptions::new().size(12.0).bold().color(color));
-        28.0
+    /// One row of number or text fields sharing the width: all in a line when there is room, two to
+    /// a line otherwise. Returns the height used.
+    fn field_grid(
+        frame: &mut Frame,
+        x: f32,
+        y: f32,
+        width: f32,
+        fields: Vec<(&'static str, &'static str, &mut String, Option<usize>, bool)>,
+    ) -> f32 {
+        let background = Some(frame.palette().surface);
+        let gap = 12.0;
+        let per_line = if width >= 520.0 { fields.len().max(1) } else { 2 };
+        let field_width = (width - gap * (per_line - 1) as f32) / per_line as f32;
+        let mut used = 0.0;
+        for (index, (id, label, value, max_length, digits_only)) in fields.into_iter().enumerate() {
+            let (column, line) = (index % per_line, index / per_line);
+            let options = TextFieldOptions {
+                label_background: background,
+                max_length,
+                filter: if digits_only { Some(&only_digits) } else { None },
+                ..TextFieldOptions::label(label)
+            };
+            let field_x = x + column as f32 * (field_width + gap);
+            let field_y = y + line as f32 * (48.0 + gap);
+            frame.text_field(id, field_x, field_y, field_width, value, &options);
+            used = field_y + 48.0 - y;
+        }
+        used
     }
 
     fn draw_server(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let palette = frame.palette();
-        if self.form.is_none() {
+        let Some(mut form) = self.form.take() else {
             frame.spinner(x + width / 2.0, y + 40.0, 14.0, None);
             return;
-        }
-        let column_width = 640.0f32.min(width);
-        let column_x = x + (width - column_width) / 2.0;
-        let background = Some(palette.surface);
-        let offset = frame.begin_scroll("as:scroll", x, y, width, height);
-        let mut row_y = y - offset;
-        let save = {
-            let Some(form) = &mut self.form else { return };
-            let field = |label: &'static str, max_length: Option<usize>, digits: bool| TextFieldOptions {
-                label_background: background,
-                max_length,
-                filter: if digits { Some(&only_digits) } else { None },
-                ..TextFieldOptions::label(label)
-            };
-            row_y += Self::section_label(frame, "GENERAL", column_x, row_y);
-            frame.text_field(
-                "as:name",
-                column_x,
+        };
+        // The title and Save stay above the cards, so saving never needs a scroll to the bottom.
+        frame.text("Server settings", x, y + 4.0, TextOptions::new().size(20.0));
+        let save_options = ButtonOptions::default().icon("save").id("as:save");
+        let save_width = frame.button_width("Save Settings", &save_options);
+        let save =
+            frame.button("Save Settings", x + width - save_width, y, Some(save_width), Some(40.0), &save_options);
+        let cards_y = y + 56.0;
+        let offset = frame.begin_scroll("as:scroll", x, cards_y, width, y + height - cards_y);
+        let mut layout = FormLayout::new(x, cards_y - offset, width, 520.0, 2, 16.0);
+        let help_options = TextOptions::new().size(12.0).color(palette.on_surface_variant);
+
+        place_form_card(frame, &mut layout, "as:card:general", "General", |frame, x, y, width| {
+            let mut row_y = y;
+            row_y += Self::field_grid(
+                frame,
+                x,
                 row_y,
-                column_width,
-                &mut form.server_name,
-                &field("Server name", Some(60), false),
-            );
-            row_y += 48.0 + 12.0;
-            frame.text_field(
-                "as:motd",
-                column_x,
+                width,
+                vec![("as:name", "Server name", &mut form.server_name, Some(60), false)],
+            ) + 12.0;
+            row_y += Self::field_grid(
+                frame,
+                x,
                 row_y,
-                column_width,
-                &mut form.motd,
-                &field("Message of the day", Some(200), false),
-            );
-            row_y += 48.0 + 12.0;
+                width,
+                vec![("as:motd", "Message of the day", &mut form.motd, Some(200), false)],
+            ) + 12.0;
             form.registration_open = frame.switch_row(
                 "as:reg",
                 "Allow new accounts",
-                column_x,
+                x,
                 row_y,
-                column_width,
+                width,
                 form.registration_open,
                 &ToggleOptions::default(),
             );
-            row_y += 48.0;
-            row_y += Self::section_label(frame, "CARDS", column_x, row_y);
+            row_y + 48.0 - y
+        });
+
+        place_form_card(frame, &mut layout, "as:card:cards", "Cards", |frame, x, y, width| {
+            let mut row_y = y;
             let modes =
                 [Choice::new("free".to_string(), "Free Play"), Choice::new("collection".to_string(), "Collection")];
-            form.mode =
-                frame.segmented("as:mode", column_x, row_y, column_width, &modes, form.mode.clone(), None, false);
+            form.mode = frame.segmented("as:mode", x, row_y, width, &modes, form.mode.clone(), None, false);
             row_y += 40.0 + 8.0;
             let mode_help = if form.mode == "collection" {
                 "Players build decks only from cards they own, and open packs with tokens. Games started now don't allow \
@@ -814,50 +872,22 @@ impl AdminScreen {
             } else {
                 "Players can use every card in every game. Collections are kept, in case you switch back."
             };
-            let help_options = TextOptions::new().width(column_width).size(12.0).color(palette.on_surface_variant);
-            frame.text(mode_help, column_x, row_y, help_options);
-            row_y += frame.text_height(mode_help, column_width, 12.0, Weight::Regular) + 16.0;
-            let quarter = (column_width - 36.0) / 4.0;
-            let quarter_x = |index: f32| column_x + index * (quarter + 12.0);
-            frame.text_field(
-                "as:start",
-                quarter_x(0.0),
+            let help = help_options.width(width);
+            frame.text(mode_help, x, row_y, help);
+            row_y += frame.text_height(mode_help, width, 12.0, Weight::Regular) + 16.0;
+            row_y += Self::field_grid(
+                frame,
+                x,
                 row_y,
-                quarter,
-                &mut form.starting_tokens,
-                &field("Starting tokens", None, true),
-            );
-            frame.text_field(
-                "as:cost",
-                quarter_x(1.0),
-                row_y,
-                quarter,
-                &mut form.pack_cost,
-                &field("Tokens per pack", None, true),
-            );
-            frame.text_field(
-                "as:starter",
-                quarter_x(2.0),
-                row_y,
-                quarter,
-                &mut form.starter_deck_cost,
-                &field("Tokens per starter", None, true),
-            );
-            frame.text_field(
-                "as:allow",
-                quarter_x(3.0),
-                row_y,
-                quarter,
-                &mut form.allowance_amount,
-                &field("Allowance", None, true),
-            );
-            row_y += 48.0 + 12.0;
-            frame.text(
-                "Allowance is given",
-                column_x,
-                row_y + 10.0,
-                TextOptions::new().color(palette.on_surface_variant),
-            );
+                width,
+                vec![
+                    ("as:start", "Starting tokens", &mut form.starting_tokens, None, true),
+                    ("as:cost", "Tokens per pack", &mut form.pack_cost, None, true),
+                    ("as:starter", "Tokens per starter", &mut form.starter_deck_cost, None, true),
+                    ("as:allow", "Allowance", &mut form.allowance_amount, None, true),
+                ],
+            ) + 12.0;
+            frame.text("Allowance is given", x, row_y + 10.0, TextOptions::new().color(palette.on_surface_variant));
             let label_width = frame.text_width("Allowance is given", 14.0, Weight::Regular) + 16.0;
             let periods = [
                 Choice::new("none".to_string(), "Never"),
@@ -866,9 +896,9 @@ impl AdminScreen {
             ];
             form.allowance_period = frame.segmented(
                 "as:period",
-                column_x + label_width,
+                x + label_width,
                 row_y,
-                column_width - label_width,
+                width - label_width,
                 &periods,
                 form.allowance_period.clone(),
                 None,
@@ -878,56 +908,38 @@ impl AdminScreen {
             let allowance_help = "New accounts get the starting tokens. A starter deck (a built-in deck marked isStarter) \
                                   gives the player its cards and a copy of the deck. The allowance is added once per day \
                                   or week, the next time a player signs in (or while they're online).";
-            frame.text(allowance_help, column_x, row_y, help_options);
-            row_y += frame.text_height(allowance_help, column_width, 12.0, Weight::Regular) + 20.0;
-            row_y += Self::section_label(frame, "LIMITS", column_x, row_y);
-            frame.text_field(
-                "as:idle",
-                quarter_x(0.0),
+            frame.text(allowance_help, x, row_y, help);
+            row_y + frame.text_height(allowance_help, width, 12.0, Weight::Regular) - y
+        });
+
+        place_form_card(frame, &mut layout, "as:card:limits", "Limits", |frame, x, y, width| {
+            let mut row_y = y;
+            row_y += Self::field_grid(
+                frame,
+                x,
                 row_y,
-                quarter,
-                &mut form.room_idle_timeout_minutes,
-                &field("Idle game timeout (min)", None, true),
-            );
-            frame.text_field(
-                "as:rooms",
-                quarter_x(1.0),
-                row_y,
-                quarter,
-                &mut form.max_rooms,
-                &field("Max games (0 = no limit)", None, true),
-            );
-            frame.text_field(
-                "as:chat",
-                quarter_x(2.0),
-                row_y,
-                quarter,
-                &mut form.chat_history,
-                &field("Chat history", None, true),
-            );
-            frame.text_field(
-                "as:upload",
-                quarter_x(3.0),
-                row_y,
-                quarter,
-                &mut form.max_upload_megabytes,
-                &field("Max upload (MB)", None, true),
-            );
-            row_y += 48.0 + 8.0;
+                width,
+                vec![
+                    ("as:idle", "Idle game timeout (min)", &mut form.room_idle_timeout_minutes, None, true),
+                    ("as:rooms", "Max games (0 = no limit)", &mut form.max_rooms, None, true),
+                    ("as:chat", "Chat history", &mut form.chat_history, None, true),
+                    ("as:upload", "Max upload (MB)", &mut form.max_upload_megabytes, None, true),
+                ],
+            ) + 8.0;
             let idle_help = "A game closes after nobody has been at the table for the idle timeout (0 = never).";
-            frame.text(idle_help, column_x, row_y, help_options);
-            row_y += 36.0;
-            let options = ButtonOptions::default().icon("save").id("as:save");
-            let clicked = frame.button("Save Settings", column_x, row_y, None, Some(44.0), &options);
-            row_y += 44.0 + 24.0;
-            clicked
-        };
+            frame.text(idle_help, x, row_y, help_options.width(width));
+            row_y + frame.text_height(idle_help, width, 12.0, Weight::Regular) - y
+        });
+
+        let this = &mut *self;
+        place_form_card(frame, &mut layout, "as:card:shutdown", "Shutdown", |frame, x, y, width| {
+            this.draw_shutdown(frame, x, y, width) - 24.0
+        });
+        frame.end_scroll("as:scroll", layout.bottom() + offset - cards_y, &ScrollbarStyle::default());
+        self.form = Some(form);
         if save {
             self.save_settings();
         }
-        row_y += Self::section_label(frame, "SHUTDOWN", column_x, row_y);
-        row_y += self.draw_shutdown(frame, column_x, row_y, column_width);
-        frame.end_scroll("as:scroll", row_y + offset - y, &ScrollbarStyle::default());
     }
 
     /// The Shut Down button, or the countdown once a shutdown is running. Returns the height used.
@@ -1026,10 +1038,10 @@ impl AdminScreen {
             let server = self.server.borrow();
             (server.games.clone(), server.rooms.clone())
         };
-        let column_width = 720.0f32.min(width);
-        let column_x = x + (width - column_width) / 2.0;
+        let column_width = 900.0f32.min(width);
+        let column_x = x;
         let offset = frame.begin_scroll("ag:scroll", x, y, width, height);
-        let mut row_y = y - offset;
+        let mut row_y = y - offset + 8.0;
         frame.text("Games on this server", column_x, row_y, TextOptions::new().size(18.0));
         let rescan_label = "Rescan Games Folder";
         let rescan_width = frame.button_width(rescan_label, &ButtonOptions::default().icon("refresh"));
@@ -1365,10 +1377,11 @@ impl AdminScreen {
             self.files_path.clear();
             self.refresh_files();
         }
-        let column_width = 720.0f32.min(width);
-        let column_x = x + (width - column_width) / 2.0;
+        let column_width = 900.0f32.min(width);
+        let column_x = x;
         let offset = frame.begin_scroll("af:scroll", x, y, width, height);
-        let mut row_y = y - offset;
+        // A little room above the Game dropdown, whose label sits half above its border.
+        let mut row_y = y - offset + 8.0;
         let choices: Vec<Choice<String>> =
             games.iter().map(|game| Choice::new(game.id.clone(), game.name.clone())).collect();
         let current = self.files_game_id.clone().unwrap_or_default();
@@ -1585,9 +1598,12 @@ impl Screen for AdminScreen {
         self.finish_requests(frame);
         self.advance_install(frame);
         let padding = 24.0;
-        self.tab = frame.tab_bar("admin:tabs", x, y, width, &TABS, self.tab);
-        let body_y = y + TAB_BAR_HEIGHT + padding;
-        let (body_x, body_width, body_height) = (x + padding, width - 2.0 * padding, y + height - body_y - padding);
+        // A narrow window starts with the rail folded to icons; the button at its foot changes it.
+        let collapsed = self.rail_collapsed || width < 900.0;
+        let rail = rail_width(collapsed);
+        self.draw_rail(frame, x, y, height, collapsed);
+        let (body_x, body_y) = (x + rail + padding, y + padding);
+        let (body_width, body_height) = (width - rail - 2.0 * padding, height - 2.0 * padding);
         match self.tab {
             0 => self.draw_users(frame, body_x, body_y, body_width, body_height),
             1 => self.draw_server(frame, body_x, body_y, body_width, body_height),

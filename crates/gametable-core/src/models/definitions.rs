@@ -12,32 +12,6 @@ use crate::color::ArgbColor;
 use crate::json::{JsonObject, JsonValue};
 use crate::util::trim_lua_whitespace;
 
-impl Default for CardOrientation {
-    fn default() -> Self {
-        CardOrientation::Portrait
-    }
-}
-impl Default for SharedZoneSide {
-    fn default() -> Self {
-        SharedZoneSide::Left
-    }
-}
-impl Default for ZoneKind {
-    fn default() -> Self {
-        ZoneKind::Card
-    }
-}
-impl Default for ZoneWidgetKind {
-    fn default() -> Self {
-        ZoneWidgetKind::Counter
-    }
-}
-impl Default for BoardKind {
-    fn default() -> Self {
-        BoardKind::Player
-    }
-}
-
 // ---------------------------------------------------------------------------
 // CardDefinition
 // ---------------------------------------------------------------------------

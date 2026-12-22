@@ -1632,3 +1632,68 @@ progress tray, remembered UI state, autosave recovery, and so on).
   Ctrl+A, key autocomplete, typed extra values), missing-image check, glyph renames, used-by notes. The Card Placement
   canvas now reuses a copy of the game for half a second instead of cloning it every frame, and the header's unsaved
   comparison runs four times a second.
+
+### UI rework outside the GDE (branch `ui_rework`, started 2026-12-22)
+Order agreed with the user: table controls help, Game Menu, Home, Deck Builder (list, undo, sort, text import/export with a
+fix-unmatched-cards step), lobby and server screens, docked table panel, practice-only undo.
+- [x] Table Quick Help (`table/quick_help.rs`): `?` (Shift + /) or F10 opens a one-page cheat sheet with an "All Controls..."
+      button; a dismissible hint strip at the top of the table shows until "Got it" is clicked once
+      (settings key `table_hint_dismissed`). Dev hook: `GAMETABLE_TABLE_SETUP=help`.
+- [x] Game Menu grouped into Game / Table / Kick a Player sections (`GameMenuRow` in `table/panels.rs`, heights summed from the
+      rows instead of by hand), Leave Game last in red, "Controls and Help" opens Quick Help.
+- [x] Home (small, low-risk step): each of Host / Join / Practice has a one-line description under it and the button of the open
+      panel is filled. The larger simplification (inline recent servers, one primary row) is left for later.
+- [x] Deck Builder deck list: 300 px panel, thumbnail rows with explicit - / + buttons (clicking a row no longer removes a copy;
+      right-click menu kept), and a live status line under the deck picker ("Add cards to: Draw Pile" in red until a required
+      deck has cards). The pool already had Sort.
+- [x] Deck Builder undo/redo (`edit_deck` keeps the deck before each change that altered it; Ctrl+Z / Ctrl+Y, toolbar arrows,
+      cleared by New / Open), Copy Deck List and Paste Deck List (`screens/deck_paste.rs`: parsing "3 Title" / "3x Title" /
+      "Title x3" and "# Deck name" lines, normalised exact matching, similar-title suggestions by edit distance + word overlap, no
+      new crate). Unmatched lines open a "Which card is ...?" picker (suggestions first, filter over every card, top entry skips
+      the rest, Cancel skips one); paste replaces the decks it names and can be undone. Collection limits still hold.
+- [x] Server lobby: filter chips (All / Waiting / In progress / My games) and a room search above the room list
+      (`screens/server/room_filter.rs`, tested), a "No games match" empty state, and a hover Trade button on a user's row in
+      collection mode (the right-click menu stays). Checked against a local `gametable-server` with seeded rooms:
+      `GAMETABLE_INTEROP_SESSION=<name> GAMETABLE_INTEROP_HOLD=<seconds> cargo run -p gametable --example server_interop -- 127.0.0.1:<port> <game>`
+      creates a signed-in user with a waiting room and keeps it open; put the printed token in a temp identity's
+      `settings.json` under `server_sessions["127.0.0.1:<port>"]` (`token`, `email`, `remember: true`) and open
+      `GAMETABLE_SCREEN=join GAMETABLE_JOIN=127.0.0.1:<port>` with `--identity <name>`. The full example still passes.
+- [x] Admin (`screens/server/admin.rs`): the equal-width tab bar became the shared left rail (Users with a count, Server, Games,
+      Files; folds to icons under 900 px or with the Collapse button); the Server tab is form cards (General, Cards, Limits,
+      Shutdown) in two columns with Save Settings in a header that stays put; Games and Files are left-aligned under the rail.
+      Every request and field is unchanged. Dev hooks: `GAMETABLE_ADMIN_TAB=<0-3>`, `GAMETABLE_LOBBY_OPEN=admin`.
+- [x] Practice-only undo: Ctrl+Z at the table or Game Menu -> "Undo Last Action". `PracticeBackend::perform` keeps the table as it
+      was before each action that changed it (`Session::record_undo_step`, up to 100; drag previews and pings are skipped) and
+      `Session::undo_last_step` restores it with a higher revision. Hosted and joined games have no undo (no protocol change, saved
+      games untouched). Tests: `tests/table_undo.rs`.
+- [x] Docked side panel (`table/dock.rs`): Chat, Log and Library are tabs of one 400 px panel on the right edge (`dock_open`,
+      `dock_tab`, `dock_animation` replace the separate chat/log/library flags). The table squeezes to its left, so cards drag from
+      the Library tab straight onto the table (`tests/table_dock.rs`). A handle in the middle of the panel's edge hides and shows it
+      (it rides the edge, so hidden it sits on the screen's edge); C / L / the right-click "Card Library" open their tabs; a dot
+      on the Chat tab and the handle marks unread chat. The Library is no longer a modal window. Dev hooks `chat`, `log`, `library`.
+- [x] Shop / Collection / Trade checked against a collection-mode local server (dev hooks `GAMETABLE_LOBBY_OPEN=shop|collection`,
+      `GAMETABLE_LOBBY_GAME`, and `GAMETABLE_INTEROP_COLLECTION=1` on the seed). Collection already matched the other screens; the
+      Shop's full-width tab bar became a Packs / Decks switch on its heading row. Trade's tab bar sits inside its page, so it stays.
+      Not started: nothing left from the ui_rework list.
+
+- 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.
+- [x] Smaller follow-ups on `ui_rework`:
+  - Home Join panel: the recent servers are a list of rows under "RECENT SERVERS" (click to connect, x to forget) in place of the
+    "last played" banner and the dropdown arrow (the arrow stays on the Join screen).
+  - Lobby rooms show the game's logo (`gamelogo.*` from the local copy of the game; a generic icon when the game hasn't been
+    downloaded, since the server sends no images).
+  - Sets page: "Add Images..." on a set picks a folder and imports it into that set with the same shrink / WebP choices as Add
+    Set; images whose file already has a card in the set are skipped and the toast says how many. Dev hook `addimages`.
+  - Scenarios > Card Placement: a 300 px inspector beside the canvas (windows 900 px and wider) lists every placed card, token
+    and zone (click to select) and edits the picked one's X / Y (percent), rotation (degrees, 45 steps), Face up (cards) or Scale
+    (zones) as typed numbers (`placement_inspector.rs`, tested).
+  - Scenarios > Card Placement: pressing a placed item only selects it; it starts moving after 10 px of mouse travel and keeps its grip
+    offset (`DragGate` in `scenario_tab.rs`), so it no longer jumps to the cursor. Tests: click, small wobble, off-centre drag.
+  - Ctrl+drag clones a placed card or token only once the 10 px drag starts (`pending_clone`); a Ctrl+click clones nothing.
+- [x] Clippy cleanup (2026-12-22): all 46 warnings fixed, so `cargo clippy -p gametable -p gametable-core -p gametable-server
+  --all-targets` is clean. Notable changes: the model enums get `Default` through `json_string_enum!` (`#[derive(Default)]` plus
+  `#[default]` on a variant); `HomePanel::Hosting`, `PickupItem::CardToken` and `LayerEntry::CardToken` are boxed;
+  `place_bag_token_on_table` takes a `BagTokenPlacement` struct; the card grid, card preview and Home narrow layout take a `Rect`;
+  pixel loops use `as_chunks`; `ColorPicker::color_field` keeps an explicit `#[allow(clippy::too_many_arguments)]` because it
+  mirrors the original's `colorpicker.field` signature (as its sibling does).
+

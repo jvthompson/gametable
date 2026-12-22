@@ -40,7 +40,7 @@ use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, orientation_t
 use crate::ui::card_filter_bar::extra_field_names;
 use crate::ui::card_filter_bar::{CardFilterState, LeadingButton};
 use crate::ui::components::{CHIP_HEIGHT, ChipOptions, Flow, TAB_BAR_HEIGHT};
-use crate::ui::context::RegionOptions;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
 use crate::ui::overlays::{ContextMenu, MenuItem, MenuResponse};
@@ -716,11 +716,9 @@ impl CardViewTab {
         backs: &[CardBackDefinition],
         visible: &[(usize, u64)],
         selected: &[usize],
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        area: Rect,
     ) {
+        let Rect { x, y, width, height } = area;
         if selected.len() > 1 {
             CardViewTab::draw_multi_preview(frame, model, backs, selected, x, y, width, height);
             return;
@@ -1773,10 +1771,7 @@ impl CardViewTab {
             &display_backs,
             &visible,
             &selected,
-            preview_x,
-            row_y,
-            preview_width,
-            body_height,
+            Rect::new(preview_x, row_y, preview_width, body_height),
         );
         frame.ui.pop_clip();
         let second_divider_x = preview_x + preview_width;

@@ -498,10 +498,9 @@ impl GameLibrary {
         let Some(definition_path) = entries
             .iter()
             .filter(|path| path.is_file())
-            .filter(|path| {
+            .rfind(|path| {
                 path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("gamedef.json"))
             })
-            .last()
             .cloned()
         else {
             return Ok(None);

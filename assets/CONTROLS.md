@@ -62,11 +62,17 @@ Hotkeys act on the card (or token, for Q / E; a card token also responds to Z) u
 | F1 | Show/hide the ownership border on every card | This session only |
 | F2 | Toggle zone/hand backgrounds between player-color tint and black | This session only |
 | F12 | Show/hide the game boards marked "Can be toggled" on the Game Boards tab (boards placed without it always stay). With no boards placed on the table, shows/hides your player board; pick which one from the table's right-click menu (Player Board). You toggle your own player boards; the host also toggles shared boards | Persists across sessions |
-| L | Open/close the Game Log (with a Save Log button) | |
-| C | Open/close the chat panel (server games, and practice games for /flip and /roll -- see Chat commands below; not in LAN host/join games) | |
+| ? (Shift + /) or F10 | Quick Help: a one-page cheat sheet of the keys above, with a button to this full list. A hint strip at the top of the table points to it until you click Got it | |
+| L | Show/hide the side panel on its Log tab (with a Save Log button) | |
+| C | Show/hide the side panel on its Chat tab (server games, and practice games for /flip and /roll -- see Chat commands below; not in LAN host/join games) | |
 | Ctrl + R | Open/close the Documents viewer (if the game has any PDF/Markdown file in its _documents folder), with a document picker and a collapsible table-of-contents sidebar. Also works in the Deck Editor and the Game Definition Editor. | |
+| Ctrl + Z | Undo the last action (practice games only; also Game Menu > Undo Last Action) | Your table |
 | Esc | Clear the selection; with nothing selected, open/close the Game Menu (save game, settings, controls, kick a player, leave/end game) | |
 | Ctrl (while dropping a token) | Duplicate the token instead of moving it | Token widgets |
+
+### The side panel
+
+Chat, the Game Log and the Card Library are three tabs of one panel on the right edge of the table. The table makes room for it instead of being covered, so you can drag a card from the Library tab straight onto the table. The small tab in the middle of the panel's edge hides it; with the panel hidden the same tab sits against the screen's edge, and clicking it brings the panel back on the tab it had. C and L open the Chat and Log tabs, and **Card Library** in the empty-table right-click menu opens the Library tab. A dot on the Chat tab (or on the edge tab while the panel is hidden) means there are chat messages you haven't read.
 
 ### Chat commands
 
@@ -116,8 +122,12 @@ Right-click a card in your hand and pick **Reveal to... > Everyone**, or one pla
 |--------|--------|
 | Left-click a card in the pool | Add one copy to the deck |
 | Right-click a card in the pool | Remove one copy |
-| Click a card in the deck list | Remove one copy |
+| - and + beside a card in the deck list | Remove or add one copy |
+| Right-click a card in the deck list | Move it to another deck, or remove every copy |
 | Hover | Preview the card |
+| Ctrl + Z, Ctrl + Y (or Ctrl + Shift + Z) | Undo / redo a change to the deck (also the toolbar arrows) |
+| Copy Deck List (toolbar) | Puts the deck on the clipboard as text: one "3 Card Title" line per card, with a "# Deck name" line before each deck when the game builds several |
+| Paste Deck List (toolbar) | Replaces the deck with the clipboard's list ("3 Title", "3x Title" or "Title x3"). A line that matches no card asks which card was meant: the closest titles come first and the filter searches every card; Cancel skips that line and the top entry skips them all. Ctrl + Z undoes the paste |
 | Ctrl + R | Open/close the Documents viewer |
 
 ## Game Definition Editor
@@ -128,4 +138,6 @@ Right-click a card in your hand and pick **Reveal to... > Everyone**, or one pla
 | Mouse wheel over a table canvas | Zoom in/out around the cursor (Game Boards' Table Preview and Scenarios' Card Placement); the zoom buttons and percentage sit above the canvas, and clicking the percentage fits the whole table again |
 | Drag empty felt, or middle-button drag | Pan a zoomed table canvas |
 | Players (Scenarios > Card Placement) | Lays the game boards out for that many seats, exactly where the table puts them for player 1, under the placed cards |
+| Click or drag a placed card, token or zone on the Card Placement canvas | A click only selects it. It starts to move once the mouse has moved 10 pixels, and keeps the point you grabbed it by instead of jumping to the cursor. Hold Ctrl while dragging a card or token to clone it: the clone appears when the 10 pixels are passed, and a Ctrl+click makes none |
+| Placement inspector (right of the Card Placement canvas) | Lists every card, token and zone the scenario places; click one to select it, then type its exact X and Y (percent of the table), Rotation (degrees), Face up or Scale |
 | Right-click the Card Placement canvas > Add Zone | Sets one of the scenario's zones on the table where you clicked. Drag it anywhere on the table; select it and press Delete (or the Delete button) to take it off the table again. Once the scenario is loaded the zone sits at that spot for everyone and can't be moved during the game |

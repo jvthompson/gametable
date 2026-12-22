@@ -34,10 +34,9 @@ use crate::screens::info_dialogs::{
 use crate::screens::load_saved_game::{LoadSavedGame, OnLoaded};
 use crate::screens::multiplayer::{HostSetup, HostSetupResponse, Join};
 use crate::screens::practice_game::{PracticeGame, build_practice_players};
-use crate::screens::recent_servers::recent_servers_dropdown;
 use crate::screens::settings_dialog::SettingsDialog;
 use crate::ui::components::{AvatarSource, BannerKind};
-use crate::ui::context::RegionOptions;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::text_field::TextFieldOptions;
@@ -50,12 +49,17 @@ use gametable_core::util::trim_lua_whitespace;
 const WIDE_BREAKPOINT: f32 = 760.0;
 /// The logo's width when the window is too short for more (the original's fixed size).
 const LOGO_MINIMUM_WIDTH: f32 = 220.0;
-const RECONNECT_BANNER_HEIGHT: f32 = 76.0;
+/// One recently joined server in the Join panel's list.
+const RECENT_ROW_HEIGHT: f32 = 44.0;
+/// The most recent servers listed (the profile keeps five).
+const RECENT_LISTED: usize = 5;
 
 /// The left column's Host Game / Join Game / Practice Offline buttons.
 const ACTION_BUTTON_HEIGHT: f32 = 48.0;
 const ACTION_BUTTON_GAP: f32 = 16.0;
-const ACTION_COLUMN_HEIGHT: f32 = 3.0 * ACTION_BUTTON_HEIGHT + 2.0 * ACTION_BUTTON_GAP;
+/// The line under each action button saying what it is for.
+const ACTION_NOTE_HEIGHT: f32 = 20.0;
+const ACTION_COLUMN_HEIGHT: f32 = 3.0 * (ACTION_BUTTON_HEIGHT + ACTION_NOTE_HEIGHT) + 2.0 * ACTION_BUTTON_GAP;
 
 /// The right-hand card: padding, then the title row (icon, title, Back), then the panel.
 const CARD_PADDING: f32 = 24.0;
@@ -74,10 +78,14 @@ const ACTIVE_GAME_BODY_HEIGHT: f32 = ACTIVE_GAME_TILE_HEIGHT + 20.0 + 48.0 + 12.
 const CORNER_AVATAR_SIZE: f32 = 56.0;
 const CORNER_BLOCK_WIDTH: f32 = 128.0;
 
-/// `Home.joinFieldsHeight(hasRecent)`: the reconnect banner and its divider line when there's a
-/// recent server, then the address and port fields and the Connect button.
-fn join_fields_height(has_recent: bool) -> f32 {
-    (if has_recent { RECONNECT_BANNER_HEIGHT + 16.0 + 16.0 + 16.0 } else { 0.0 }) + 60.0 + 72.0 + 48.0
+/// The Join panel's height: the list of recent servers (with its heading and the "or join another"
+/// line) when there are any, then the address and port fields and the Connect button.
+fn join_fields_height(recent_count: usize) -> f32 {
+    let recent_height = match recent_count.min(RECENT_LISTED) {
+        0 => 0.0,
+        count => 22.0 + count as f32 * RECENT_ROW_HEIGHT + 16.0 + 16.0 + 16.0,
+    };
+    recent_height + 60.0 + 72.0 + 48.0
 }
 
 fn is_digits(text: &str) -> bool {
@@ -98,7 +106,7 @@ enum HomePanel {
     Join,
     HostPlayerCount,
     /// Waiting for players, then Start Game.
-    Hosting(HostSetup),
+    Hosting(Box<HostSetup>),
     PracticePlayerCount,
 }
 
@@ -179,7 +187,6 @@ pub struct Home {
     action_after_game_pick: Option<HomeAction>,
     join_host: String,
     join_port: String,
-    recent_open: bool,
     dialog: Option<HomeDialog>,
     /// A newer release found by the launch check (`updater.state`).
     update_available: Option<AvailableRelease>,
@@ -202,7 +209,6 @@ impl Home {
             action_after_game_pick: None,
             join_host: String::new(),
             join_port: DEFAULT_GAME_PORT.to_string(),
-            recent_open: false,
             dialog: None,
             update_available: None,
             development_open: std::env::var("GAMETABLE_HOME_OPEN").ok(),
@@ -240,15 +246,12 @@ impl Home {
             Some("support") => self.dialog = Some(HomeDialog::Support),
             Some("controls") => self.dialog = Some(HomeDialog::Controls),
             Some("editplayer") => self.dialog = Some(HomeDialog::EditPlayer(EditPlayerSettings::new(frame))),
-            Some("recent") => {
-                self.switch_panel(HomePanel::Join);
-                self.recent_open = true;
-            }
+            Some("recent") => self.switch_panel(HomePanel::Join),
             Some("join") => self.switch_panel(HomePanel::Join),
             Some("host") => self.switch_panel(HomePanel::HostPlayerCount),
             Some(host) if host.starts_with("host:") => {
                 let player_count = host[5..].parse().unwrap_or(2);
-                self.switch_panel(HomePanel::Hosting(HostSetup::new(frame, player_count)));
+                self.switch_panel(HomePanel::Hosting(Box::new(HostSetup::new(frame, player_count))));
             }
             Some("practice") => self.switch_panel(HomePanel::PracticePlayerCount),
             Some("choosegame") => Self::push_active_game_select(frame),
@@ -330,7 +333,6 @@ impl Home {
             host.stop();
         }
         self.panel = panel;
-        self.recent_open = false;
     }
 
     /// A left-column button (or the continuation after choosing a game).
@@ -375,17 +377,24 @@ impl Home {
     /// The left column: Host Game, Join Game, Practice Offline.
     fn draw_action_buttons(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32) {
         let actions = [
-            (HomeAction::Host, "Host Game", "home:host"),
-            (HomeAction::Join, "Join Game", "home:join"),
-            (HomeAction::Practice, "Practice Offline", "home:practice"),
+            (HomeAction::Host, "Host Game", "home:host", "Let friends join you over the network"),
+            (HomeAction::Join, "Join Game", "home:join", "Connect to a game someone is hosting"),
+            (HomeAction::Practice, "Practice Offline", "home:practice", "Play on this computer, no network needed"),
         ];
+        let palette = frame.palette();
         let mut button_y = y;
-        for (action, label, id) in actions {
-            let options = ButtonOptions::variant(ButtonVariant::Outlined).id(id);
+        for (action, label, id, note) in actions {
+            // The button for the panel that is open shows as chosen.
+            let is_open = self.panel.action() == Some(action);
+            let variant = if is_open { ButtonVariant::Filled } else { ButtonVariant::Outlined };
+            let options = ButtonOptions::variant(variant).id(id);
             if frame.button(label, x, button_y, Some(width), Some(ACTION_BUTTON_HEIGHT), &options) {
                 self.open_action(frame, action);
             }
-            button_y += ACTION_BUTTON_HEIGHT + ACTION_BUTTON_GAP;
+            let note_options =
+                TextOptions::new().size(12.0).width(width).centered().ellipsis().color(palette.on_surface_variant);
+            frame.text(note, x, button_y + ACTION_BUTTON_HEIGHT + 4.0, note_options);
+            button_y += ACTION_BUTTON_HEIGHT + ACTION_NOTE_HEIGHT + ACTION_BUTTON_GAP;
         }
     }
 
@@ -459,7 +468,7 @@ impl Home {
             HomePanel::ActiveGame => self.draw_active_game(frame, x, y, width),
             HomePanel::Join => {
                 self.draw_join_fields(frame, x, y, width, recent);
-                join_fields_height(!recent.is_empty())
+                join_fields_height(recent.len())
             }
             HomePanel::HostPlayerCount => self.draw_player_count(frame, x, y, width, HomeAction::Host),
             HomePanel::PracticePlayerCount => self.draw_player_count(frame, x, y, width, HomeAction::Practice),
@@ -570,7 +579,7 @@ impl Home {
     fn choose_player_count(&mut self, frame: &mut Frame, action: HomeAction, count: usize) {
         let Some(game) = self.active_game_or_choose(frame, action) else { return };
         match action {
-            HomeAction::Host => self.switch_panel(HomePanel::Hosting(HostSetup::new(frame, count))),
+            HomeAction::Host => self.switch_panel(HomePanel::Hosting(Box::new(HostSetup::new(frame, count)))),
             _ => {
                 // Built-deck zones start empty: each seat loads a deck at the table.
                 let players = build_practice_players(frame.profile, count);
@@ -608,54 +617,69 @@ impl Home {
         height
     }
 
-    /// The arrow at the right end of the address field opening the recently joined servers;
-    /// picking one fills in both fields.
-    fn draw_recent_servers_popup(&mut self, frame: &mut Frame, recent: &[RecentServer], x: f32, y: f32, width: f32) {
-        let picked = recent_servers_dropdown(frame, "home:join:recent", recent, x, y, width, &mut self.recent_open);
-        if let Some(server) = picked {
-            self.join_host = server.host;
-            self.join_port = server.port.to_string();
+    /// The recently joined servers as rows: click one to connect to it, or its x to forget it.
+    /// Returns the height used.
+    fn draw_recent_servers(&mut self, frame: &mut Frame, recent: &[RecentServer], x: f32, y: f32, width: f32) -> f32 {
+        let palette = frame.palette();
+        let heading_options = TextOptions::new().size(10.5).bold().color(palette.on_surface_variant);
+        frame.text("RECENT SERVERS", x, y, heading_options);
+        let mut row_y = y + 22.0;
+        for (index, server) in recent.iter().take(RECENT_LISTED).enumerate() {
+            let number = index + 1;
+            let region = frame.ui.region(
+                &format!("home:recent:{number}"),
+                x,
+                row_y,
+                width - 40.0,
+                RECENT_ROW_HEIGHT,
+                RegionOptions::hand(),
+            );
+            frame.fill_rect(x, row_y + 2.0, width, RECENT_ROW_HEIGHT - 4.0, 10.0, palette.primary_container);
+            if region.hovered {
+                let tint = with_alpha(palette.on_primary_container, 0.08);
+                frame.fill_rect(x, row_y + 2.0, width, RECENT_ROW_HEIGHT - 4.0, 10.0, tint);
+            }
+            frame.icon(
+                "history",
+                x + 12.0,
+                row_y + (RECENT_ROW_HEIGHT - 20.0) / 2.0,
+                20.0,
+                palette.on_primary_container,
+            );
+            let label = format!("{} : {}", server.host, server.port);
+            let label_options = TextOptions::new()
+                .width(width - 12.0 - 20.0 - 12.0 - 44.0)
+                .middle_of(RECENT_ROW_HEIGHT)
+                .ellipsis()
+                .color(palette.on_primary_container);
+            frame.text(&label, x + 44.0, row_y, label_options);
+            let remove_id = format!("home:recent:rm:{number}");
+            let remove_options = IconButtonOptions::tooltip("Forget this server").id(&remove_id);
+            if frame.icon_button("close", x + width - 40.0, row_y + 2.0, &remove_options) {
+                profile::remove_recent_server(frame.settings, &server.host, server.port);
+            } else if region.clicked {
+                let (host, port) = (server.host.clone(), server.port.to_string());
+                Self::connect(frame, &host, &port);
+            }
+            row_y += RECENT_ROW_HEIGHT;
         }
+        row_y += 16.0;
+        let divider_options =
+            TextOptions::new().size(10.5).bold().width(width).centered().color(palette.on_surface_variant);
+        frame.text("OR JOIN ANOTHER SERVER", x, row_y, divider_options);
+        row_y + 16.0 + 16.0 - y
     }
 
     fn draw_join_fields(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, recent: &[RecentServer]) {
-        let palette = frame.palette();
         let mut row_y = y;
-        if let Some(last) = recent.first() {
-            let banner_height = RECONNECT_BANNER_HEIGHT;
-            let region = frame.ui.region("home:reconnect", x, row_y, width, banner_height, RegionOptions::hand());
-            let foreground = palette.on_primary_container;
-            frame.fill_rect(x, row_y, width, banner_height, 14.0, palette.primary_container);
-            if region.hovered {
-                frame.fill_rect(x, row_y, width, banner_height, 14.0, with_alpha(foreground, 0.08));
-            }
-            frame.icon("history", x + 14.0, row_y + 8.0, 20.0, foreground);
-            let small_bold = TextOptions::new().size(10.5).bold().color(with_alpha(foreground, 0.7));
-            frame.text("LAST PLAYED", x + 46.0, row_y + 10.0, small_bold);
-            let address = format!("{} : {}", last.host, last.port);
-            let address_options =
-                TextOptions::new().size(14.5).medium().width(width).centered().ellipsis().color(foreground);
-            frame.text(&address, x, row_y + 26.0, address_options);
-            frame.text("CLICK TO RECONNECT", x, row_y + 52.0, small_bold.width(width).centered());
-            if region.clicked {
-                let (host, port) = (last.host.clone(), last.port.to_string());
-                Self::connect(frame, &host, &port);
-            }
-            row_y += banner_height + 16.0;
-            let divider_options =
-                TextOptions::new().size(10.5).bold().width(width).centered().color(palette.on_surface_variant);
-            frame.text("OR JOIN ANOTHER SERVER", x, row_y, divider_options);
-            row_y += 16.0 + 16.0;
+        if !recent.is_empty() {
+            row_y += self.draw_recent_servers(frame, recent, x, row_y, width);
         }
         let host_options = TextFieldOptions {
             hint: Some("e.g. 192.168.1.42 -- blank = 127.0.0.1"),
-            trailing_width: if recent.is_empty() { 0.0 } else { 36.0 },
             ..TextFieldOptions::label("Host or server IP address")
         };
         let host_field = frame.text_field("home:join:ip", x, row_y, width, &mut self.join_host, &host_options);
-        if !recent.is_empty() {
-            self.draw_recent_servers_popup(frame, recent, x, row_y, width);
-        }
         row_y += 60.0;
         let port_options = TextFieldOptions { filter: Some(&is_digits), ..TextFieldOptions::label("Port") };
         let port_field = frame.text_field("home:join:port", x, row_y, width, &mut self.join_port, &port_options);
@@ -692,16 +716,9 @@ impl Home {
     }
 
     /// One column: the action buttons above the card.
-    fn draw_narrow(
-        &mut self,
-        frame: &mut Frame,
-        x: f32,
-        y: f32,
-        width: f32,
-        bottom: f32,
-        column_width: f32,
-        recent: &[RecentServer],
-    ) {
+    fn draw_narrow(&mut self, frame: &mut Frame, area: Rect, column_width: f32, recent: &[RecentServer]) {
+        let Rect { x, y, width, height } = area;
+        let bottom = y + height;
         let column_x = (x + (width - column_width) / 2.0).floor();
         self.draw_action_buttons(frame, column_x, y, column_width);
         let card_y = y + ACTION_COLUMN_HEIGHT + 24.0;
@@ -1017,7 +1034,7 @@ impl Screen for Home {
         if wide {
             self.draw_wide(frame, x, row_y, width, bottom, left_width, gap, right_width, &recent);
         } else {
-            self.draw_narrow(frame, x, row_y, width, bottom, narrow_column_width, &recent);
+            self.draw_narrow(frame, Rect::new(x, row_y, width, bottom - row_y), narrow_column_width, &recent);
         }
 
         self.draw_profile_corner(frame, x, y, width, height);

@@ -248,7 +248,7 @@ impl Connector {
         let (sender, result) = mpsc::channel();
         let host = host.to_string();
         std::thread::spawn(move || {
-            let outcome = (|| connect_to_host(&host, port, Duration::from_secs_f64(CONNECT_TIMEOUT_SECONDS)))();
+            let outcome = connect_to_host(&host, port, Duration::from_secs_f64(CONNECT_TIMEOUT_SECONDS));
             let _ = sender.send(outcome);
         });
         Connector { result }

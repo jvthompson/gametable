@@ -87,7 +87,8 @@ mod tests {
     fn park_miller_matches_lua_sequence() {
         // util.seededRng(42) in Lua: state starts at 43, then state = state * 16807 % 2147483647.
         let mut random = ParkMillerRandom::with_seed(42);
-        let expected_first_state: i64 = 43 * 16807 % 2_147_483_647;
+        // 43 * 16807 is below the modulus (2147483647), so the first step's `%` leaves it as it is.
+        let expected_first_state: i64 = 43 * 16807;
         assert_eq!(random.random_from_one_to(1000), (expected_first_state % 1000) as usize + 1);
     }
 

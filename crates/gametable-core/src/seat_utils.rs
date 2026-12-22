@@ -19,6 +19,9 @@ pub struct HandRowLayout<'players> {
     pub top_row: Vec<&'players PlayerInfo>,
 }
 
+/// Players with their seat numbers.
+type SeatedPlayers<'a> = Vec<(usize, &'a PlayerInfo)>;
+
 pub fn compute_hand_row_layout<'players>(
     players: &'players [PlayerInfo],
     local_player_id: &str,
@@ -27,7 +30,7 @@ pub fn compute_hand_row_layout<'players>(
     if player_count <= 1 {
         return HandRowLayout { bottom_row: players.iter().collect(), top_row: Vec::new() };
     }
-    let (far_side, near_side): (Vec<(usize, &PlayerInfo)>, Vec<(usize, &PlayerInfo)>) =
+    let (far_side, near_side): (SeatedPlayers, SeatedPlayers) =
         players.iter().enumerate().partition(|(seat, _)| is_far_mirror_seat(*seat, player_count));
     let far: Vec<&PlayerInfo> = far_side.into_iter().map(|(_, player)| player).collect();
     let near: Vec<&PlayerInfo> = near_side.into_iter().map(|(_, player)| player).collect();
