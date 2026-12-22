@@ -29,7 +29,7 @@ use crate::table::menus::TableDialog;
 use crate::table::quick_help;
 use crate::table::screen::{ChatLine, PickupItem, QUICK_CHAT_FIELD_ID, TableEvent, TableScreen};
 use crate::table::view::CUSTOM_DIE_SIZE;
-use crate::ui::context::RegionOptions;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
 use crate::ui::text_field::TextFieldOptions;
@@ -680,13 +680,11 @@ impl TableScreen {
         &mut self,
         frame: &mut Frame,
         id: &str,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        area: Rect,
         count: usize,
         mut draw_tile: impl FnMut(&mut TableScreen, &mut Frame, usize, f32, f32, f32),
     ) {
+        let Rect { x, y, width, height } = area;
         let name_height = GRID_NAME_LINES as f32 * frame.fonts.height(theme::font(11.0, Weight::Regular));
         let (max_extent, tile_height, gap) = (TILE_CARD_WIDTH + 24.0, TILE_CARD_HEIGHT + 6.0 + name_height + 4.0, 12.0);
         let inner = width - 24.0;
@@ -770,59 +768,50 @@ impl TableScreen {
             frame.text(empty_message, content.x, content.y, options);
             return;
         }
-        self.draw_card_grid(
-            frame,
-            "search:grid",
-            content.x,
-            content.y,
-            content.width,
-            content.height,
-            cards.len(),
-            |table, frame, index, x, y, width| {
-                let card = &cards[index];
-                let definition = table.definition(&card.definition_id);
-                let (center_x, center_y) = (x + width / 2.0, y + TILE_CARD_HEIGHT / 2.0);
-                let region = frame.ui.region(
-                    &format!("search:{}", card.instance_id),
-                    center_x - TILE_CARD_WIDTH / 2.0,
-                    y,
-                    TILE_CARD_WIDTH,
-                    TILE_CARD_HEIGHT,
-                    RegionOptions::hand(),
+        self.draw_card_grid(frame, "search:grid", content, cards.len(), |table, frame, index, x, y, width| {
+            let card = &cards[index];
+            let definition = table.definition(&card.definition_id);
+            let (center_x, center_y) = (x + width / 2.0, y + TILE_CARD_HEIGHT / 2.0);
+            let region = frame.ui.region(
+                &format!("search:{}", card.instance_id),
+                center_x - TILE_CARD_WIDTH / 2.0,
+                y,
+                TILE_CARD_WIDTH,
+                TILE_CARD_HEIGHT,
+                RegionOptions::hand(),
+            );
+            let angle = definition.map_or(0.0, |definition| orientation_turns(definition.orientation) * 2.0 * PI);
+            let alpha = if table.is_dragging(&card.instance_id) { 0.3 } else { 1.0 };
+            let draw = CardDraw::new(
+                definition,
+                definition.is_some(),
+                center_x,
+                center_y,
+                &table.game.card_backs,
+                table.game.scenario_card_back_id.as_deref(),
+            )
+            .scale(TILE_SCALE)
+            .angle(angle)
+            .alpha(alpha);
+            frame.draw_card(&draw);
+            let name = definition.map_or(String::new(), |definition| definition.card_title.clone());
+            TableScreen::grid_name(frame, &name, x, y, width);
+            if region.hovered {
+                table.overlay_hover_id = Some(card.instance_id.clone());
+            }
+            if region.pressed {
+                let (mouse_x, mouse_y) = frame.ui.mouse();
+                let source = crate::table::input::CardSource {
+                    force_face_up: true,
+                    ..crate::table::input::CardSource::plain(card.clone())
+                };
+                table.press_source(
+                    DragSource::new(DragSourceKind::Card(source), (center_x, center_y), TILE_SCALE),
+                    mouse_x,
+                    mouse_y,
                 );
-                let angle = definition.map_or(0.0, |definition| orientation_turns(definition.orientation) * 2.0 * PI);
-                let alpha = if table.is_dragging(&card.instance_id) { 0.3 } else { 1.0 };
-                let draw = CardDraw::new(
-                    definition,
-                    definition.is_some(),
-                    center_x,
-                    center_y,
-                    &table.game.card_backs,
-                    table.game.scenario_card_back_id.as_deref(),
-                )
-                .scale(TILE_SCALE)
-                .angle(angle)
-                .alpha(alpha);
-                frame.draw_card(&draw);
-                let name = definition.map_or(String::new(), |definition| definition.card_title.clone());
-                TableScreen::grid_name(frame, &name, x, y, width);
-                if region.hovered {
-                    table.overlay_hover_id = Some(card.instance_id.clone());
-                }
-                if region.pressed {
-                    let (mouse_x, mouse_y) = frame.ui.mouse();
-                    let source = crate::table::input::CardSource {
-                        force_face_up: true,
-                        ..crate::table::input::CardSource::plain(card.clone())
-                    };
-                    table.press_source(
-                        DragSource::new(DragSourceKind::Card(source), (center_x, center_y), TILE_SCALE),
-                        mouse_x,
-                        mouse_y,
-                    );
-                }
-            },
-        );
+            }
+        });
     }
 
     /// The Card Library: filter bar, search and a grid to drag cards onto the table from.
@@ -881,10 +870,7 @@ impl TableScreen {
             self.draw_card_grid(
                 frame,
                 "library:grid",
-                x,
-                row_y,
-                width,
-                grid_height,
+                Rect::new(x, row_y, width, grid_height),
                 visible_ids.len(),
                 |table, frame, index, tile_x, tile_y, tile_width| {
                     let Some(definition) = table.game.card_by_id(&visible_ids[index]).cloned() else { return };

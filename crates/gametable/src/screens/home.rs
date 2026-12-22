@@ -36,7 +36,7 @@ use crate::screens::multiplayer::{HostSetup, HostSetupResponse, Join};
 use crate::screens::practice_game::{PracticeGame, build_practice_players};
 use crate::screens::settings_dialog::SettingsDialog;
 use crate::ui::components::{AvatarSource, BannerKind};
-use crate::ui::context::RegionOptions;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::text_field::TextFieldOptions;
@@ -716,16 +716,9 @@ impl Home {
     }
 
     /// One column: the action buttons above the card.
-    fn draw_narrow(
-        &mut self,
-        frame: &mut Frame,
-        x: f32,
-        y: f32,
-        width: f32,
-        bottom: f32,
-        column_width: f32,
-        recent: &[RecentServer],
-    ) {
+    fn draw_narrow(&mut self, frame: &mut Frame, area: Rect, column_width: f32, recent: &[RecentServer]) {
+        let Rect { x, y, width, height } = area;
+        let bottom = y + height;
         let column_x = (x + (width - column_width) / 2.0).floor();
         self.draw_action_buttons(frame, column_x, y, column_width);
         let card_y = y + ACTION_COLUMN_HEIGHT + 24.0;
@@ -1041,7 +1034,7 @@ impl Screen for Home {
         if wide {
             self.draw_wide(frame, x, row_y, width, bottom, left_width, gap, right_width, &recent);
         } else {
-            self.draw_narrow(frame, x, row_y, width, bottom, narrow_column_width, &recent);
+            self.draw_narrow(frame, Rect::new(x, row_y, width, bottom - row_y), narrow_column_width, &recent);
         }
 
         self.draw_profile_corner(frame, x, y, width, height);

@@ -1285,16 +1285,14 @@ impl Session {
         y: f64,
         acting_player_id: &str,
     ) {
-        self.state = actions::place_bag_token_on_table(
-            &self.state,
-            instance_id,
-            slot_id,
+        let placement = actions::BagTokenPlacement {
             new_instance_id,
             x,
             y,
-            None,
-            Some(WidgetSizeOverride::NativeImageSize),
-        );
+            owner_id: None,
+            size_override: Some(WidgetSizeOverride::NativeImageSize),
+        };
+        self.state = actions::place_bag_token_on_table(&self.state, instance_id, slot_id, placement);
         // A token typed |CardToken comes out of the bag as a card token, owned by whoever placed it.
         let placed_image_path = self.find_widget(new_instance_id).and_then(|widget| widget.image_path.clone());
         if placed_image_path.is_some_and(|image_path| self.game.is_card_token_image(&image_path)) {

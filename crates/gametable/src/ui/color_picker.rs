@@ -218,6 +218,7 @@ impl Frame<'_> {
 
     /// `colorpicker.field(id, x, y, w, selected, opts)`: returns the colour and the height used
     /// (48). `label` defaults to "Hex".
+    #[allow(clippy::too_many_arguments)] // The original's `colorpicker.field` signature, as `color_field_with_game_colors`.
     pub fn color_field(
         &mut self,
         id: &str,

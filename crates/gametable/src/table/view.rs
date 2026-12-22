@@ -1778,8 +1778,7 @@ impl TableScreen {
         player: &PlayerInfo,
         zone: &ZoneDefinition,
         is_local: bool,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
         rotate: bool,
     ) {
         let rect = Rect::new(x, y, SLOT_WIDTH, SLOT_HEIGHT);
@@ -1982,7 +1981,7 @@ impl TableScreen {
                 slot_x += SLOT_WIDTH;
             }
             for zone in &zones {
-                self.draw_zone_slot(frame, player, zone, is_local, slot_x, y, rotate);
+                self.draw_zone_slot(frame, player, zone, is_local, (slot_x, y), rotate);
                 slot_x += SLOT_WIDTH;
             }
             if !reverse {

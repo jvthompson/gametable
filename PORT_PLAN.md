@@ -1690,3 +1690,10 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
   - Scenarios > Card Placement: pressing a placed item only selects it; it starts moving after 10 px of mouse travel and keeps its grip
     offset (`DragGate` in `scenario_tab.rs`), so it no longer jumps to the cursor. Tests: click, small wobble, off-centre drag.
   - Ctrl+drag clones a placed card or token only once the 10 px drag starts (`pending_clone`); a Ctrl+click clones nothing.
+- [x] Clippy cleanup (2026-12-22): all 46 warnings fixed, so `cargo clippy -p gametable -p gametable-core -p gametable-server
+  --all-targets` is clean. Notable changes: the model enums get `Default` through `json_string_enum!` (`#[derive(Default)]` plus
+  `#[default]` on a variant); `HomePanel::Hosting`, `PickupItem::CardToken` and `LayerEntry::CardToken` are boxed;
+  `place_bag_token_on_table` takes a `BagTokenPlacement` struct; the card grid, card preview and Home narrow layout take a `Rect`;
+  pixel loops use `as_chunks`; `ColorPicker::color_field` keeps an explicit `#[allow(clippy::too_many_arguments)]` because it
+  mirrors the original's `colorpicker.field` signature (as its sibling does).
+

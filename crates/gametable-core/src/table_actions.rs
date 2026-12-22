@@ -915,17 +915,26 @@ pub fn resolve_bag_token(state: &TableState, instance_id: &str, slot_id: &str, r
     })
 }
 
+/// Where and as what a token taken out of a bag lands on the table.
+#[derive(Debug, Clone, Copy)]
+pub struct BagTokenPlacement<'a> {
+    /// The new image token's instance id.
+    pub new_instance_id: &'a str,
+    /// Its centre, as fractions of the table.
+    pub x: f64,
+    pub y: f64,
+    pub owner_id: Option<&'a str>,
+    pub size_override: Option<WidgetSizeOverride>,
+}
+
 /// Takes a revealed token out of the bag and puts it on the table as a new image token.
 pub fn place_bag_token_on_table(
     state: &TableState,
     instance_id: &str,
     slot_id: &str,
-    new_instance_id: &str,
-    x: f64,
-    y: f64,
-    owner_id: Option<&str>,
-    size_override: Option<WidgetSizeOverride>,
+    placement: BagTokenPlacement,
 ) -> TableState {
+    let BagTokenPlacement { new_instance_id, x, y, owner_id, size_override } = placement;
     let revealed_entry = state
         .widgets()
         .iter()

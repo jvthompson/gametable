@@ -137,16 +137,16 @@ fn apply_step(state: &TableState, action: &str, args: &StepArguments) -> (TableS
         "addWidgets" => no_draw(add_widgets(state, args.list_of(0, BoardWidgetInstance::from_json))),
         "revealBagToken" => no_draw(reveal_bag_token(state, args.text(0), args.text(1), args.text(2))),
         "resolveBagToken" => no_draw(resolve_bag_token(state, args.text(0), args.text(1), args.flag(2))),
-        "placeBagTokenOnTable" => no_draw(place_bag_token_on_table(
-            state,
-            args.text(0),
-            args.text(1),
-            args.text(2),
-            args.number(3),
-            args.number(4),
-            args.optional_text(5),
-            args.size_override(6),
-        )),
+        "placeBagTokenOnTable" => {
+            let placement = BagTokenPlacement {
+                new_instance_id: args.text(2),
+                x: args.number(3),
+                y: args.number(4),
+                owner_id: args.optional_text(5),
+                size_override: args.size_override(6),
+            };
+            no_draw(place_bag_token_on_table(state, args.text(0), args.text(1), placement))
+        }
         "returnImageTokenToBag" => no_draw(return_image_token_to_bag(state, args.text(0), args.text(1), args.flag(2))),
         "setBagRemaining" => no_draw(set_bag_remaining(state, args.text(0), &args.text_list(1))),
         "resetBag" => no_draw(reset_bag(state, args.text(0), &args.text_list(1))),

@@ -604,16 +604,14 @@ fn reveal_and_resolve_bag_tokens() {
 #[test]
 fn place_bag_token_on_table_creates_an_image_token() {
     let original = bag_state(&[], &[("s1", "skull.png")]);
-    let placed_state = place_bag_token_on_table(
-        &original,
-        "bag",
-        "s1",
-        "new1",
-        0.4,
-        0.6,
-        None,
-        Some(WidgetSizeOverride::Multiplier(100.0)),
-    );
+    let placement = BagTokenPlacement {
+        new_instance_id: "new1",
+        x: 0.4,
+        y: 0.6,
+        owner_id: None,
+        size_override: Some(WidgetSizeOverride::Multiplier(100.0)),
+    };
+    let placed_state = place_bag_token_on_table(&original, "bag", "s1", placement);
     assert!(widget_in(&placed_state, "bag").bag_revealed.is_empty());
     let placed = widget_in(&placed_state, "new1");
     assert_eq!(
@@ -627,7 +625,8 @@ fn place_bag_token_on_table_creates_an_image_token() {
         ),
         (BoardWidgetKind::ImageToken, Some("skull.png"), 0.4, 0.6, Some(WidgetSizeOverride::Multiplier(100.0)), None)
     );
-    assert_eq!(place_bag_token_on_table(&original, "bag", "nope", "x", 0.0, 0.0, None, None), original);
+    let nowhere = BagTokenPlacement { new_instance_id: "x", x: 0.0, y: 0.0, owner_id: None, size_override: None };
+    assert_eq!(place_bag_token_on_table(&original, "bag", "nope", nowhere), original);
 }
 
 #[test]
