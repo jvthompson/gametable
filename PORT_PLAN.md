@@ -1643,6 +1643,10 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       rows instead of by hand), Leave Game last in red, "Controls and Help" opens Quick Help.
 - [x] Home (small, low-risk step): each of Host / Join / Practice has a one-line description under it and the button of the open
       panel is filled. The larger simplification (inline recent servers, one primary row) is left for later.
-- [ ] Deck Builder items, lobby, server screens, docked panel, practice undo
+- [x] Deck Builder deck list: 300 px panel, thumbnail rows with explicit - / + buttons (clicking a row no longer removes a copy;
+      right-click menu kept), and a live status line under the deck picker ("Add cards to: Draw Pile" in red until a required
+      deck has cards). The pool already had Sort.
+- [ ] Deck Builder undo/redo, copy/paste deck list with the fix-unmatched-cards dialog, lobby, server screens, docked panel,
+      practice undo
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.

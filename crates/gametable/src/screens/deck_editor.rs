@@ -18,7 +18,7 @@ use crate::graphics::tessellation::DrawMode;
 use crate::screens::deck_library_dialog::{DeckLibraryDialog, LoadDeckResponse, SaveDeckDialog, SaveDeckResponse};
 use crate::screens::rulebook_viewer::RulebookViewer;
 use crate::table::card_pool_grid::{CardZoom, any_card_turned};
-use crate::table::card_render::{CardDraw, definition_faces, orientation_turns};
+use crate::table::card_render::{CARD_HEIGHT, CardDraw, definition_faces, orientation_turns};
 use crate::ui::card_filter_bar::CardFilterState;
 use crate::ui::components::{EDITOR_TOOLBAR_HEIGHT, ToolbarAction};
 use crate::ui::context::RegionOptions;
@@ -26,11 +26,15 @@ use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
 use crate::ui::overlays::{ContextMenu, DialogAction, DialogResponse, DialogSpec, MenuItem, MenuResponse};
 use crate::ui::theme::{NEON_CYAN, Weight, fixed, with_alpha};
-use crate::ui::widgets::{ButtonVariant, Choice, ScrollbarStyle};
+use crate::ui::widgets::{ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
 
 /// The deck list's width on the right.
-const DECK_PANEL_WIDTH: f32 = 240.0;
-const DECK_ROW_HEIGHT: f32 = 48.0;
+const DECK_PANEL_WIDTH: f32 = 300.0;
+const DECK_ROW_HEIGHT: f32 = 56.0;
+/// The small picture at the start of a deck list row.
+const DECK_ROW_THUMBNAIL_HEIGHT: f32 = 44.0;
+const DECK_ROW_THUMBNAIL_WIDTH: f32 = 44.0;
+const DECK_ROW_BUTTON_SIZE: f32 = 32.0;
 
 /// One deck the game builds: a distinct `deckType` of its deck-building zones.
 #[derive(Debug, Clone, PartialEq)]
@@ -273,6 +277,17 @@ impl DeckBuilder {
             .map(|card| card.id.clone())
             .collect()
     }
+}
+
+/// The line under the deck picker once the deck is complete: the totals when the game has several
+/// decks, otherwise how to change copies.
+fn deck_status_text(builder: &DeckBuilder) -> String {
+    if builder.slots.len() > 1 {
+        let in_this_deck = builder.active().total();
+        let in_all: i64 = builder.quantities_by_slot.values().map(DeckQuantities::total).sum();
+        return format!("{in_this_deck} here, {in_all} in all decks");
+    }
+    "Left-click a card to add it, right-click to remove one".to_string()
 }
 
 pub struct DeckEditor {
@@ -626,6 +641,16 @@ impl DeckEditor {
             frame.text(&label, x + 12.0, row_y + 12.0, TextOptions::new().bold().width(width - 24.0).ellipsis());
             row_y += 12.0 + 20.0 + 12.0;
         }
+        // Whether the deck can be saved yet, kept up to date as cards come and go.
+        let missing = self.builder.missing_required();
+        let (status, status_color) = if missing.is_empty() {
+            (deck_status_text(&self.builder), palette.on_surface_variant)
+        } else {
+            (format!("Add cards to: {}", missing.join(", ")), palette.error)
+        };
+        let status_options = TextOptions::new().size(12.0).width(width - 24.0).ellipsis().color(status_color);
+        frame.text(&status, x + 12.0, row_y - 4.0, status_options);
+        row_y += 20.0;
         frame.divider(x, row_y, width, None);
         row_y += 1.0;
         let list_height = y + height - row_y;
@@ -633,35 +658,70 @@ impl DeckEditor {
         if active.order.is_empty() {
             let options =
                 TextOptions::new().width(width).middle_of(list_height).centered().color(palette.on_surface_variant);
-            frame.text("Left-click a card to add it", x, row_y, options);
+            frame.text(
+                "Left-click a card to add it,
+right-click to remove one",
+                x,
+                row_y,
+                options,
+            );
             return;
         }
         let offset = frame.begin_scroll("de:deck", x, row_y, width, list_height);
         let mut remove = None;
+        let mut add = None;
+        let game = self.builder.game.clone();
         for (index, id) in active.order.iter().enumerate() {
             let item_y = row_y + index as f32 * DECK_ROW_HEIGHT - offset;
             if item_y + DECK_ROW_HEIGHT > row_y && item_y < row_y + list_height {
-                let region =
-                    frame.ui.region(&format!("de:row:{id}"), x, item_y, width, DECK_ROW_HEIGHT, RegionOptions::hand());
+                let region = frame.ui.region(
+                    &format!("de:row:{id}"),
+                    x,
+                    item_y,
+                    width,
+                    DECK_ROW_HEIGHT,
+                    RegionOptions::default(),
+                );
                 if region.hovered {
                     frame.fill_rect(x, item_y, width, DECK_ROW_HEIGHT, 0.0, with_alpha(palette.on_surface, 0.08));
                     self.hovered_id = Some(id.clone());
                 }
-                let trailing = format!("×{}", active.quantity[id]);
-                let trailing_width = frame.text_width(&trailing, 14.0, Weight::Regular);
-                let title =
-                    self.builder.game.card_by_id(id).map_or(id.as_str(), |card| card.card_title.as_str()).to_string();
-                let options =
-                    TextOptions::new().middle_of(DECK_ROW_HEIGHT).width(width - 48.0 - trailing_width).ellipsis();
-                frame.text(&title, x + 16.0, item_y, options);
-                let options = TextOptions::new()
-                    .width(width - 16.0)
-                    .middle_of(DECK_ROW_HEIGHT)
-                    .right()
-                    .color(palette.on_surface_variant);
-                frame.text(&trailing, x, item_y, options);
-                if region.clicked {
+                let definition = game.card_by_id(id);
+                if let Some(definition) = definition {
+                    let thumbnail_center_x = x + 12.0 + DECK_ROW_THUMBNAIL_WIDTH / 2.0;
+                    let thumbnail_center_y = item_y + DECK_ROW_HEIGHT / 2.0;
+                    let draw = CardDraw::new(
+                        Some(definition),
+                        true,
+                        thumbnail_center_x,
+                        thumbnail_center_y,
+                        &game.card_backs,
+                        None,
+                    )
+                    .scale(DECK_ROW_THUMBNAIL_HEIGHT / CARD_HEIGHT)
+                    .angle(orientation_turns(definition.orientation) * 2.0 * PI);
+                    frame.draw_card(&draw);
+                }
+                // From the left: thumbnail, title and, below it, the count; then - and + on the right.
+                let text_x = x + 12.0 + DECK_ROW_THUMBNAIL_WIDTH + 10.0;
+                let buttons_width = 2.0 * DECK_ROW_BUTTON_SIZE + 8.0;
+                let text_width = x + width - buttons_width - 12.0 - text_x;
+                let title = definition.map_or(id.as_str(), |card| card.card_title.as_str());
+                frame.text(title, text_x, item_y + 9.0, TextOptions::new().width(text_width).ellipsis());
+                let count_text = format!("×{}", active.quantity[id]);
+                let count_options = TextOptions::new().size(12.0).color(palette.on_surface_variant);
+                frame.text(&count_text, text_x, item_y + 30.0, count_options);
+                let button_y = item_y + (DECK_ROW_HEIGHT - DECK_ROW_BUTTON_SIZE) / 2.0;
+                let minus_x = x + width - 12.0 - 2.0 * DECK_ROW_BUTTON_SIZE - 4.0;
+                let minus_id = format!("de:less:{id}");
+                let minus_options = IconButtonOptions::tooltip("Remove one copy").id(&minus_id);
+                if frame.icon_button("remove", minus_x, button_y, &minus_options) {
                     remove = Some(id.clone());
+                }
+                let plus_id = format!("de:more:{id}");
+                let plus_options = IconButtonOptions::tooltip("Add one copy").id(&plus_id);
+                if frame.icon_button("add", minus_x + DECK_ROW_BUTTON_SIZE + 4.0, button_y, &plus_options) {
+                    add = Some(id.clone());
                 }
                 if region.right_clicked {
                     let (mouse_x, mouse_y) = frame.ui.mouse();
@@ -673,6 +733,11 @@ impl DeckEditor {
         frame.end_scroll("de:deck", active.order.len() as f32 * DECK_ROW_HEIGHT, &ScrollbarStyle::default());
         if let Some(id) = remove {
             self.builder.remove_copy(&id);
+        }
+        if let Some(id) = add
+            && let Err(message) = self.builder.add_copy(&id)
+        {
+            frame.ui.toast(&message, None);
         }
     }
 
@@ -1017,6 +1082,18 @@ mod tests {
         assert_eq!(editor.builder.active().total(), 0);
         assert!(!editor.has_unsaved_changes());
         assert_eq!(pops(&harness), 0);
+    }
+
+    #[test]
+    fn plus_and_minus_on_a_deck_row_change_the_copies() {
+        let mut harness = crate::app::harness::UiHarness::new();
+        let mut editor = DeckEditor::new(game(), None, None);
+        editor.builder_mut().add_copy("a").unwrap();
+        click_in_editor(&mut harness, &mut editor, "de:more:a");
+        assert_eq!(editor.builder.active().quantity["a"], 2);
+        click_in_editor(&mut harness, &mut editor, "de:less:a");
+        click_in_editor(&mut harness, &mut editor, "de:less:a");
+        assert!(editor.builder.active().quantity.get("a").is_none(), "the last copy takes the row away");
     }
 
     #[test]

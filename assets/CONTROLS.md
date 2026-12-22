@@ -117,7 +117,8 @@ Right-click a card in your hand and pick **Reveal to... > Everyone**, or one pla
 |--------|--------|
 | Left-click a card in the pool | Add one copy to the deck |
 | Right-click a card in the pool | Remove one copy |
-| Click a card in the deck list | Remove one copy |
+| - and + beside a card in the deck list | Remove or add one copy |
+| Right-click a card in the deck list | Move it to another deck, or remove every copy |
 | Hover | Preview the card |
 | Ctrl + R | Open/close the Documents viewer |
 
