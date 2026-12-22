@@ -11,10 +11,16 @@ use crate::ui::draw::TextOptions;
 use crate::ui::overlays::{ConfirmResponse, DialogAction, DialogResponse, DialogSpec};
 
 enum Stage {
-    ConfirmingReplace { game_folder_path: String, package_path: String },
+    ConfirmingReplace {
+        game_folder_path: String,
+        package_path: String,
+    },
     Packing(GamePackageJob),
     /// The message, and the package's path when it was written (for Show in folder).
-    Finished { message: String, written_path: Option<String> },
+    Finished {
+        message: String,
+        written_path: Option<String>,
+    },
 }
 
 pub struct SaveToZipFlow {
@@ -108,7 +114,9 @@ impl SaveToZipFlow {
     /// The result, with buttons to find the file when there is one. False once dismissed.
     fn show_finished(frame: &mut Frame, message: &str, written_path: Option<&str>) -> bool {
         let actions = match written_path {
-            Some(_) => vec![DialogAction::text("Show in folder"), DialogAction::text("Copy path"), DialogAction::filled("OK")],
+            Some(_) => {
+                vec![DialogAction::text("Show in folder"), DialogAction::text("Copy path"), DialogAction::filled("OK")]
+            }
             None => vec![DialogAction::filled("OK")],
         };
         let spec = DialogSpec {
@@ -166,7 +174,9 @@ fn show_in_folder(file_path: &str) {
     } else if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg("-R").arg(file_path).spawn()
     } else {
-        let folder = Path::new(file_path).parent().map_or_else(|| ".".to_string(), |parent| parent.to_string_lossy().into_owned());
+        let folder = Path::new(file_path)
+            .parent()
+            .map_or_else(|| ".".to_string(), |parent| parent.to_string_lossy().into_owned());
         std::process::Command::new("xdg-open").arg(folder).spawn()
     };
     let _ = result;

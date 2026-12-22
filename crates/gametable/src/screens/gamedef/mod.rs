@@ -8,6 +8,7 @@
 //! back unchanged. The game's id stays whatever its folder or file gave it. Unlike the original,
 //! leaving (Back, quitting, New, Open) with unsaved changes asks first.
 
+pub mod autosave;
 pub mod board_zone_placement;
 pub mod card_art_job;
 pub mod card_view_tab;
@@ -310,6 +311,12 @@ pub struct GameDefinitionEditor {
     page: Page,
     /// The user's choice for the rail; `None` follows the window width.
     rail_collapsed: Option<bool>,
+    /// A draft left by an earlier session that stopped unexpectedly, while the restore prompt is up.
+    recovery: Option<autosave::Draft>,
+    draft_checked: bool,
+    /// An edit has settled since the draft was last written.
+    draft_dirty: bool,
+    last_draft_write: Option<std::time::Instant>,
     /// The Ctrl+K "Jump to..." picker, while open.
     jump_palette: Option<ListPickerDialog>,
     /// Whether this game's remembered page and rail choice have been looked up yet.
@@ -365,6 +372,10 @@ impl GameDefinitionEditor {
             model: EditorModel { folder_path, game, card_keys },
             page: Page::Overview,
             rail_collapsed: None,
+            recovery: None,
+            draft_checked: false,
+            draft_dirty: false,
+            last_draft_write: None,
             jump_palette: None,
             view_restored: false,
             remembered_view: String::new(),
@@ -428,6 +439,8 @@ impl GameDefinitionEditor {
             DialogResponse::Open | DialogResponse::Enter => {}
             DialogResponse::Action(1) => {
                 self.pending_leave = None;
+                self.draft_dirty = false;
+                autosave::delete_draft(frame.paths.save_folder(), &self.model.folder_path);
                 self.carry_out_leave(frame, action);
             }
             _ => self.pending_leave = None,
@@ -586,6 +599,8 @@ impl GameDefinitionEditor {
             Ok(()) => {
                 self.saved_game = self.model.game.clone();
                 self.save_count += 1;
+                self.draft_dirty = false;
+                autosave::delete_draft(frame.paths.save_folder(), &self.model.folder_path);
                 frame.ui.toast(&format!("Saved to {}", self.model.folder_path), None)
             }
             Err(error) => frame.ui.toast(&format!("Could not save: {error}"), None),
@@ -751,6 +766,74 @@ impl GameDefinitionEditor {
         self.remembered_view = self.view_text();
     }
 
+    /// On opening a game: a draft from a session that stopped unexpectedly is offered for restore
+    /// (one identical to the game as saved is just removed).
+    fn check_for_draft(&mut self, frame: &mut Frame) {
+        if std::mem::replace(&mut self.draft_checked, true) || self.model.folder_path.is_empty() {
+            return;
+        }
+        let save_folder = frame.paths.save_folder().to_path_buf();
+        match autosave::read_draft(&save_folder, &self.model.folder_path) {
+            Some(draft) if draft.game != self.model.game => self.recovery = Some(draft),
+            Some(_) => autosave::delete_draft(&save_folder, &self.model.folder_path),
+            None => {}
+        }
+    }
+
+    fn show_recovery_prompt(&mut self, frame: &mut Frame) {
+        let Some(draft) = &self.recovery else { return };
+        let message = format!(
+            "The editor stopped before this game's changes were saved. Restore the unsaved changes from {}?",
+            autosave::age_text(draft.age)
+        );
+        let actions = [DialogAction::text("Discard"), DialogAction::filled("Restore")];
+        let spec = DialogSpec {
+            title: Some("Recover Unsaved Changes"),
+            message: Some(&message),
+            width: 460.0,
+            actions: &actions,
+            dismissible: false,
+            ..DialogSpec::default()
+        };
+        match frame.dialog("gde:recover", &spec, |_, _, _, _| 0.0) {
+            DialogResponse::Open | DialogResponse::Enter | DialogResponse::Dismissed => {}
+            DialogResponse::Action(1) => {
+                if let Some(draft) = self.recovery.take() {
+                    self.model.game = draft.game;
+                    self.model.card_keys.sync(self.model.game.cards().len());
+                    self.problems = find_problems(&self.model.game);
+                    self.draft_dirty = true;
+                    frame.ui.toast("Restored the unsaved changes. Save to keep them.", None);
+                }
+            }
+            DialogResponse::Action(_) => {
+                self.recovery = None;
+                autosave::delete_draft(frame.paths.save_folder(), &self.model.folder_path);
+            }
+        }
+    }
+
+    /// Keeps a draft of unsaved edits in the save folder, at most every few seconds.
+    fn autosave_draft(&mut self, frame: &mut Frame) {
+        const MINIMUM_SECONDS_BETWEEN_WRITES: u64 = 3;
+        if !self.draft_dirty || self.recovery.is_some() || self.model.folder_path.is_empty() {
+            return;
+        }
+        let waited_long_enough =
+            self.last_draft_write.is_none_or(|written| written.elapsed().as_secs() >= MINIMUM_SECONDS_BETWEEN_WRITES);
+        if !waited_long_enough {
+            return;
+        }
+        self.draft_dirty = false;
+        self.last_draft_write = Some(std::time::Instant::now());
+        let save_folder = frame.paths.save_folder().to_path_buf();
+        if self.has_unsaved_changes() {
+            let _ = autosave::write_draft(&save_folder, &self.model.folder_path, &self.model.game);
+        } else {
+            autosave::delete_draft(&save_folder, &self.model.folder_path);
+        }
+    }
+
     /// Writes the page and rail choice to the app settings when they have changed.
     fn remember_view(&mut self, frame: &mut Frame) {
         let Some(key) = self.view_key() else { return };
@@ -795,6 +878,7 @@ impl GameDefinitionEditor {
         }
         if self.history.commit(&self.model.game, "Edit") {
             self.problems = find_problems(&self.model.game);
+            self.draft_dirty = true;
         }
     }
 
@@ -1224,6 +1308,9 @@ impl Screen for GameDefinitionEditor {
         self.draw_dialogs(frame);
         self.show_jump_palette(frame);
         self.remember_view(frame);
+        self.check_for_draft(frame);
+        self.show_recovery_prompt(frame);
+        self.autosave_draft(frame);
         self.commit_finished_edit(frame);
     }
 }
