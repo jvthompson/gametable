@@ -103,6 +103,11 @@ impl ListPickerDialog {
             let offset = frame.begin_scroll(&scroll_id, x, list_y, width, LIST_HEIGHT);
             let mut row_y = list_y - offset;
             for entry in &shown {
+                // Long lists (every card in a game) draw only the rows in view.
+                if row_y + ROW_HEIGHT < list_y || row_y > list_y + LIST_HEIGHT {
+                    row_y += ROW_HEIGHT;
+                    continue;
+                }
                 let region = frame.ui.region(
                     &ListPickerDialog::row_id(&id, &entry.key),
                     x,

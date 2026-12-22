@@ -203,6 +203,14 @@ impl Default for ScenarioTab {
 }
 
 impl ScenarioTab {
+    /// Selects the item at `index` (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, index: usize) {
+        self.keys.sync(model.game.scenarios.len());
+        if index < self.keys.len() {
+            self.selected = Some(self.keys.key(index));
+        }
+    }
+
     pub fn new() -> ScenarioTab {
         ScenarioTab {
             keys: StableKeys::default(),
@@ -388,7 +396,10 @@ impl ScenarioTab {
         let scenario = &mut model.game.scenarios[index];
 
         // Right to left: the view switch, then the guide, then the name takes what is left.
-        let view_width = (width * 0.4).clamp(300.0, 420.0);
+        // Wide enough for the three labels at the current text size.
+        let labels_width: f32 =
+            view_choices().iter().map(|choice| frame.text_width(&choice.label, 14.0, Weight::Medium) + 48.0).sum();
+        let view_width = labels_width.max((width * 0.4).clamp(300.0, 420.0)).min(width * 0.6);
         let view_x = x + width - 12.0 - view_width;
         self.view =
             frame.segmented("scen:view", view_x, y + 10.0, view_width, &view_choices(), self.view, Some(36.0), false);

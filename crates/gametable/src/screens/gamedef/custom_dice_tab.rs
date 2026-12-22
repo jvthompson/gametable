@@ -62,6 +62,19 @@ pub struct CustomDiceTab {
 }
 
 impl CustomDiceTab {
+    /// Selects a glyph or a die (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, glyph: bool, index: usize) {
+        self.glyph_keys.sync(model.game.custom_glyphs.len());
+        self.die_keys.sync(model.game.custom_dice.len());
+        if glyph && index < self.glyph_keys.len() {
+            self.mode = Mode::Glyphs;
+            self.selected_glyph = Some(self.glyph_keys.key(index));
+        } else if !glyph && index < self.die_keys.len() {
+            self.mode = Mode::Dice;
+            self.selected_die = Some(self.die_keys.key(index));
+        }
+    }
+
     /// Development hook: the Dice list with the first die selected.
     pub fn show_dice_for_development(&mut self, model: &EditorModel) {
         self.mode = Mode::Dice;

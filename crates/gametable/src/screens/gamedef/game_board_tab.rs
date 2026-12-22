@@ -98,6 +98,14 @@ impl Default for GameBoardTab {
 }
 
 impl GameBoardTab {
+    /// Selects the item at `index` (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, index: usize) {
+        self.keys.sync(model.game.game_boards.len());
+        if index < self.keys.len() {
+            self.selected = Some(self.keys.key(index));
+        }
+    }
+
     pub fn new() -> GameBoardTab {
         GameBoardTab {
             keys: StableKeys::default(),

@@ -93,6 +93,14 @@ fn format_count(value: f64) -> String {
 }
 
 impl SetsTab {
+    /// Selects the item at `index` (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, index: usize) {
+        self.keys.sync(model.game.sets.len());
+        if index < self.keys.len() {
+            self.selected = Some(self.keys.key(index));
+        }
+    }
+
     /// `T:update()`: adds the set once its images have all been copied in (or the copy was
     /// cancelled, in which case the images that made it in still get their cards).
     pub fn update(&mut self, frame: &mut Frame, model: &mut EditorModel) {

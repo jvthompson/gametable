@@ -78,6 +78,14 @@ fn compose_token_name(display: &str, type_text: &str) -> String {
 }
 
 impl TokensTab {
+    /// Selects the item at `index` (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, index: usize) {
+        self.keys.sync(model.game.tokens.len());
+        if index < self.keys.len() {
+            self.selected = Some(self.keys.key(index));
+        }
+    }
+
     fn image_path(folder: &str, token: &TokenDefinition) -> Option<String> {
         token.image_path.as_deref().map(|file| join_path(&[folder, "_tokens", file]))
     }

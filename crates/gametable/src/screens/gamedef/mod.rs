@@ -695,6 +695,7 @@ impl GameDefinitionEditor {
                 entries.push(PickerEntry::new(format!("page:{}", entry.id), entry.label).detail(detail));
             }
         }
+        self.add_item_entries(&mut entries);
         let actions = [
             ("action:save", "Save"),
             ("action:undo", "Undo"),
@@ -706,6 +707,76 @@ impl GameDefinitionEditor {
             entries.push(PickerEntry::new(key, label).detail("Action"));
         }
         self.jump_palette = Some(ListPickerDialog::new("gde:jump", "Jump to...", "Nothing to jump to.", entries));
+    }
+
+    /// The game's own things, so Ctrl+K can take you to a particular zone, set, card and so on.
+    /// Keys are `item:<page id>:<kind>:<index>`.
+    fn add_item_entries(&self, entries: &mut Vec<PickerEntry>) {
+        let game = &self.model.game;
+        let mut add = |page: Page, kind: &str, index: usize, label: &str, detail: String| {
+            let label = if label.is_empty() { "(unnamed)".to_string() } else { label.to_string() };
+            entries.push(PickerEntry::new(format!("item:{}:{kind}:{index}", page.id()), label).detail(detail));
+        };
+        for (index, group) in game.tag_groups.iter().enumerate() {
+            add(Page::Tags, "group", index, &group.name, "Tag group".to_string());
+        }
+        for (index, board) in game.game_boards.iter().enumerate() {
+            add(Page::Boards, "board", index, &board.image_path, "Board".to_string());
+        }
+        for (index, zone) in game.zones.iter().enumerate() {
+            add(Page::Zones, "zone", index, &zone.name, "Zone".to_string());
+        }
+        for (index, set) in game.sets.iter().enumerate() {
+            add(Page::Sets, "set", index, &set.name, "Set".to_string());
+        }
+        for (index, card) in game.cards().iter().enumerate() {
+            let set = card.set_id.as_deref().unwrap_or("no set");
+            add(Page::Cards, "card", index, &card.card_title, format!("Card, {set}"));
+        }
+        if game.uses_tokens {
+            for (index, token) in game.tokens.iter().enumerate() {
+                add(Page::Tokens, "token", index, token.display_name(), "Token".to_string());
+            }
+        }
+        if game.uses_custom_dice {
+            for (index, glyph) in game.custom_glyphs.iter().enumerate() {
+                add(Page::CustomDice, "glyph", index, &glyph.name, "Glyph".to_string());
+            }
+            for (index, die) in game.custom_dice.iter().enumerate() {
+                add(Page::CustomDice, "die", index, &die.name, "Die".to_string());
+            }
+        }
+        if game.has_scenarios {
+            for (index, scenario) in game.scenarios.iter().enumerate() {
+                add(Page::Scenarios, "scenario", index, &scenario.name, "Scenario".to_string());
+            }
+        }
+    }
+
+    /// Goes to the item a jump entry names.
+    fn jump_to_item(&mut self, frame: &mut Frame, key: &str) {
+        let mut parts = key.splitn(4, ':').skip(1);
+        let (Some(page_id), Some(kind), Some(index)) =
+            (parts.next(), parts.next(), parts.next().and_then(|index| index.parse::<usize>().ok()))
+        else {
+            return;
+        };
+        let Some(page) = Page::from_id(page_id) else { return };
+        self.page = page;
+        frame.ui.blur();
+        let model = &self.model;
+        match kind {
+            "group" => self.settings_tab.select_group(model, index),
+            "board" => self.game_board_tab.select_index(model, index),
+            "zone" => self.zones_tab.select_index(model, index),
+            "set" => self.sets_tab.select_index(model, index),
+            "card" => self.cards_tab.select_index(model, index),
+            "token" => self.tokens_tab.get_or_insert_with(TokensTab::default).select_index(model, index),
+            "glyph" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).select_index(model, true, index),
+            "die" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).select_index(model, false, index),
+            "scenario" => self.scenario_tab.get_or_insert_with(ScenarioTab::new).select_index(model, index),
+            _ => {}
+        }
     }
 
     fn page_is_on_id(&self, id: &str) -> bool {
@@ -726,6 +797,7 @@ impl GameDefinitionEditor {
                     self.rail_collapsed = Some(!collapsed);
                 }
                 "action:rulebook" => self.toggle_rulebook(frame),
+                other if other.starts_with("item:") => self.jump_to_item(frame, other),
                 other => {
                     if let Some(page) = other.strip_prefix("page:").and_then(Page::from_id) {
                         self.page = page;

@@ -431,6 +431,14 @@ pub struct ZonesTab {
 }
 
 impl ZonesTab {
+    /// Selects the item at `index` (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, index: usize) {
+        self.keys.sync(model.game.zones.len());
+        if index < self.keys.len() {
+            self.selected = Some(self.keys.key(index));
+        }
+    }
+
     fn draw_list(&mut self, frame: &mut Frame, model: &mut EditorModel, rect: Rect) {
         let rows: Vec<ListRow> = model
             .game

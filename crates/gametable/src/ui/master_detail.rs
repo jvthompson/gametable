@@ -83,8 +83,12 @@ struct SearchText(String);
 #[derive(Default)]
 struct RowMenu(Option<(u64, ContextMenu<RowAction>)>);
 
+/// The list pane's width this session, and whether the divider was being dragged last frame.
 #[derive(Default)]
-struct ListWidth(Option<f32>);
+struct ListWidth {
+    width: Option<f32>,
+    was_dragging: bool,
+}
 
 #[derive(Default)]
 struct CardHeight(f32);
@@ -166,8 +170,16 @@ impl Frame<'_> {
         let palette = self.palette();
         let maximum = (width * MAXIMUM_LIST_FRACTION).floor().max(MINIMUM_LIST_WIDTH);
         let width_id = format!("{id}:width");
-        let mut list_width =
-            self.ui.state::<ListWidth>(&width_id).0.unwrap_or(default_list_width).clamp(MINIMUM_LIST_WIDTH, maximum);
+        // The width the user last chose is kept in the app settings, so it survives restarts.
+        let setting_key = format!("ui_split:{id}");
+        let remembered = self.settings.number(&setting_key).map(|width| width as f32);
+        let mut list_width = self
+            .ui
+            .state::<ListWidth>(&width_id)
+            .width
+            .or(remembered)
+            .unwrap_or(default_list_width)
+            .clamp(MINIMUM_LIST_WIDTH, maximum);
         let region = self.ui.region(
             &format!("{id}:divider"),
             x + list_width,
@@ -179,7 +191,11 @@ impl Frame<'_> {
         if region.held {
             let (mouse_x, _) = self.ui.mouse();
             list_width = (mouse_x - x - DIVIDER_WIDTH / 2.0).clamp(MINIMUM_LIST_WIDTH, maximum).floor();
-            self.ui.state::<ListWidth>(&width_id).0 = Some(list_width);
+            let state = self.ui.state::<ListWidth>(&width_id);
+            state.width = Some(list_width);
+            state.was_dragging = true;
+        } else if std::mem::take(&mut self.ui.state::<ListWidth>(&width_id).was_dragging) {
+            self.settings.set(&setting_key, f64::from(list_width));
         }
         let divider_color = if region.hovered || region.held { palette.primary } else { palette.outline_variant };
         self.fill_rect(x + list_width + (DIVIDER_WIDTH - 1.0) / 2.0, y, 1.0, height, 0.0, divider_color);

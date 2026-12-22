@@ -150,6 +150,9 @@ pub struct CardViewTab {
     filters: CardFilterState,
     pool_fraction: f32,
     preview_fraction: f32,
+    /// Whether the saved pane widths have been read, and whether a drag has changed them since.
+    fractions_loaded: bool,
+    fractions_dirty: bool,
     form_tab: FormTab,
     tab_navigates_inside_form: bool,
     /// Tab to a card also focuses its title with the text selected.
@@ -184,11 +187,20 @@ pub struct CardViewTab {
 }
 
 impl CardViewTab {
+    /// Selects the card at `index` in the game's list (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, index: usize) {
+        if index < model.game.cards().len() {
+            self.select_only(Some(model.card_keys.key(index)));
+        }
+    }
+
     pub fn new(game: &GameDefinition) -> CardViewTab {
         CardViewTab {
             filters: CardFilterState::new(game),
             pool_fraction: 0.5,
             preview_fraction: 0.25,
+            fractions_loaded: false,
+            fractions_dirty: false,
             form_tab: FormTab::Main,
             tab_navigates_inside_form: false,
             tab_focuses_title: false,
@@ -262,6 +274,32 @@ impl CardViewTab {
     pub fn select_first(&mut self, model: &EditorModel) {
         if !model.game.cards().is_empty() {
             self.select_only(Some(model.card_keys.key(0)));
+        }
+    }
+
+    /// The pane widths the user last chose, kept in the app settings.
+    fn restore_pane_widths(&mut self, frame: &mut Frame) {
+        if std::mem::replace(&mut self.fractions_loaded, true) {
+            return;
+        }
+        let pool = frame.settings.number("ui_cards_pool_fraction").map(|value| value as f32);
+        let preview = frame.settings.number("ui_cards_preview_fraction").map(|value| value as f32);
+        if let (Some(pool), Some(preview)) = (pool, preview)
+            && pool >= MIN_FRACTION
+            && preview >= MIN_FRACTION
+            && pool + preview <= 1.0 - MIN_FRACTION
+        {
+            self.pool_fraction = pool;
+            self.preview_fraction = preview;
+        }
+    }
+
+    /// Writes the pane widths once a drag has finished.
+    fn remember_pane_widths(&mut self, frame: &mut Frame) {
+        if self.fractions_dirty && !frame.ui.mouse_down(1) {
+            self.fractions_dirty = false;
+            frame.settings.set("ui_cards_pool_fraction", f64::from(self.pool_fraction));
+            frame.settings.set("ui_cards_preview_fraction", f64::from(self.preview_fraction));
         }
     }
 
@@ -1611,6 +1649,7 @@ impl CardViewTab {
         let visible = self.visible(model);
         let selected = self.selected_indexes(model);
         let body_height = y + height - row_y;
+        self.restore_pane_widths(frame);
         let usable = width - DIVIDER * 2.0;
         let pool_width = (usable * self.pool_fraction).floor();
         let preview_width = (usable * self.preview_fraction).floor();
@@ -1626,6 +1665,7 @@ impl CardViewTab {
                 (delta / usable).clamp(MIN_FRACTION - self.pool_fraction, self.preview_fraction - MIN_FRACTION);
             self.pool_fraction += change;
             self.preview_fraction -= change;
+            self.fractions_dirty = true;
         }
         let preview_x = first_divider_x + DIVIDER;
         frame.ui.push_clip(preview_x, row_y, preview_width, body_height);
@@ -1647,7 +1687,9 @@ impl CardViewTab {
             let form_fraction = 1.0 - self.pool_fraction - self.preview_fraction;
             let change = (delta / usable).clamp(MIN_FRACTION - self.preview_fraction, form_fraction - MIN_FRACTION);
             self.preview_fraction += change;
+            self.fractions_dirty = true;
         }
+        self.remember_pane_widths(frame);
         let form_x = second_divider_x + DIVIDER;
         frame.ui.push_clip(form_x, row_y, form_width, body_height);
         match selected.len() {

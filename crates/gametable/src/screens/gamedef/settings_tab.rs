@@ -96,6 +96,14 @@ fn chip_width(frame: &mut Frame, tag: &str) -> f32 {
 }
 
 impl SettingsTab {
+    /// Selects a tag group (the Ctrl+K jump).
+    pub fn select_group(&mut self, model: &EditorModel, index: usize) {
+        self.group_keys.sync(model.game.tag_groups.len());
+        if index < self.group_keys.len() {
+            self.selected_group = Some(self.group_keys.key(index));
+        }
+    }
+
     /// One card back's row: handle, thumbnail (click to choose an image), name, orientation and
     /// the Default badge or Make default button, delete.
     #[allow(clippy::too_many_arguments)]
