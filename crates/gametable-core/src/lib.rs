@@ -13,6 +13,7 @@ pub mod dice;
 pub mod game_archive;
 pub mod geometry;
 pub mod host_engine;
+pub mod import;
 pub mod json;
 pub mod models;
 pub mod pack_generator;
