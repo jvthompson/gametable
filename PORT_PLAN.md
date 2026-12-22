@@ -1702,3 +1702,29 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
   `tools/package.py --publish`. The live server (`192.168.1.119`) was redeployed first with `tools/deploy-server.ps1` (dry run, then
   the real run: tests passed, trial on port 51299 clean, backup `~/backups/20261222-204938`, all 14 games loaded).
 
+### Game format rework (branch `gamedef-rework`, started 2026-12-22)
+Plan: memory first, then typed fields (schema), then a JSON importer (with URL image downloads), then a v2 on-disk format
+(manifest plus per-set card files and per-scenario files). Decisions: original CardTable compatibility is dropped; a permanent v1
+reader keeps existing games opening.
+- [x] Stage 0: baseline. `cargo run --release -p gametable --example gamedef_memory -- <library>` (read only, counting allocator, std only).
+      Baseline on the real library (2026-12-22):
+
+      | game | cards | file KB | heap MB | bytes/card | load ms | clone MB | clone ms | == ms | step KB | step ms |
+      |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+      | Battletech | 1047 | 313 | 0.9 | 867 | 6 | 0.6 | 0.5 | 0.1 | 576 | 0.6 |
+      | ahlcg | 5711 | 5243 | 8.2 | 1514 | 68 | 7.4 | 7.6 | 2.8 | 7617 | 8.8 |
+      | guardians | 679 | 126 | 0.4 | 609 | 3 | 0.3 | 0.2 | 0.1 | 265 | 0.3 |
+      | hack | 619 | 81 | 0.3 | 546 | 2 | 0.2 | 0.1 | 0.0 | 223 | 0.2 |
+      | ontheedge | 669 | 307 | 0.6 | 953 | 5 | 0.5 | 0.5 | 0.1 | 507 | 0.5 |
+      | swdestiny | 2864 | 2173 | 3.7 | 1364 | 33 | 3.2 | 3.5 | 0.8 | 3244 | 4.0 |
+      | swu | 2376 | 971 | 2.1 | 907 | 16 | 1.5 | 1.5 | 0.5 | 1516 | 1.6 |
+
+      The editor's cost: one undo step of Arkham Horror is 7.6 MB (100 steps is about 760 MB), a whole-game clone is 7.4 MB, and the
+      history's equality check against its snapshot is 2.8 ms (every frame the user isn't editing). Stage 1 targets: clone and step
+      under 1% of these, heap at least 3x smaller.
+- [ ] Stage 1: memory (shared `Arc` cards, interned strings, cheap undo)
+- [ ] Stage 2: typed fields (`fieldSchema` overlay) and the editor's Fields page
+- [ ] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
+- [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server
+- [ ] Stage 5: docs and release
+
