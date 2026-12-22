@@ -1696,4 +1696,9 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
   `place_bag_token_on_table` takes a `BagTokenPlacement` struct; the card grid, card preview and Home narrow layout take a `Rect`;
   pixel loops use `as_chunks`; `ColorPicker::color_field` keeps an explicit `#[allow(clippy::too_many_arguments)]` because it
   mirrors the original's `colorpicker.field` signature (as its sibling does).
+- 2026-12-22: **Release `v0.5.0+62`.** `gde_rework` (the Game Definition Editor overhaul) and `ui_rework` (table Quick Help and the
+  docked Chat / Log / Library panel, Game Menu, Home, Deck Builder undo and deck lists, lobby filters, Admin, Scenarios
+  placement inspector and drag gate, practice-game undo, the Clippy cleanup) were merged into `main` and released with
+  `tools/package.py --publish`. The live server (`192.168.1.119`) was redeployed first with `tools/deploy-server.ps1` (dry run, then
+  the real run: tests passed, trial on port 51299 clean, backup `~/backups/20261222-204938`, all 14 games loaded).
 
