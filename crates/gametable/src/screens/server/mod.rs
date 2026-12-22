@@ -8,6 +8,7 @@ pub mod collection;
 pub mod lobby;
 pub mod login;
 pub mod room;
+pub mod room_filter;
 pub mod shop;
 pub mod trade;
 

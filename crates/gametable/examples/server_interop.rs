@@ -188,6 +188,11 @@ fn main() {
         check(response_ok(&response), "create a waiting room");
         pump_until(&mut harness, &[&server], "chat echo", 10, || !server.borrow().chat.is_empty());
         println!("token {} email {email}", server.borrow().token.clone().unwrap_or_default());
+        // `GAMETABLE_INTEROP_HOLD=<seconds>`: stay connected that long, so the room stays open for a screenshot.
+        if let Some(seconds) = std::env::var("GAMETABLE_INTEROP_HOLD").ok().and_then(|text| text.parse::<u64>().ok()) {
+            let deadline = Instant::now() + Duration::from_secs(seconds);
+            pump_until(&mut harness, &[&server], "hold the room open", seconds + 5, || Instant::now() > deadline);
+        }
         return;
     }
 

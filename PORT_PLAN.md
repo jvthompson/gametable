@@ -1651,6 +1651,13 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       "Title x3" and "# Deck name" lines, normalised exact matching, similar-title suggestions by edit distance + word overlap, no
       new crate). Unmatched lines open a "Which card is ...?" picker (suggestions first, filter over every card, top entry skips
       the rest, Cancel skips one); paste replaces the decks it names and can be undone. Collection limits still hold.
-- [ ] Lobby, server screens, docked panel, practice undo
+- [x] Server lobby: filter chips (All / Waiting / In progress / My games) and a room search above the room list
+      (`screens/server/room_filter.rs`, tested), a "No games match" empty state, and a hover Trade button on a user's row in
+      collection mode (the right-click menu stays). Checked against a local `gametable-server` with seeded rooms:
+      `GAMETABLE_INTEROP_SESSION=<name> GAMETABLE_INTEROP_HOLD=<seconds> cargo run -p gametable --example server_interop -- 127.0.0.1:<port> <game>`
+      creates a signed-in user with a waiting room and keeps it open; put the printed token in a temp identity's
+      `settings.json` under `server_sessions["127.0.0.1:<port>"]` (`token`, `email`, `remember: true`) and open
+      `GAMETABLE_SCREEN=join GAMETABLE_JOIN=127.0.0.1:<port>` with `--identity <name>`. The full example still passes.
+- [ ] Not started: shared look for Admin / Shop / Collection / Trade, docked table side panel, practice-only undo
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.

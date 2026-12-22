@@ -25,12 +25,13 @@ use crate::screens::file_picker::{FilePicker, FilePickerResponse, IMAGE_FILTERS,
 use crate::screens::server::admin::AdminScreen;
 use crate::screens::server::collection::CollectionScreen;
 use crate::screens::server::room::RoomScreen;
+use crate::screens::server::room_filter::{RoomFilter, visible_rooms};
 use crate::screens::server::shop::ShopScreen;
 use crate::screens::server::trade::TradeScreen;
 use crate::screens::server::{
     GameChoice, GameLoad, GamePickPurpose, LobbyAction, SERVER_LOBBY_MARKER, game_screen, user_row,
 };
-use crate::ui::components::AvatarSource;
+use crate::ui::components::{AvatarSource, ChipOptions};
 use crate::ui::context::RegionOptions;
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
@@ -40,6 +41,11 @@ use crate::ui::overlays::{
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{Weight, fixed, with_alpha};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
+
+/// The row of filter chips and the search field above the room list.
+const ROOM_FILTER_ROW_HEIGHT: f32 = 60.0;
+/// The widest the room search field grows.
+const ROOM_SEARCH_MAX_WIDTH: f32 = 360.0;
 
 /// `CLOSE_REASONS`: why the game the player was in closed.
 fn close_reason_message(reason: &str) -> &'static str {
@@ -130,6 +136,8 @@ pub struct ServerLobby {
     profile_dialog: Option<ProfileDialog>,
     confirm: Option<LobbyConfirm>,
     user_menu: Option<ContextMenu<ServerUser>>,
+    room_filter: RoomFilter,
+    room_search: String,
     waiting_trade: Option<(String, String)>,
     trade_invite: Option<(String, String)>,
     logging_out: bool,
@@ -147,6 +155,8 @@ impl ServerLobby {
             profile_dialog: None,
             confirm: None,
             user_menu: None,
+            room_filter: RoomFilter::default(),
+            room_search: String::new(),
             waiting_trade: None,
             trade_invite: None,
             logging_out: false,
@@ -1007,23 +1017,56 @@ impl ServerLobby {
         if frame.button("Create Game", x + width - button_width, y, Some(button_width), Some(40.0), &options) {
             self.with_selected_game(frame, "Create Game", LobbyAction::CreateGame, false);
         }
-        let list_y = y + 56.0;
+        // Filter chips and a search over the games' names, once there are games to filter.
+        let mut list_y = y + 56.0;
+        if !rooms.is_empty() {
+            self.draw_room_filters(frame, x, list_y, width);
+            list_y += ROOM_FILTER_ROW_HEIGHT;
+        }
         let list_height = y + height - list_y;
-        if rooms.is_empty() {
+        let my_id = self.server.borrow().my_id().to_string();
+        let shown: Vec<ServerRoom> =
+            visible_rooms(&rooms, self.room_filter, &self.room_search, &my_id).into_iter().cloned().collect();
+        if shown.is_empty() {
+            let message = if rooms.is_empty() {
+                "No games right now. Create one and others can join you."
+            } else {
+                "No games match. Try another filter or clear the search."
+            };
             let options = TextOptions::new()
                 .width(width)
                 .middle_of(list_height.min(160.0))
                 .centered()
                 .color(palette.on_surface_variant);
-            frame.text("No games right now. Create one and others can join you.", x, list_y, options);
+            frame.text(message, x, list_y, options);
             return;
         }
         let offset = frame.begin_scroll("lb:rooms", x, list_y, width, list_height);
         let mut row_y = list_y - offset;
-        for room in &rooms {
+        for room in &shown {
             row_y += self.draw_room(frame, room, x, row_y, width - 4.0) + 10.0;
         }
         frame.end_scroll("lb:rooms", row_y + offset - list_y, &ScrollbarStyle::default());
+    }
+
+    /// The chips (All, Waiting, In progress, My games) with the search field at the right.
+    fn draw_room_filters(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32) {
+        let mut chip_x = x;
+        for filter in RoomFilter::ALL_FILTERS {
+            let options = ChipOptions { id: Some(filter.id()), ..ChipOptions::default() };
+            let (clicked, chip_width) =
+                frame.chip(filter.label(), chip_x, y + 4.0, self.room_filter == filter, &options);
+            if clicked {
+                self.room_filter = filter;
+            }
+            chip_x += chip_width + 8.0;
+        }
+        let search_x = chip_x + 8.0;
+        let search_width = (x + width - 4.0 - search_x).min(ROOM_SEARCH_MAX_WIDTH);
+        if search_width >= 120.0 {
+            let options = TextFieldOptions { hint: Some("Search games"), ..TextFieldOptions::default() };
+            frame.text_field("lb:roomsearch", search_x, y, search_width, &mut self.room_search, &options);
+        }
     }
 
     fn draw_chat(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
@@ -1094,7 +1137,8 @@ impl ServerLobby {
         for user in &users {
             let region =
                 frame.ui.region(&format!("lb:user:{}", user.id), x, row_y, width - 8.0, 32.0, RegionOptions::hand());
-            if region.right_clicked && user.id != my_id && collection_mode && user.room_id.is_empty() {
+            let can_trade = user.id != my_id && collection_mode && user.room_id.is_empty();
+            if region.right_clicked && can_trade {
                 let (mouse_x, mouse_y) = frame.ui.mouse();
                 let items = vec![MenuItem::new("Ask to Trade...", user.clone()).icon("swap_horiz")];
                 self.user_menu = Some(ContextMenu::new("lb:usermenu", mouse_x, mouse_y, items));
@@ -1108,6 +1152,14 @@ impl ServerLobby {
                         TextOptions::new().size(11.0).width(width - 50.0).ellipsis().color(palette.on_surface_variant);
                     frame.text(&status, x + 42.0, row_y + 32.0, options);
                     row_y += 14.0;
+                }
+            }
+            if can_trade && region.hovered {
+                // The right-click menu's Ask to Trade, as a button for players who don't know to right-click.
+                let id = format!("lb:trade:{}", user.id);
+                let options = IconButtonOptions::tooltip("Ask to trade").id(&id);
+                if frame.icon_button("swap_horiz", x + width - 40.0, row_y - 4.0, &options) {
+                    self.ask_to_trade(frame, user);
                 }
             }
             if user.is_admin {
