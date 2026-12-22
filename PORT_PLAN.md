@@ -1666,6 +1666,11 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
       was before each action that changed it (`Session::record_undo_step`, up to 100; drag previews and pings are skipped) and
       `Session::undo_last_step` restores it with a higher revision. Hosted and joined games have no undo (no protocol change, saved
       games untouched). Tests: `tests/table_undo.rs`.
-- [ ] Not started: shared look for Shop / Collection / Trade, docked table side panel
+- [x] Docked side panel (`table/dock.rs`): Chat, Log and Library are tabs of one 400 px panel on the right edge (`dock_open`,
+      `dock_tab`, `dock_animation` replace the separate chat/log/library flags). The table squeezes to its left, so cards drag from
+      the Library tab straight onto the table (`tests/table_dock.rs`). A handle in the middle of the panel's edge hides and shows it
+      (it rides the edge, so hidden it sits on the screen's edge); C / L / the right-click "Card Library" open their tabs; a dot
+      on the Chat tab and the handle marks unread chat. The Library is no longer a modal window. Dev hooks `chat`, `log`, `library`.
+- [ ] Not started: shared look for Shop / Collection / Trade
 
 - 2026-12-22: UI rework started on ui_rework: table Quick Help sheet and first-time hint strip.

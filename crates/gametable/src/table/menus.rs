@@ -22,6 +22,7 @@ use crate::screens::token_choosers::{ChooserResponse, STEPPER_WIDTH, TokenChoose
 use crate::sound::SoundEffect;
 use crate::table::actions::TableAction;
 use crate::table::board_layout::{BoardToggle, board_at, board_toggle, default_shared_board};
+use crate::table::dock::DockTab;
 use crate::table::quick_help::{QuickHelpResponse, show_quick_help};
 use crate::table::screen::{TableEvent, TableScreen, top_card};
 use crate::table::view::{HitItem, ItemKind};
@@ -810,7 +811,7 @@ impl TableScreen {
             MenuAction::CreateWidget { kind, x, y } => {
                 self.perform(TableAction::CreateWidget { instance_id: new_v4_uuid(), kind, x, y, image_path: None })
             }
-            MenuAction::OpenLibrary => self.library_open = true,
+            MenuAction::OpenLibrary => self.open_dock(DockTab::Library),
             MenuAction::OpenDiceLibrary => self.dice_library_open = true,
             MenuAction::SpawnDice(card) => self.spawn_dice_for_card(&card),
             MenuAction::RollDice(instance_ids) => self.roll_custom_dice(instance_ids),

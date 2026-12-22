@@ -27,6 +27,7 @@ pub mod card_reveal;
 pub mod coin_flip;
 pub mod custom_dice;
 pub mod dice;
+pub mod dock;
 pub mod input;
 pub mod menus;
 pub mod network;

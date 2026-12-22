@@ -63,12 +63,16 @@ Hotkeys act on the card (or token, for Q / E; a card token also responds to Z) u
 | F2 | Toggle zone/hand backgrounds between player-color tint and black | This session only |
 | F12 | Show/hide the game boards marked "Can be toggled" on the Game Boards tab (boards placed without it always stay). With no boards placed on the table, shows/hides your player board; pick which one from the table's right-click menu (Player Board). You toggle your own player boards; the host also toggles shared boards | Persists across sessions |
 | ? (Shift + /) or F10 | Quick Help: a one-page cheat sheet of the keys above, with a button to this full list. A hint strip at the top of the table points to it until you click Got it | |
-| L | Open/close the Game Log (with a Save Log button) | |
-| C | Open/close the chat panel (server games, and practice games for /flip and /roll -- see Chat commands below; not in LAN host/join games) | |
+| L | Show/hide the side panel on its Log tab (with a Save Log button) | |
+| C | Show/hide the side panel on its Chat tab (server games, and practice games for /flip and /roll -- see Chat commands below; not in LAN host/join games) | |
 | Ctrl + R | Open/close the Documents viewer (if the game has any PDF/Markdown file in its _documents folder), with a document picker and a collapsible table-of-contents sidebar. Also works in the Deck Editor and the Game Definition Editor. | |
 | Ctrl + Z | Undo the last action (practice games only; also Game Menu > Undo Last Action) | Your table |
 | Esc | Clear the selection; with nothing selected, open/close the Game Menu (save game, settings, controls, kick a player, leave/end game) | |
 | Ctrl (while dropping a token) | Duplicate the token instead of moving it | Token widgets |
+
+### The side panel
+
+Chat, the Game Log and the Card Library are three tabs of one panel on the right edge of the table. The table makes room for it instead of being covered, so you can drag a card from the Library tab straight onto the table. The small tab in the middle of the panel's edge hides it; with the panel hidden the same tab sits against the screen's edge, and clicking it brings the panel back on the tab it had. C and L open the Chat and Log tabs, and **Card Library** in the empty-table right-click menu opens the Library tab. A dot on the Chat tab (or on the edge tab while the panel is hidden) means there are chat messages you haven't read.
 
 ### Chat commands
 

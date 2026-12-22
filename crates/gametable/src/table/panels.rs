@@ -23,6 +23,7 @@ use crate::table::card_render::{
 };
 use crate::table::coin_flip::{CoinFlipAnnouncement, draw_coin_tosses};
 use crate::table::dice::draw_dice_tray;
+use crate::table::dock::DockTab;
 use crate::table::input::{DragSource, DragSourceKind};
 use crate::table::menus::TableDialog;
 use crate::table::quick_help;
@@ -35,8 +36,6 @@ use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{self, Weight, fixed};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
 
-const LOG_WIDTH: f32 = 340.0;
-const CHAT_WIDTH: f32 = 340.0;
 const TOKEN_TILE: f32 = 96.0;
 const GRID_NAME_LINES: usize = 3;
 
@@ -458,17 +457,12 @@ impl TableScreen {
         }
     }
 
-    fn draw_log(&mut self, frame: &mut Frame) {
+    /// The Log tab, in the rectangle the dock gives it.
+    pub(super) fn draw_log(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let entries: Vec<LogEntry> = self.state.log.clone();
         let has_save = self.game.folder_path.is_some();
-        let (_, screen_height) = frame.ui.screen_size();
-        let top = frame.ui.content_top;
-        let (x, y, width, height) = (LOG_WIDTH * (self.log_animation - 1.0), top, LOG_WIDTH, screen_height - top);
-        frame.ui.cover(x, y, width, height);
-        frame.fill_rect(x, y, width, height, 0.0, fixed::OVERLAY_PANEL);
-        frame.text("Game Log", x + 16.0, y + 16.0, TextOptions::new().bold().color(WHITE));
-        let list_top = y + 48.0;
-        let list_height = height - 48.0 - if has_save { 73.0 } else { 0.0 };
+        let list_top = y;
+        let list_height = height - if has_save { 73.0 } else { 0.0 };
         if entries.is_empty() {
             let options = TextOptions::new()
                 .width(width)
@@ -598,7 +592,7 @@ impl TableScreen {
                 self.send_chat_message(&message);
                 // A roll's or flip's result shows on its banner, so only other messages open the chat.
                 if parse_roll_command(&message).is_none() && !is_flip_command(&message) {
-                    self.chat_open = true;
+                    self.open_dock(DockTab::Chat);
                 }
             }
             self.close_quick_chat();
@@ -613,21 +607,14 @@ impl TableScreen {
         }
     }
 
-    /// The chat panel docked to the right edge.
-    fn draw_chat(&mut self, frame: &mut Frame) {
+    /// The Chat tab, in the rectangle the dock gives it.
+    pub(super) fn draw_chat(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let lines = match &self.room_chat {
             Some(chat) => chat.lines(),
             None => self.local_chat.clone(),
         };
-        let (screen_width, screen_height) = frame.ui.screen_size();
-        let top = frame.ui.content_top;
-        let (x, y, width, height) =
-            (screen_width - CHAT_WIDTH * self.chat_animation, top, CHAT_WIDTH, screen_height - top);
-        frame.ui.cover(x, y, width, height);
-        frame.fill_rect(x, y, width, height, 0.0, fixed::OVERLAY_PANEL);
-        frame.text("Chat", x + 16.0, y + 16.0, TextOptions::new().bold().color(WHITE));
         let input_height = 48.0;
-        let (list_y, list_height) = (y + 48.0, height - 48.0 - input_height - 24.0);
+        let (list_y, list_height) = (y + 8.0, height - 8.0 - input_height - 24.0);
         let offset = frame.begin_scroll("table:chat", x + 8.0, list_y, width - 16.0, list_height);
         let mut line_y = list_y - offset;
         let text_width = width - 32.0;
@@ -839,27 +826,22 @@ impl TableScreen {
     }
 
     /// The Card Library: filter bar, search and a grid to drag cards onto the table from.
-    fn draw_library(&mut self, frame: &mut Frame) {
+    /// The Library tab, in the rectangle the dock gives it. Dragging a card from it onto the table
+    /// puts a copy there, as before.
+    pub(super) fn draw_library(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         let game = self.game.clone();
         let mut visible: Vec<&CardDefinition> = self.library.visible(&game);
         if game.has_scenarios {
             visible.retain(|definition| definition.is_scenario_card == self.library_scenario);
         }
         let visible_ids: Vec<String> = visible.iter().map(|definition| definition.id.clone()).collect();
-        let (screen_width, screen_height) = frame.ui.screen_size();
-        let panel_width = 1280f32.min(screen_width - 40.0);
-        let panel_height = 720f32.min(screen_height - frame.ui.content_top - 40.0);
         frame.theme.force_dark = true;
         let card_count = game.cards().len();
-        let trailing =
+        let count_text =
             format!("{} of {} card{}", visible_ids.len(), card_count, if card_count == 1 { "" } else { "s" });
-        let (content, close) =
-            self.table_panel(frame, "library", panel_width, panel_height, "Card Library", Some(&trailing));
-        if close {
-            self.library_open = false;
-        }
-        let (x, y, width, height) = (content.x, content.y, content.width, content.height);
-        let mut row_y = y;
+        let count_options = TextOptions::new().size(12.0).color(Color::rgba(1.0, 1.0, 1.0, 0.54));
+        frame.text(&count_text, x + 16.0, y + 8.0, count_options);
+        let mut row_y = y + 32.0;
         if game.has_scenarios {
             let choices = [Choice::new(false, "Player Cards"), Choice::new(true, "Scenario Cards")];
             self.library_scenario = frame.segmented(
@@ -1154,15 +1136,11 @@ impl TableScreen {
         }
         self.library_hover_definition = None;
         self.dice_library_hover = None;
-        let chat_squeeze = if self.is_chat_available() { CHAT_WIDTH * self.chat_animation } else { 0.0 };
-        let log_squeeze = LOG_WIDTH * self.log_animation;
-        self.draw_view(frame, x + log_squeeze, y, width - log_squeeze - chat_squeeze, height);
+        let dock_squeeze = self.dock_squeeze();
+        self.draw_view(frame, x, y, width - dock_squeeze, height);
         self.previous_items = std::mem::take(&mut self.items);
         if self.my_search_open() {
             frame.overlay(|frame| self.draw_search(frame));
-        }
-        if self.library_open {
-            frame.overlay(|frame| self.draw_library(frame));
         }
         if self.token_picker_open {
             frame.overlay(|frame| self.draw_token_picker(frame));
@@ -1170,9 +1148,7 @@ impl TableScreen {
         if self.dice_library_open {
             frame.overlay(|frame| self.draw_dice_library(frame));
         }
-        if self.log_animation > 0.001 {
-            frame.overlay(|frame| self.draw_log(frame));
-        }
+        frame.overlay(|frame| self.draw_dock(frame));
         if self.rulebook.is_open() {
             let scenario = self.active_scenario_with_guide();
             let close = frame.overlay(|frame| self.rulebook.draw(frame, scenario.as_ref()));
@@ -1182,9 +1158,6 @@ impl TableScreen {
         }
         if self.game_menu_open {
             frame.overlay(|frame| self.draw_game_menu(frame));
-        }
-        if self.is_chat_available() && self.chat_animation > 0.001 {
-            frame.overlay(|frame| self.draw_chat(frame));
         }
         if self.quick_chat_open {
             frame.overlay(|frame| self.draw_quick_chat(frame));

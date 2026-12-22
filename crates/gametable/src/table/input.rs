@@ -1218,12 +1218,7 @@ impl TableScreen {
 
         // Wheel zoom over the table, around the pointer.
         let (_, wheel_y) = frame.ui.wheel();
-        if free
-            && wheel_y != 0.0
-            && self.is_over_table(mouse_x, mouse_y)
-            && !self.library_open
-            && !self.token_picker_open
-        {
+        if free && wheel_y != 0.0 && self.is_over_table(mouse_x, mouse_y) && !self.token_picker_open {
             let old = self.zoom;
             let new = (old * (wheel_y * 0.1).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
             if new != old {
@@ -1247,12 +1242,7 @@ impl TableScreen {
             } else {
                 self.middle_pan = None;
             }
-        } else if free
-            && frame.ui.mouse_pressed(3)
-            && self.is_over_table(mouse_x, mouse_y)
-            && !self.library_open
-            && !self.token_picker_open
-        {
+        } else if free && frame.ui.mouse_pressed(3) && self.is_over_table(mouse_x, mouse_y) && !self.token_picker_open {
             self.middle_pan = Some(MiddlePan { press: (mouse_x, mouse_y), camera: self.clamped_camera() });
         }
 
