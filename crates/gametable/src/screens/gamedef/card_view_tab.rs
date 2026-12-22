@@ -31,6 +31,7 @@ use crate::screens::gamedef::common::{
 use crate::screens::gamedef::convert_to_webp_dialog::{AppliedConversion, ConvertToWebpFlow, ConvertedCardArt};
 use crate::screens::gamedef::custom_dice_tab::draw_card_dice;
 use crate::screens::gamedef::extra_data_suggestion_dialogs::SuggestExtraDataFlow;
+use crate::screens::gamedef::fields_tab::draw_field_input;
 use crate::screens::gamedef::progress_tray::{mark_file_job, other_file_job_running, refuse_overlapping_file_job};
 use crate::screens::gamedef::shrink_card_art_dialog::ShrinkCardArtFlow;
 use crate::screens::gamedef::title_suggestion_dialogs::SuggestTitleFlow;
@@ -63,6 +64,10 @@ enum FormTab {
 struct ExtraRows {
     rows: Vec<(String, String)>,
     source: Option<JsonObject>,
+    /// Keys of declared fields the card has no value for: shown as empty inputs, and left out of the card while empty.
+    schema_only_keys: HashSet<String>,
+    /// The declared field keys the rows were made with; a different list rebuilds them.
+    schema_keys: Vec<String>,
 }
 
 /// `turnsOf(orientation)`.
@@ -1407,10 +1412,20 @@ impl CardViewTab {
         let mut row_y = y + padding - offset;
         let state_id = format!("cv:extra:{key}");
         let current = model.game.cards()[index].extra_fields.clone();
+        let schema = model.game.field_schema.clone();
+        let schema_keys: Vec<String> = schema.iter().map(|field| field.key.clone()).collect();
         let mut extra = std::mem::take(frame.ui.state::<ExtraRows>(&state_id));
-        if extra.source.as_ref() != Some(&current) {
+        if extra.source.as_ref() != Some(&current) || extra.schema_keys != schema_keys {
             extra.rows = current.iter().map(|(field, value)| (field.clone(), extra_value_text(value))).collect();
+            extra.schema_only_keys.clear();
+            for field in &schema {
+                if !extra.rows.iter().any(|(key, _)| key.eq_ignore_ascii_case(&field.key)) {
+                    extra.rows.push((field.key.clone(), String::new()));
+                    extra.schema_only_keys.insert(field.key.clone());
+                }
+            }
             extra.source = Some(current);
+            extra.schema_keys = schema_keys;
         }
         let value_height = frame.text_area_height(3, None);
         // Only gathered while a key is being typed: it reads every card.
@@ -1427,6 +1442,26 @@ impl CardViewTab {
         for row_index in 0..extra.rows.len() {
             let row_id = format!("{id}:extra{}", row_index + 1);
             let (field, value) = &mut extra.rows[row_index];
+            // A declared field gets the input its kind calls for, with its label instead of an editable key.
+            if let Some(declared) = schema.iter().find(|declared| declared.key.eq_ignore_ascii_case(field)) {
+                let input = draw_field_input(
+                    frame,
+                    &format!("{row_id}:v"),
+                    declared,
+                    value,
+                    form_x,
+                    row_y,
+                    form_width,
+                    value_height,
+                    self.tab_navigates_inside_form,
+                );
+                changed |= input.changed;
+                if let Some(shift) = input.tab {
+                    tab_delta = Some(if shift { -1 } else { 1 });
+                }
+                row_y += input.height + 12.0;
+                continue;
+            }
             let mut options = self.field_options("Key");
             options.height = Some(44.0);
             let key_field_id = format!("{row_id}:k");
@@ -1502,6 +1537,9 @@ impl CardViewTab {
         if changed {
             let mut object = JsonObject::new();
             for (field, value) in &extra.rows {
+                if value.trim().is_empty() && extra.schema_only_keys.contains(field) {
+                    continue;
+                }
                 let previous = extra.source.as_ref().and_then(|source| source.get(field));
                 object.insert(field.clone(), typed_extra_value(value, previous));
             }
@@ -1536,6 +1574,11 @@ impl CardViewTab {
             self.split_drag.remove(id);
         }
         delta
+    }
+
+    /// Development hook (`GAMETABLE_GAMEDEF_TAB=cards,select,extratab`): shows the Extra Data tab of the form.
+    pub fn show_extra_data_tab_for_development(&mut self) {
+        self.form_tab = FormTab::Extra;
     }
 
     /// Development hook (`GAMETABLE_GAMEDEF_TAB=cards,select,suggest`).

@@ -3,7 +3,7 @@
 //! the cards; this page says how to read, check, sort and filter them.
 
 use gametable_core::models::{
-    CardDefinition, FieldDefinition, FieldKind, KeyMerge, apply_key_merges, infer_field_schema,
+    CardDefinition, FieldDefinition, FieldKind, FieldValue, KeyMerge, apply_key_merges, infer_field_schema,
 };
 
 use crate::app::Frame;
@@ -16,9 +16,9 @@ use crate::ui::dropdown::DropdownOptions;
 use crate::ui::master_detail::{DETAIL_HEADER_HEIGHT, FormLayout, ListRow, MasterList, RowAction, RowLeading};
 use crate::ui::overlays::ConfirmResponse;
 use crate::ui::panel::clamp_selection;
-use crate::ui::text_field::TextFieldOptions;
+use crate::ui::text_field::{TextFieldOptions, text_field_height};
 use crate::ui::theme::{Weight, fixed};
-use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, ScrollbarStyle, ToggleOptions};
+use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle, ToggleOptions};
 
 const LIST_WIDTH: f32 = 300.0;
 /// How many cards whose value doesn't fit the field are named on the page.
@@ -458,6 +458,150 @@ impl FieldsTab {
     }
 }
 
+/// What drawing a declared field's input on a card's form reports back.
+pub struct FieldInputResponse {
+    pub changed: bool,
+    /// The height the input took, including an error line.
+    pub height: f32,
+    /// Tab (false) or Shift+Tab (true) was pressed in a text input that reports it.
+    pub tab: Option<bool>,
+}
+
+/// The value one step up or down from `text` for a number field (a blank value counts as 0). Whole numbers
+/// stay whole; a value that is not a number is left as it is.
+pub fn step_number(field: &FieldDefinition, text: &str, direction: i64) -> String {
+    match field.parse(text) {
+        Ok(None) => direction.to_string(),
+        Ok(Some(FieldValue::Integer(number))) => number.saturating_add(direction).to_string(),
+        Ok(Some(FieldValue::Decimal(number))) => {
+            let stepped = number + direction as f64;
+            if stepped.fract() == 0.0 { format!("{stepped:.0}") } else { stepped.to_string() }
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// How a yes/no value is written: in the card's own spelling if it has one (`yes`/`no`), else `true`/`false`.
+pub fn flag_text(previous: &str, on: bool) -> String {
+    let uses_yes_no = matches!(previous.trim().to_ascii_lowercase().as_str(), "yes" | "no");
+    match (uses_yes_no, on) {
+        (true, true) => "yes",
+        (true, false) => "no",
+        (false, true) => "true",
+        (false, false) => "false",
+    }
+    .to_string()
+}
+
+/// The input for one declared field of a card: the field's kind picks the widget (a one-line box, a long
+/// text area, a number box with - and + buttons, a Yes/No list or a list of the choices), and a value that
+/// does not fit the kind shows an error under it. The label is the field's.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_field_input(
+    frame: &mut Frame,
+    id: &str,
+    field: &FieldDefinition,
+    value: &mut String,
+    x: f32,
+    y: f32,
+    width: f32,
+    long_text_height: f32,
+    tab_reported: bool,
+) -> FieldInputResponse {
+    const INPUT_HEIGHT: f32 = 44.0;
+    const ERROR_LINE_HEIGHT: f32 = 20.0;
+    let error = field.parse(value).err().map(|problem| format!("This value is {}", problem.message));
+    let error = error.as_deref();
+    let label = if field.label.is_empty() { field.key.as_str() } else { field.label.as_str() };
+    let mut response = FieldInputResponse { changed: false, height: INPUT_HEIGHT, tab: None };
+    let text_options = |trailing_width: f32| TextFieldOptions {
+        height: Some(INPUT_HEIGHT),
+        custom_tab: tab_reported,
+        error,
+        trailing_width,
+        ..TextFieldOptions::label(label)
+    };
+    let dropdown_options =
+        DropdownOptions { label: Some(label), height: Some(INPUT_HEIGHT), ..DropdownOptions::default() };
+    match field.kind {
+        FieldKind::Text => {
+            let outcome = frame.text_field(id, x, y, width, value, &text_options(0.0));
+            response.changed = outcome.changed;
+            response.tab = outcome.tab;
+            response.height = text_field_height(Some(INPUT_HEIGHT), error);
+        }
+        FieldKind::LongText => {
+            let options = TextFieldOptions { custom_tab: tab_reported, error, ..TextFieldOptions::label(label) };
+            let outcome = frame.text_area(id, x, y, width, long_text_height, value, &options);
+            response.changed = outcome.changed;
+            response.tab = outcome.tab;
+            response.height = long_text_height + if error.is_some() { ERROR_LINE_HEIGHT } else { 0.0 };
+        }
+        FieldKind::Integer | FieldKind::Decimal => {
+            let allow_point = field.kind == FieldKind::Decimal;
+            let accepts =
+                move |typed: &str| typed.chars().all(|c| c.is_ascii_digit() || c == '-' || (allow_point && c == '.'));
+            let options = TextFieldOptions { filter: Some(&accepts), ..text_options(76.0) };
+            let outcome = frame.text_field(id, x, y, width, value, &options);
+            response.changed = outcome.changed;
+            response.tab = outcome.tab;
+            response.height = text_field_height(Some(INPUT_HEIGHT), error);
+            for (direction, icon, offset, tooltip) in [(-1, "remove", 72.0, "One less"), (1, "add", 38.0, "One more")] {
+                let step_id = format!("{id}:step{direction}");
+                let step_options = IconButtonOptions::tooltip(tooltip).id(&step_id);
+                if frame.icon_button(icon, x + width - offset, y + 2.0, &step_options) {
+                    *value = step_number(field, value, direction);
+                    response.changed = true;
+                }
+            }
+        }
+        FieldKind::Flag => {
+            let choices = [Choice::new("", "(not set)"), Choice::new("yes", "Yes"), Choice::new("no", "No")];
+            let selected = match field.parse(value) {
+                Ok(Some(FieldValue::Flag(true))) => "yes",
+                Ok(Some(FieldValue::Flag(false))) => "no",
+                _ => "",
+            };
+            let picked = frame.dropdown(id, x, y, width, &choices, selected, &dropdown_options);
+            if picked != selected {
+                *value = if picked.is_empty() { String::new() } else { flag_text(value, picked == "yes") };
+                response.changed = true;
+            }
+        }
+        FieldKind::Choice => {
+            let mut choices: Vec<Choice<String>> = vec![Choice::new(String::new(), "(not set)")];
+            choices.extend(field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone())));
+            let typed = value.trim().to_string();
+            let selected = match field.choices.iter().find(|choice| choice.eq_ignore_ascii_case(&typed)) {
+                Some(choice) => choice.clone(),
+                None => {
+                    if !typed.is_empty() {
+                        choices.push(Choice::new(typed.clone(), format!("{typed} (not in the list)")));
+                    }
+                    typed
+                }
+            };
+            let picked = frame.dropdown(id, x, y, width, &choices, selected.clone(), &dropdown_options);
+            if picked != selected {
+                *value = picked;
+                response.changed = true;
+            }
+        }
+    }
+    // The dropdowns have no error line of their own.
+    if let (Some(error), FieldKind::Flag | FieldKind::Choice) = (error, field.kind) {
+        let palette = frame.palette();
+        frame.text(
+            error,
+            x + 4.0,
+            y + INPUT_HEIGHT + 2.0,
+            TextOptions::new().width(width).size(12.0).color(palette.error),
+        );
+        response.height += ERROR_LINE_HEIGHT;
+    }
+    response
+}
+
 /// Whether `card` has a value that doesn't fit `field` (used by the Problems page).
 pub fn card_has_misfit(field: &FieldDefinition, card: &CardDefinition) -> bool {
     field.value_of(card).is_some_and(|outcome| outcome.is_err())
@@ -471,6 +615,26 @@ mod tests {
     fn choices_are_split_trimmed_and_deduplicated_ignoring_case() {
         assert_eq!(parse_choices("Common, Rare ,, rare,Epic"), ["Common", "Rare", "Epic"]);
         assert!(parse_choices("  ,  ").is_empty());
+    }
+
+    #[test]
+    fn number_steps_keep_whole_numbers_whole_and_start_blank_values_at_the_step() {
+        let whole = FieldDefinition::new("cost", FieldKind::Integer);
+        assert_eq!(step_number(&whole, "3", 1), "4");
+        assert_eq!(step_number(&whole, " 0 ", -1), "-1");
+        assert_eq!(step_number(&whole, "", 1), "1");
+        assert_eq!(step_number(&whole, "x", 1), "x", "text that is not a number is left alone");
+        let decimal = FieldDefinition::new("weight", FieldKind::Decimal);
+        assert_eq!(step_number(&decimal, "1.5", 1), "2.5");
+        assert_eq!(step_number(&decimal, "2.0", 1), "3");
+    }
+
+    #[test]
+    fn a_flag_keeps_the_spelling_the_card_already_uses() {
+        assert_eq!(flag_text("yes", false), "no");
+        assert_eq!(flag_text("No", true), "yes");
+        assert_eq!(flag_text("true", false), "false");
+        assert_eq!(flag_text("", true), "true");
     }
 
     #[test]
