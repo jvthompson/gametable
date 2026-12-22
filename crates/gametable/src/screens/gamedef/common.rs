@@ -76,6 +76,14 @@ impl StableKeys {
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
     pub fn key(&self, index: usize) -> u64 {
         self.keys[index]
     }
@@ -87,6 +95,12 @@ impl StableKeys {
     /// After `move_item(list, from, to)`.
     pub fn moved(&mut self, from: usize, to: usize) {
         crate::ui::components::move_item(&mut self.keys, from, to);
+    }
+
+    /// After an item was inserted at `index`: it gets a new key and the rest keep theirs.
+    pub fn inserted(&mut self, index: usize) {
+        let index = index.min(self.keys.len());
+        self.keys.insert(index, StableKeys::new_key());
     }
 
     pub fn removed(&mut self, index: usize) {
@@ -254,10 +268,32 @@ impl Frame<'_> {
     ) -> (f32, bool) {
         let palette = self.palette();
         let height = 40.0;
+        // The button keeps its room; the count and the (i) are left out when the title leaves no space
+        // (a long list name, or large interface text).
+        let button_options = action.as_ref().map(|action| ButtonOptions {
+            variant: ButtonVariant::Tonal,
+            icon: action.icon,
+            id: Some(action.id),
+            disabled: action.disabled,
+            ..ButtonOptions::default()
+        });
+        let button_width = match (&action, &button_options) {
+            (Some(action), Some(options)) => self.button_width(action.label, options),
+            _ => 0.0,
+        };
+        let limit = x + width - if action.is_some() { button_width + 8.0 } else { 0.0 };
         let mut text_x = x;
-        self.text(title, text_x, y, TextOptions::new().size(16.0).medium().middle_of(height));
-        text_x += self.text_width(title, 16.0, Weight::Medium) + 8.0;
-        if let Some(count) = count {
+        let title_width = self.text_width(title, 16.0, Weight::Medium).min((limit - x).max(0.0));
+        self.text(
+            title,
+            text_x,
+            y,
+            TextOptions::new().size(16.0).medium().middle_of(height).width(title_width + 1.0).ellipsis(),
+        );
+        text_x += title_width + 8.0;
+        if let Some(count) = count
+            && text_x + self.text_width(&count.to_string(), 12.0, Weight::Medium) + 14.0 <= limit
+        {
             let label = count.to_string();
             let pill_width = self.text_width(&label, 12.0, Weight::Medium) + 14.0;
             self.fill_rect(
@@ -278,19 +314,13 @@ impl Frame<'_> {
             self.text(&label, text_x, y, options);
             text_x += pill_width + 8.0;
         }
-        if let Some(info) = info {
+        if let Some(info) = info
+            && text_x + 24.0 <= limit
+        {
             self.info_icon(&format!("{id}:info"), text_x, y + (height - 18.0) / 2.0, info);
         }
         let mut clicked = false;
-        if let Some(action) = action {
-            let options = ButtonOptions {
-                variant: ButtonVariant::Tonal,
-                icon: action.icon,
-                id: Some(action.id),
-                disabled: action.disabled,
-                ..ButtonOptions::default()
-            };
-            let button_width = self.button_width(action.label, &options);
+        if let (Some(action), Some(options)) = (action, button_options) {
             clicked =
                 self.button(action.label, x + width - button_width, y, Some(button_width), Some(height), &options);
         }
@@ -453,5 +483,21 @@ impl Frame<'_> {
             list.set_program(FragmentProgram::Plain);
         }
         Some(true)
+    }
+}
+
+#[cfg(test)]
+mod stable_key_tests {
+    use super::*;
+
+    #[test]
+    fn an_inserted_item_gets_a_new_key_and_the_rest_keep_theirs() {
+        let mut keys = StableKeys::default();
+        keys.sync(3);
+        let (first, second, third) = (keys.key(0), keys.key(1), keys.key(2));
+        keys.inserted(1);
+        assert_eq!(keys.len(), 4);
+        assert_eq!((keys.key(0), keys.key(2), keys.key(3)), (first, second, third));
+        assert!(![first, second, third].contains(&keys.key(1)));
     }
 }

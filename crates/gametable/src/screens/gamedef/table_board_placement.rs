@@ -33,7 +33,7 @@ use crate::graphics::draw_list::{Color, StencilCompare};
 use crate::graphics::tessellation::DrawMode;
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::board_zone_placement::{draw_zone_stand_in, placeable_zones};
-use crate::screens::gamedef::common::{PAD, column, display_card_backs};
+use crate::screens::gamedef::common::{PAD, display_card_backs};
 use crate::screens::gamedef::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
 use crate::table::board_layout::{
     BoardOnTable, board_size, has_placed_boards, layout_boards, rect_around, seat_mirrors_its_boards, seat_origin_xs,
@@ -611,6 +611,45 @@ impl TableBoardEditor {
         self.player_count = count.clamp(1, MAXIMUM_PREVIEW_PLAYERS);
     }
 
+    /// Puts a board on the table for every seat (or at the shared spot), as "Add To Table" does.
+    pub fn put_on_table(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize) {
+        self.adding_for = None;
+        self.place_board(frame, model, index);
+    }
+
+    /// Opens the "Add To Table" board picker (the toolbar's button).
+    pub fn open_add_to_table_picker(&mut self, model: &mut EditorModel) {
+        self.add_at = (WORLD_W / 2.0, WORLD_H / 2.0);
+        self.run_menu_action(model, TableMenuAction::AddToTable { for_player: None });
+    }
+
+    fn every_seat_placement(board_index: usize) -> PlacementRef {
+        PlacementRef { board_index, owner: PlacementOwner::EverySeat }
+    }
+
+    /// Turns the board's every-seat placement a quarter turn.
+    pub fn turn_on_table(&mut self, model: &mut EditorModel, board_index: usize) {
+        self.run_menu_action(model, TableMenuAction::Turn(TableBoardEditor::every_seat_placement(board_index)));
+    }
+
+    /// Switches whether the F12 toggle shows and hides the board's every-seat placement.
+    pub fn switch_toggleable(&mut self, model: &mut EditorModel, board_index: usize) {
+        self.run_menu_action(
+            model,
+            TableMenuAction::SwitchToggleable(TableBoardEditor::every_seat_placement(board_index)),
+        );
+    }
+
+    /// Locks a shared board to the middle of the table, or frees it.
+    pub fn switch_center_lock(&mut self, model: &mut EditorModel, board_index: usize) {
+        self.run_menu_action(model, TableMenuAction::SwitchCenterLock(board_index));
+    }
+
+    /// Takes the board's every-seat placement off the table.
+    pub fn take_off_table(&mut self, model: &mut EditorModel, board_index: usize) {
+        self.run_menu_action(model, TableMenuAction::TakeOff(TableBoardEditor::every_seat_placement(board_index)));
+    }
+
     /// Draws the Table Preview in the detail pane. `selected` is the board selected in the list
     /// (0-based); returns a board clicked on the table, to select it.
     #[allow(clippy::too_many_arguments)]
@@ -624,11 +663,11 @@ impl TableBoardEditor {
         width: f32,
         height: f32,
     ) -> Option<usize> {
-        let (column_x, column_width) = column(x, width);
-        let header_y = y + PAD;
+        let (column_x, column_width) = (x + PAD, width - 2.0 * PAD);
+        let header_y = y + PAD / 2.0;
         let header_height = self.draw_header(frame, column_x, header_y, column_width);
         let canvas_y = header_y + header_height + 12.0;
-        let canvas_height = (y + height - PAD - canvas_y).max(100.0);
+        let canvas_height = (y + height - PAD / 2.0 - canvas_y).max(100.0);
         let clicked = self.draw_canvas(frame, model, selected, x + PAD, canvas_y, width - 2.0 * PAD, canvas_height);
         self.show_menu_and_picker(frame, model);
         clicked

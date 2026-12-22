@@ -16,14 +16,17 @@ use crate::data::gamedef_ops::rename_tag_group_in_cards;
 use crate::data::image_resolver::resolve_bare_image_path;
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::common::{
-    FIELD_HEIGHT, FileImport, GAP, ImportResponse, PAD, SECTION_GAP, SectionAction, StableKeys, column,
-    orientation_choices,
+    FIELD_HEIGHT, FileImport, GAP, ImportResponse, PAD, SectionAction, StableKeys, orientation_choices,
 };
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH};
 use crate::ui::components::{CHIP_HEIGHT, Flow, Reorder, move_item};
-use crate::ui::context::RegionOptions;
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
 use crate::ui::dropdown::DropdownOptions;
+use crate::ui::master_detail::{
+    DETAIL_HEADER_HEIGHT, FormLayout, ListRow, MasterList, RowAction, RowLeading, place_form_card,
+};
+use crate::ui::panel::clamp_selection;
 use crate::ui::text_field::{TextFieldOptions, text_field_height};
 use crate::ui::theme::{Weight, with_alpha};
 use crate::ui::widgets::{BUTTON_HEIGHT, ButtonOptions, ButtonVariant, Choice, IconButtonOptions, ScrollbarStyle};
@@ -49,17 +52,39 @@ struct ChipDragState {
     dragging: Option<usize>,
 }
 
-/// A tag group's body height last frame (for its drag handle row).
-#[derive(Debug, Default)]
-struct BodyHeight(f32);
+/// What one card back's row reported.
+struct BackRow {
+    height: f32,
+    delete: bool,
+    make_default: bool,
+}
+
+/// One of the General pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneralSection {
+    Overview,
+    Colors,
+    CardBacks,
+    Tags,
+}
+
+impl GeneralSection {
+    pub fn id(self) -> &'static str {
+        match self {
+            GeneralSection::Overview => "overview",
+            GeneralSection::Colors => "colors",
+            GeneralSection::CardBacks => "backs",
+            GeneralSection::Tags => "tags",
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct SettingsTab {
     back_keys: StableKeys,
     game_color_keys: StableKeys,
     group_keys: StableKeys,
-    new_group_name: String,
-    expanded: HashMap<u64, bool>,
+    selected_group: Option<u64>,
     new_tag: HashMap<u64, String>,
     duplicate_tag: HashMap<u64, bool>,
     import: Option<(FileImport, ImportTarget)>,
@@ -71,8 +96,16 @@ fn chip_width(frame: &mut Frame, tag: &str) -> f32 {
 }
 
 impl SettingsTab {
-    /// One card back's row: handle, thumbnail (click to choose an image), name and orientation,
-    /// delete. Returns (height, delete clicked).
+    /// Selects a tag group (the Ctrl+K jump).
+    pub fn select_group(&mut self, model: &EditorModel, index: usize) {
+        self.group_keys.sync(model.game.tag_groups.len());
+        if index < self.group_keys.len() {
+            self.selected_group = Some(self.group_keys.key(index));
+        }
+    }
+
+    /// One card back's row: handle, thumbnail (click to choose an image), name, orientation and
+    /// the Default badge or Make default button, delete.
     #[allow(clippy::too_many_arguments)]
     fn draw_card_back_row(
         &mut self,
@@ -84,15 +117,16 @@ impl SettingsTab {
         x: f32,
         y: f32,
         width: f32,
-    ) -> (f32, bool) {
+    ) -> BackRow {
         let palette = frame.palette();
         let key = self.back_keys.key(index);
         let id = format!("gs:back:{key}");
-        let height = THUMB_HEIGHT + 16.0;
+        let fields_height = 2.0 * FIELD_HEIGHT + GAP;
+        let height = (THUMB_HEIGHT + 16.0).max(fields_height + 16.0);
         reorder.handle(frame, index, x - 4.0, y + (height - 40.0) / 2.0, y, height);
 
         // Thumbnail: click to choose; a small clear button on hover.
-        let (thumb_x, thumb_y) = (x + 40.0, y + 8.0);
+        let (thumb_x, thumb_y) = (x + 40.0, y + (height - THUMB_HEIGHT) / 2.0);
         let path = back.image_path.as_deref().map(|bare| resolve_bare_image_path(folder, bare, None));
         let thumb = frame.ui.region(
             &format!("{id}:thumb"),
@@ -124,43 +158,56 @@ impl SettingsTab {
             self.import = Some((FileImport::image(frame, folder.to_string(), false), ImportTarget::BackImage(key)));
         }
 
+        // Name on one line; orientation and the default marker on the next.
         let field_x = thumb_x + THUMB_WIDTH + 16.0;
-        let field_y = y + (height - FIELD_HEIGHT) / 2.0;
         let right = x + width - 44.0;
-        let mut badge_width = 0.0;
-        if index == 0 {
-            badge_width = frame.text_width("Default", 12.0, Weight::Medium) + 16.0;
-            let badge_x = right - badge_width - 8.0;
-            frame.fill_rect(badge_x, y + (height - 24.0) / 2.0, badge_width, 24.0, 12.0, palette.secondary_container);
-            let options = TextOptions::new()
-                .width(badge_width)
-                .middle_of(height)
-                .size(12.0)
-                .medium()
-                .centered()
-                .color(palette.on_secondary_container);
-            frame.text("Default", badge_x, y, options);
-            badge_width += 8.0;
-        }
-        let field_width = right - badge_width - 8.0 - field_x - ORIENTATION_WIDTH - GAP;
+        let field_y = y + (height - fields_height) / 2.0;
         frame.text_field(
             &format!("{id}:name"),
             field_x,
             field_y,
-            field_width,
+            right - field_x,
             &mut back.name,
             &TextFieldOptions::label("Name"),
         );
+        let second_y = field_y + FIELD_HEIGHT + GAP;
         let options = DropdownOptions { label: Some("Orientation"), ..DropdownOptions::default() };
         back.orientation = frame.dropdown(
             &format!("{id}:orient"),
-            field_x + field_width + GAP,
-            field_y,
+            field_x,
+            second_y,
             ORIENTATION_WIDTH,
             &orientation_choices(),
             back.orientation,
             &options,
         );
+        let marker_x = field_x + ORIENTATION_WIDTH + GAP;
+        let mut make_default = false;
+        if index == 0 {
+            let badge_width = frame.text_width("Default", 12.0, Weight::Medium) + 16.0;
+            let badge_y = second_y + (FIELD_HEIGHT - 24.0) / 2.0;
+            frame.fill_rect(marker_x, badge_y, badge_width, 24.0, 12.0, palette.secondary_container);
+            let options = TextOptions::new()
+                .width(badge_width)
+                .middle_of(24.0)
+                .size(12.0)
+                .medium()
+                .centered()
+                .color(palette.on_secondary_container);
+            frame.text("Default", marker_x, badge_y, options);
+        } else {
+            let button_id = format!("{id}:makedefault");
+            let options = ButtonOptions::variant(ButtonVariant::Tonal).id(&button_id);
+            let button_width = frame.button_width("Make default", &options);
+            make_default = frame.button(
+                "Make default",
+                marker_x,
+                second_y + (FIELD_HEIGHT - BUTTON_HEIGHT) / 2.0,
+                Some(button_width),
+                None,
+                &options,
+            );
+        }
         let delete_id = format!("{id}:del");
         let delete = frame.icon_button(
             "delete_outline",
@@ -168,7 +215,7 @@ impl SettingsTab {
             y + (height - 40.0) / 2.0,
             &IconButtonOptions::tooltip("Remove Card Back").id(&delete_id),
         );
-        (height, delete)
+        BackRow { height, delete, make_default }
     }
 
     /// `T:drawTagChips`: a group's tags as removable chips, drag to reorder. Returns the height.
@@ -273,137 +320,165 @@ impl SettingsTab {
         flow.bottom() - y
     }
 
-    /// `T:drawTagGroup`: handle, collapse toggle, name (editable while expanded), delete; when
-    /// expanded, its chips and a new-tag field. Returns (height, delete clicked).
-    #[allow(clippy::too_many_arguments)]
-    fn draw_tag_group(
-        &mut self,
-        frame: &mut Frame,
-        model: &mut EditorModel,
-        reorder: &Reorder,
-        index: usize,
-        x: f32,
-        y: f32,
-        width: f32,
-    ) -> (f32, bool) {
-        let palette = frame.palette();
-        let key = self.group_keys.key(index);
-        let id = format!("gs:group:{key}");
-        let expanded = self.expanded.get(&key).copied().unwrap_or(false);
-        let header_height = 56.0;
-        let body_height = frame.ui.state::<BodyHeight>(&id).0;
-        let height = header_height + if expanded { body_height } else { 0.0 };
-        reorder.handle(frame, index, x - 4.0, y + 8.0, y, height);
-
-        let header_x = x + 40.0;
-        let header_width = width - 40.0 - 44.0;
-        let tag_count = model.game.tag_groups[index].tags.len();
-        let count = format!("{tag_count}{}", if tag_count == 1 { " tag" } else { " tags" });
-        if expanded {
-            let collapse_id = format!("{id}:exp");
-            if frame.icon_button(
-                "expand_more",
-                header_x,
-                y + 8.0,
-                &IconButtonOptions::tooltip("Collapse").id(&collapse_id),
-            ) {
-                self.expanded.insert(key, false);
-            }
-            let name_width = 360f32.min(header_width - 48.0 - 80.0);
-            let old_name = model.game.tag_groups[index].name.clone();
-            let mut name = old_name.clone();
-            frame.text_field(
-                &format!("{id}:name"),
-                header_x + 44.0,
-                y + 4.0,
-                name_width,
-                &mut name,
-                &TextFieldOptions::label("Group Name"),
-            );
-            if name != old_name {
-                if !old_name.is_empty() {
-                    rename_tag_group_in_cards(model.game.cards_mut(), &old_name, &name);
+    /// The tag groups list on the left of the Tags page.
+    fn draw_group_list(&mut self, frame: &mut Frame, model: &mut EditorModel, rect: Rect) {
+        let rows: Vec<ListRow> = model
+            .game
+            .tag_groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| {
+                let count = group.tags.len();
+                ListRow {
+                    key: self.group_keys.key(index),
+                    title: if group.name.is_empty() { "(unnamed group)".to_string() } else { group.name.clone() },
+                    subtitle: format!("{count}{}", if count == 1 { " tag" } else { " tags" }),
+                    leading: RowLeading::None,
+                    badge: None,
+                    can_duplicate: false,
                 }
-                model.game.tag_groups[index].name = name;
-            }
-            let options = TextOptions::new().size(12.0).middle_of(header_height).color(palette.on_surface_variant);
-            frame.text(&count, header_x + 44.0 + name_width + 12.0, y, options);
-        } else {
-            let name = &model.game.tag_groups[index].name;
-            let title = if name.is_empty() { "(unnamed group)".to_string() } else { name.clone() };
-            if frame.collapse_header(
-                &format!("{id}:hdr"),
-                &title,
-                header_x + 6.0,
-                y + 8.0,
-                header_width - 6.0,
-                40.0,
-                false,
-                Some(&count),
-            ) {
-                self.expanded.insert(key, true);
-            }
+            })
+            .collect();
+        let list = MasterList {
+            id: "gs:groups",
+            title: "Tag Groups",
+            add_label: "Add Group",
+            info: Some(
+                "Drag to reorder groups or the tags within them -- this also reorders their filter buttons and the \
+                 tag sections on each card.",
+            ),
+            rows: &rows,
+            selected: self.selected_group,
+            reorderable: true,
+            add_disabled: false,
+        };
+        let response = frame.master_list(&list, rect, |_, _, _, _| 0.0);
+        if response.add_clicked {
+            let name = unused_group_name(&model.game.tag_groups);
+            model.game.tag_groups.push(TagGroup { id: new_v4_uuid(), name, tags: Vec::new() });
+            self.group_keys.sync(model.game.tag_groups.len());
+            self.selected_group = Some(self.group_keys.key(model.game.tag_groups.len() - 1));
         }
-        let delete_id = format!("{id}:del");
-        let delete = frame.icon_button(
-            "delete_outline",
-            x + width - 40.0,
-            y + 8.0,
-            &IconButtonOptions::tooltip("Delete Group").id(&delete_id),
-        );
-        if !expanded {
-            return (height, delete);
+        if let Some(key) = response.clicked {
+            self.selected_group = Some(key);
         }
-
-        let (body_x, body_width) = (header_x + 44.0, width - 40.0 - 44.0 - 44.0);
-        let mut body_y = y + header_height + 4.0;
-        let chips_height =
-            SettingsTab::draw_tag_chips(frame, &id, &mut model.game.tag_groups[index].tags, body_x, body_y, body_width);
-        if chips_height > 0.0 {
-            body_y += chips_height + GAP;
+        if let Some((from, to)) = response.moved {
+            move_item(&mut model.game.tag_groups, from, to);
+            self.group_keys.moved(from, to);
         }
-        let error = self.duplicate_tag.get(&key).copied().unwrap_or(false).then_some("Tag already exists");
-        let field_width = 320f32.min(body_width - 48.0);
-        let text = self.new_tag.entry(key).or_default();
-        let options = TextFieldOptions { height: Some(40.0), error, ..TextFieldOptions::label("New tag") };
-        let field = frame.text_field(&format!("{id}:newtag"), body_x, body_y, field_width, text, &options);
-        if field.changed {
-            self.duplicate_tag.remove(&key);
+        if let Some((key, RowAction::Delete)) = response.row_action
+            && let Some(index) = self.group_keys.index_of(key)
+        {
+            self.delete_group(frame, model, index);
         }
-        let add_id = format!("{id}:addtag");
-        let add = frame.icon_button(
-            "add",
-            body_x + field_width + 4.0,
-            body_y,
-            &IconButtonOptions::tooltip("Add Tag").id(&add_id),
-        );
-        if field.submitted || add {
-            let trimmed = trim_lua_whitespace(self.new_tag.get(&key).map_or("", String::as_str)).to_string();
-            if !trimmed.is_empty() {
-                let tags = &mut model.game.tag_groups[index].tags;
-                if tags.contains(&trimmed) {
-                    self.duplicate_tag.insert(key, true);
-                } else {
-                    tags.push(trimmed);
-                    self.new_tag.insert(key, String::new());
-                    self.duplicate_tag.remove(&key);
-                }
-            }
-        }
-        body_y += text_field_height(Some(40.0), error) + GAP;
-        let body = body_y - (y + header_height);
-        frame.ui.state::<BodyHeight>(&id).0 = body;
-        (header_height + body, delete)
     }
 
-    /// `T:addGroup()`: a new empty group with a unique, non-empty name.
-    fn add_group(&mut self, model: &mut EditorModel) {
-        let trimmed = trim_lua_whitespace(&self.new_group_name).to_string();
-        if trimmed.is_empty() || model.game.tag_groups.iter().any(|group| group.name == trimmed) {
-            return;
+    /// Removes a group from the game. Cards keep the tags they have, so Undo restores everything.
+    fn delete_group(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize) {
+        let group = model.game.tag_groups.remove(index);
+        self.group_keys.removed(index);
+        let count = model.game.tag_groups.len();
+        self.selected_group = (count > 0).then(|| self.group_keys.key(index.min(count - 1)));
+        frame.ui.toast(&format!("Deleted tag group \"{}\". Undo with Ctrl+Z.", group.name), None);
+    }
+
+    /// One group's name and its tags (chips to drag into order, and a field to add more).
+    fn draw_group_detail(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize, rect: Rect) {
+        let key = self.group_keys.key(index);
+        let id = format!("gs:group:{key}");
+        let scroll_id = "gs:groupdetail";
+        let offset = frame.begin_scroll(scroll_id, rect.x, rect.y, rect.width, rect.height);
+        let (x, width) = (rect.x + PAD, rect.width - 2.0 * PAD);
+        let mut row_y = rect.y + PAD - offset;
+
+        let old_name = model.game.tag_groups[index].name.clone();
+        let title = if old_name.is_empty() { "(unnamed group)".to_string() } else { old_name.clone() };
+        let delete = frame.detail_header(&id, x, row_y, width, &title, "Delete");
+        row_y += DETAIL_HEADER_HEIGHT;
+
+        let mut layout = FormLayout::new(x, row_y, width, 420.0, 2, 16.0);
+        let mut name = old_name.clone();
+        let tag_count = model.game.tag_groups[index].tags.len();
+        place_form_card(frame, &mut layout, &format!("{id}:group"), "Group", |frame, x, y, width| {
+            frame.text_field(&format!("{id}:name"), x, y, width, &mut name, &TextFieldOptions::label("Group Name"));
+            let palette = frame.palette();
+            let count = format!("{tag_count}{}", if tag_count == 1 { " tag" } else { " tags" });
+            let options = TextOptions::new().width(width).color(palette.on_surface_variant);
+            frame.text(&count, x, y + FIELD_HEIGHT + GAP, options);
+            FIELD_HEIGHT + GAP + 22.0
+        });
+        if name != old_name {
+            if !old_name.is_empty() {
+                rename_tag_group_in_cards(model.game.cards_mut(), &old_name, &name);
+            }
+            model.game.tag_groups[index].name = name;
         }
-        model.game.tag_groups.push(TagGroup { id: new_v4_uuid(), name: trimmed, tags: Vec::new() });
-        self.new_group_name.clear();
+
+        let tags = &mut model.game.tag_groups[index].tags;
+        let new_tag = &mut self.new_tag;
+        let duplicate_tag = &mut self.duplicate_tag;
+        place_form_card(frame, &mut layout, &format!("{id}:tags"), "Tags", |frame, x, y, width| {
+            let mut used = 0.0;
+            let chips_height = SettingsTab::draw_tag_chips(frame, &id, tags, x, y, width);
+            if chips_height > 0.0 {
+                used += chips_height + GAP;
+            } else {
+                let palette = frame.palette();
+                let options = TextOptions::new().width(width).color(palette.on_surface_variant);
+                frame.text("No tags yet. Type one below and press Enter.", x, y, options);
+                used += 28.0;
+            }
+            let error = duplicate_tag.get(&key).copied().unwrap_or(false).then_some("Tag already exists");
+            let field_width = 320f32.min(width - 48.0);
+            let text = new_tag.entry(key).or_default();
+            let options = TextFieldOptions { height: Some(40.0), error, ..TextFieldOptions::label("New tag") };
+            let field = frame.text_field(&format!("{id}:newtag"), x, y + used, field_width, text, &options);
+            if field.changed {
+                duplicate_tag.remove(&key);
+            }
+            let add_id = format!("{id}:addtag");
+            let add = frame.icon_button(
+                "add",
+                x + field_width + 4.0,
+                y + used,
+                &IconButtonOptions::tooltip("Add Tag").id(&add_id),
+            );
+            if field.submitted || add {
+                let trimmed = trim_lua_whitespace(new_tag.get(&key).map_or("", String::as_str)).to_string();
+                if !trimmed.is_empty() {
+                    if tags.contains(&trimmed) {
+                        duplicate_tag.insert(key, true);
+                    } else {
+                        tags.push(trimmed);
+                        new_tag.insert(key, String::new());
+                        duplicate_tag.remove(&key);
+                    }
+                }
+            }
+            used + text_field_height(Some(40.0), error)
+        });
+
+        row_y = layout.bottom() + PAD;
+        frame.end_scroll(scroll_id, row_y + offset - rect.y, &ScrollbarStyle::default());
+        if delete {
+            self.delete_group(frame, model, index);
+        }
+    }
+
+    /// The Tags page: groups on the left, the selected group's tags on the right.
+    fn draw_tags_page(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
+        let keys: Vec<u64> = (0..model.game.tag_groups.len()).map(|index| self.group_keys.key(index)).collect();
+        clamp_selection(&mut self.selected_group, &keys);
+        let (list_rect, detail_rect) = frame.split_panes("gs:tags", x, y, width, height, 300.0);
+        frame.ui.push_clip(list_rect.x, list_rect.y, list_rect.width, list_rect.height);
+        self.draw_group_list(frame, model, list_rect);
+        frame.ui.pop_clip();
+        frame.ui.push_clip(detail_rect.x, detail_rect.y, detail_rect.width, detail_rect.height);
+        match self.selected_group.and_then(|key| self.group_keys.index_of(key)) {
+            Some(index) => self.draw_group_detail(frame, model, index, detail_rect),
+            None => frame.empty_detail(detail_rect, "Add a tag group to get started"),
+        }
+        frame.ui.pop_clip();
     }
 
     /// The "Game Colors" section: the game's named colours (drag to reorder, colour, name, delete)
@@ -539,167 +614,17 @@ impl SettingsTab {
         }
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
-        let palette = frame.palette();
-        self.back_keys.sync(model.game.card_backs.len());
-        self.game_color_keys.sync(model.game.game_colors.len());
-        self.group_keys.sync(model.game.tag_groups.len());
-        let offset = frame.begin_scroll("gs:scroll", x, y, width, height);
-        let (column_x, column_width) = column(x, width);
-        let mut row_y = y + PAD - offset;
-        let game = &mut model.game;
-
-        frame.text_field(
-            "gs:name",
-            column_x,
-            row_y,
-            column_width,
-            &mut game.name,
-            &TextFieldOptions::label("Game Name"),
-        );
-        row_y += FIELD_HEIGHT + GAP;
-
-        let (value, toggle_height) = frame.toggle_row(
-            "gs:scenarios",
-            "Contains Scenarios",
-            Some(
-                "Scenarios are named setups -- shared zones, starting cards, and cards placed on the table -- that \
-                 the host can load from the Game Menu during a session. Turn this on to edit them on the Scenarios \
-                 tab.",
-            ),
-            column_x,
-            row_y,
-            column_width,
-            game.has_scenarios,
-            false,
-        );
-        game.has_scenarios = value;
-        row_y += toggle_height + GAP;
-        let (value, toggle_height) = frame.toggle_row(
-            "gs:usestokens",
-            "Uses Tokens",
-            Some(
-                "Tokens are named, reusable images (investigator tokens, resource tokens, etc.) placed on the table \
-                 or drawn from a Token Bag. Turn this on to define them on the Tokens tab.",
-            ),
-            column_x,
-            row_y,
-            column_width,
-            game.uses_tokens,
-            false,
-        );
-        game.uses_tokens = value;
-        row_y += toggle_height + GAP;
-        let (value, toggle_height) = frame.toggle_row(
-            "gs:usescustomdice",
-            "Uses Custom Dice",
-            Some(
-                "Custom dice show amounts of your own glyphs (swords, coins, shields...) on their faces, as in                  Star Wars Destiny or Dice Masters. Turn this on to define them on the Custom Dice tab.",
-            ),
-            column_x,
-            row_y,
-            column_width,
-            game.uses_custom_dice,
-            false,
-        );
-        game.uses_custom_dice = value;
-        row_y += toggle_height + GAP;
-        let (value, toggle_height) = frame.toggle_row(
-            "gs:sameorient",
-            "Same Table Orientation For Everyone",
-            Some(
-                "Cooperative games: the shared table and any cards placed on it look the same for every player, \
-                 regardless of seat, instead of appearing mirrored/upside-down for players sitting \"across the \
-                 table.\"",
-            ),
-            column_x,
-            row_y,
-            column_width,
-            game.same_orientation_for_all,
-            false,
-        );
-        game.same_orientation_for_all = value;
-        row_y += toggle_height + SECTION_GAP;
-
-        // Card backs.
-        let action = SectionAction { label: "Add Card Back...", icon: Some("add"), id: "gs:addback", disabled: false };
-        let (header_height, add) = frame.section_header(
-            "gs:backs",
-            "Card Backs",
-            column_x,
-            row_y,
-            column_width,
-            Some(model.game.card_backs.len()),
-            Some(
-                "The first one is this game's default -- drag to reorder and change which one that is. Each card \
-                 can then pick a specific back (or \"Unique\") on the Cards tab.",
-            ),
-            Some(action),
-        );
-        if add {
-            self.import = Some((FileImport::image(frame, model.folder_path.clone(), false), ImportTarget::NewBack));
-        }
-        row_y += header_height + 4.0;
-        let reorder = Reorder::begin(frame, "gs:backs");
-        let mut remove_back = None;
-        let folder = model.folder_path.clone();
-        for index in 0..model.game.card_backs.len() {
-            if index > 0 {
-                frame.divider(column_x + 40.0, row_y, column_width - 40.0, None);
-            }
-            let mut back = model.game.card_backs[index].clone();
-            let (row_height, delete) =
-                self.draw_card_back_row(frame, &reorder, index, &mut back, &folder, column_x, row_y, column_width);
-            model.game.card_backs[index] = back;
-            if delete {
-                remove_back = Some(index);
-            }
-            row_y += row_height;
-        }
-        if let Some((from, to)) = reorder.finish(frame, column_x, column_width) {
-            move_item(&mut model.game.card_backs, from, to);
-            self.back_keys.moved(from, to);
-        }
-        if let Some(index) = remove_back {
-            model.game.card_backs.remove(index);
-            self.back_keys.removed(index);
-        }
-        if model.game.card_backs.is_empty() {
-            let options = TextOptions::new().middle_of(32.0).color(palette.on_surface_variant);
-            frame.text("No card backs yet.", column_x, row_y, options);
-            row_y += 32.0;
-        }
-        if model.game.cards().iter().any(|card| card.is_scenario_card) {
-            row_y += GAP;
-            let mut choices = vec![Choice::new(None, "(Use Default)")];
-            choices
-                .extend(model.game.card_backs.iter().map(|back| Choice::new(Some(back.id.clone()), back.name.clone())));
-            let options = DropdownOptions { label: Some("Scenario Card Back"), ..DropdownOptions::default() };
-            model.game.scenario_card_back_id = frame.dropdown(
-                "gs:scenarioback",
-                column_x,
-                row_y,
-                360f32.min(column_width),
-                &choices,
-                model.game.scenario_card_back_id.clone(),
-                &options,
-            );
-            row_y += FIELD_HEIGHT + 4.0;
-            let options = TextOptions::new().width(column_width).size(12.0).color(palette.on_surface_variant);
-            frame.text(
-                "The back shown for cards marked \"Scenario Card\" on the Cards tab, unless a card picks its own.",
-                column_x,
-                row_y,
-                options,
-            );
-            row_y += 20.0;
-        }
-        row_y += SECTION_GAP;
-
-        row_y += self.draw_game_colors(frame, model, column_x, row_y, column_width) + SECTION_GAP;
-
-        // Table colours: optional per-game defaults; cleared, a player's own Settings choice (or
-        // the app's default) applies.
+    /// Table colors: optional per-game defaults; cleared, a player's own Settings choice (or the
+    /// app's default) applies. Returns the height used.
+    fn draw_table_colors(
+        &mut self,
+        frame: &mut Frame,
+        model: &mut EditorModel,
+        column_x: f32,
+        top: f32,
+        column_width: f32,
+    ) -> f32 {
+        let mut row_y = top;
         let (header_height, _) = frame.section_header(
             "gs:tablecolors",
             "Table Colors",
@@ -735,60 +660,228 @@ impl SettingsTab {
             column_x,
             row_y,
             column_width,
-        ) + SECTION_GAP;
+        );
+        row_y - top
+    }
 
-        // Tag groups.
-        let (header_height, _) = frame.section_header(
-            "gs:groups",
-            "Tag Groups",
-            column_x,
-            row_y,
-            column_width,
-            Some(model.game.tag_groups.len()),
+    /// A switch with its explanation under it (not hidden in a tooltip). Returns the height used.
+    #[allow(clippy::too_many_arguments)]
+    fn feature_switch(
+        frame: &mut Frame,
+        id: &str,
+        label: &str,
+        description: &str,
+        value: &mut bool,
+        x: f32,
+        y: f32,
+        width: f32,
+    ) -> f32 {
+        let palette = frame.palette();
+        let (switched, toggle_height) = frame.toggle_row(id, label, None, x, y, width, *value, false);
+        *value = switched;
+        let options = TextOptions::new().width(width).size(12.0).color(palette.on_surface_variant);
+        frame.text(description, x, y + toggle_height, options);
+        toggle_height + frame.text_height(description, width, 12.0, Weight::Regular) + GAP
+    }
+
+    /// Overview: the name, how the table is shown, and the switches for the optional pages.
+    fn draw_overview(&mut self, frame: &mut Frame, model: &mut EditorModel, layout: &mut FormLayout) {
+        let game = &mut model.game;
+        place_form_card(frame, layout, "gs:game", "Game", |frame, x, y, width| {
+            frame.text_field("gs:name", x, y, width, &mut game.name, &TextFieldOptions::label("Game Name"));
+            let used = FIELD_HEIGHT + GAP;
+            used + SettingsTab::feature_switch(
+                frame,
+                "gs:sameorient",
+                "Same Table Orientation For Everyone",
+                "Cooperative games: the shared table and any cards placed on it look the same for every player, \
+                 regardless of seat, instead of appearing mirrored for players sitting across the table.",
+                &mut game.same_orientation_for_all,
+                x,
+                y + used,
+                width,
+            )
+        });
+        place_form_card(frame, layout, "gs:pages", "Optional pages", |frame, x, y, width| {
+            let mut used = 0.0;
+            used += SettingsTab::feature_switch(
+                frame,
+                "gs:scenarios",
+                "Contains Scenarios",
+                "Named setups (shared zones, starting cards, cards placed on the table) the host can load from the \
+                 Game Menu. Adds the Scenarios page.",
+                &mut game.has_scenarios,
+                x,
+                y + used,
+                width,
+            );
+            used += SettingsTab::feature_switch(
+                frame,
+                "gs:usestokens",
+                "Uses Tokens",
+                "Named, reusable images (investigator or resource tokens) placed on the table or drawn from a Token \
+                 Bag. Adds the Tokens page.",
+                &mut game.uses_tokens,
+                x,
+                y + used,
+                width,
+            );
+            used += SettingsTab::feature_switch(
+                frame,
+                "gs:usescustomdice",
+                "Uses Custom Dice",
+                "Dice that show amounts of your own glyphs (swords, coins, shields...) on their faces, as in Star \
+                 Wars Destiny or Dice Masters. Adds the Custom Dice page.",
+                &mut game.uses_custom_dice,
+                x,
+                y + used,
+                width,
+            );
+            used
+        });
+    }
+
+    /// Colors: the game's named colours, and the optional table colours.
+    fn draw_colors(&mut self, frame: &mut Frame, model: &mut EditorModel, layout: &mut FormLayout) {
+        place_form_card(frame, layout, "gs:gamecolorscard", "", |frame, x, y, width| {
+            self.draw_game_colors(frame, model, x, y, width)
+        });
+        place_form_card(frame, layout, "gs:tablecolorscard", "", |frame, x, y, width| {
+            self.draw_table_colors(frame, model, x, y, width)
+        });
+    }
+
+    /// Card Backs: the list (the first is the default) and the back for scenario cards.
+    fn draw_card_backs(&mut self, frame: &mut Frame, model: &mut EditorModel, layout: &mut FormLayout) {
+        place_form_card(frame, layout, "gs:backscard", "", |frame, x, y, width| {
+            self.draw_card_back_list(frame, model, x, y, width)
+        });
+        if model.game.cards().iter().any(|card| card.is_scenario_card) {
+            let palette = frame.palette();
+            place_form_card(frame, layout, "gs:scenariobackcard", "Scenario cards", |frame, x, y, width| {
+                let mut choices = vec![Choice::new(None, "(Use Default)")];
+                choices.extend(
+                    model.game.card_backs.iter().map(|back| Choice::new(Some(back.id.clone()), back.name.clone())),
+                );
+                let options = DropdownOptions { label: Some("Scenario Card Back"), ..DropdownOptions::default() };
+                model.game.scenario_card_back_id = frame.dropdown(
+                    "gs:scenarioback",
+                    x,
+                    y,
+                    width,
+                    &choices,
+                    model.game.scenario_card_back_id.clone(),
+                    &options,
+                );
+                let note =
+                    "The back shown for cards marked \"Scenario Card\" on the Cards page, unless a card picks its own.";
+                let options = TextOptions::new().width(width).size(12.0).color(palette.on_surface_variant);
+                frame.text(note, x, y + FIELD_HEIGHT + 4.0, options);
+                FIELD_HEIGHT + 4.0 + frame.text_height(note, width, 12.0, Weight::Regular)
+            });
+        }
+    }
+
+    /// The card backs, with an Add button. Returns the height used.
+    fn draw_card_back_list(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32) -> f32 {
+        let palette = frame.palette();
+        let action = SectionAction { label: "Add Card Back...", icon: Some("add"), id: "gs:addback", disabled: false };
+        let (header_height, add) = frame.section_header(
+            "gs:backs",
+            "Card Backs",
+            x,
+            y,
+            width,
+            Some(model.game.card_backs.len()),
             Some(
-                "Drag to reorder groups or the tags within them -- this also reorders their filter buttons and the \
-                 tag sections on each card.",
+                "The first one is this game's default -- drag to reorder, or use Make default. Each card can then \
+                 pick a specific back (or \"Unique\") on the Cards page.",
             ),
-            None,
+            Some(action),
         );
-        row_y += header_height + 4.0;
-        let reorder = Reorder::begin(frame, "gs:groups");
-        let mut remove_group = None;
-        for index in 0..model.game.tag_groups.len() {
+        if add {
+            self.import = Some((FileImport::image(frame, model.folder_path.clone(), false), ImportTarget::NewBack));
+        }
+        let mut row_y = y + header_height + 4.0;
+        let reorder = Reorder::begin(frame, "gs:backs");
+        let mut remove_back = None;
+        let mut make_default = None;
+        let folder = model.folder_path.clone();
+        for index in 0..model.game.card_backs.len() {
             if index > 0 {
-                frame.divider(column_x + 40.0, row_y, column_width - 40.0, None);
+                frame.divider(x + 40.0, row_y, width - 40.0, None);
             }
-            let (row_height, delete) =
-                self.draw_tag_group(frame, model, &reorder, index, column_x, row_y, column_width);
-            if delete {
-                remove_group = Some(index);
+            let mut back = model.game.card_backs[index].clone();
+            let row = self.draw_card_back_row(frame, &reorder, index, &mut back, &folder, x, row_y, width);
+            model.game.card_backs[index] = back;
+            if row.delete {
+                remove_back = Some(index);
             }
-            row_y += row_height;
+            if row.make_default {
+                make_default = Some(index);
+            }
+            row_y += row.height;
         }
-        if let Some((from, to)) = reorder.finish(frame, column_x, column_width) {
-            move_item(&mut model.game.tag_groups, from, to);
-            self.group_keys.moved(from, to);
+        if let Some((from, to)) = reorder.finish(frame, x, width) {
+            move_item(&mut model.game.card_backs, from, to);
+            self.back_keys.moved(from, to);
         }
-        if let Some(index) = remove_group {
-            model.game.tag_groups.remove(index);
-            self.group_keys.removed(index);
+        if let Some(index) = make_default {
+            move_item(&mut model.game.card_backs, index, 0);
+            self.back_keys.moved(index, 0);
         }
-        row_y += 8.0;
-        let field_width = 360f32.min(column_width - 40.0 - 48.0);
-        let options = TextFieldOptions { height: Some(40.0), ..TextFieldOptions::label("New tag group") };
-        let field =
-            frame.text_field("gs:newgroup", column_x + 40.0, row_y, field_width, &mut self.new_group_name, &options);
-        let add = frame.icon_button(
-            "add",
-            column_x + 40.0 + field_width + 4.0,
-            row_y,
-            &IconButtonOptions::tooltip("Add Tag Group").id("gs:addgroup"),
-        );
-        if field.submitted || add {
-            self.add_group(model);
+        if let Some(index) = remove_back {
+            model.game.card_backs.remove(index);
+            self.back_keys.removed(index);
         }
-        row_y += 40.0 + PAD;
-        frame.end_scroll("gs:scroll", row_y + offset - y, &ScrollbarStyle::default());
+        if model.game.card_backs.is_empty() {
+            let options = TextOptions::new().middle_of(32.0).color(palette.on_surface_variant);
+            frame.text("No card backs yet.", x, row_y, options);
+            row_y += 32.0;
+        }
+        row_y - y
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &mut self,
+        frame: &mut Frame,
+        model: &mut EditorModel,
+        section: GeneralSection,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) {
+        self.back_keys.sync(model.game.card_backs.len());
+        self.game_color_keys.sync(model.game.game_colors.len());
+        self.group_keys.sync(model.game.tag_groups.len());
+        if section == GeneralSection::Tags {
+            self.draw_tags_page(frame, model, x, y, width, height);
+            return;
+        }
+        let scroll_id = format!("gs:scroll:{}", section.id());
+        let offset = frame.begin_scroll(&scroll_id, x, y, width, height);
+        let mut layout = FormLayout::new(x + PAD, y + PAD - offset, width - 2.0 * PAD, 440.0, 2, 16.0);
+        match section {
+            GeneralSection::Overview => self.draw_overview(frame, model, &mut layout),
+            GeneralSection::Colors => self.draw_colors(frame, model, &mut layout),
+            GeneralSection::CardBacks => self.draw_card_backs(frame, model, &mut layout),
+            GeneralSection::Tags => {}
+        }
+        frame.end_scroll(&scroll_id, layout.bottom() + PAD + offset - y, &ScrollbarStyle::default());
         self.finish_import(frame, model);
     }
+}
+
+/// "New group", or "New group 2" and so on when that name is taken.
+fn unused_group_name(groups: &[TagGroup]) -> String {
+    let taken = |name: &str| groups.iter().any(|group| group.name == name);
+    let mut name = "New group".to_string();
+    let mut number = 2;
+    while taken(&name) {
+        name = format!("New group {number}");
+        number += 1;
+    }
+    name
 }

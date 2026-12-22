@@ -5,7 +5,7 @@ use gametable::app::Frame;
 use gametable::app::harness::UiHarness;
 use gametable::screens::gamedef::EditorModel;
 use gametable::screens::gamedef::common::StableKeys;
-use gametable::screens::gamedef::settings_tab::SettingsTab;
+use gametable::screens::gamedef::settings_tab::{GeneralSection, SettingsTab};
 use gametable_core::json::{decode, encode_indented};
 use gametable_core::models::{GameColor, GameDefinition};
 
@@ -25,7 +25,8 @@ fn the_general_tab_adds_and_deletes_game_colors() {
     let mut model = model();
     let mut tab = SettingsTab::default();
     {
-        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
+        let mut draw =
+            |frame: &mut Frame| tab.draw(frame, &mut model, GeneralSection::Colors, 0.0, 40.0, 1280.0, 680.0);
         harness.click_region("gs:addgamecolor", &mut draw);
         harness.click_region("gs:addgamecolor", &mut draw);
     }
@@ -33,7 +34,8 @@ fn the_general_tab_adds_and_deletes_game_colors() {
     assert!(model.game.game_colors.iter().all(|color| color.color_hex == "#808080"));
 
     let delete_region = {
-        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
+        let mut draw =
+            |frame: &mut Frame| tab.draw(frame, &mut model, GeneralSection::Colors, 0.0, 40.0, 1280.0, 680.0);
         harness.frame(|frame| draw(frame));
         let regions = harness.ui.recorded_regions.as_ref().unwrap();
         let mut deletes: Vec<&String> =
@@ -42,7 +44,8 @@ fn the_general_tab_adds_and_deletes_game_colors() {
         deletes[0].clone()
     };
     {
-        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
+        let mut draw =
+            |frame: &mut Frame| tab.draw(frame, &mut model, GeneralSection::Colors, 0.0, 40.0, 1280.0, 680.0);
         harness.click_region(&delete_region, &mut draw);
     }
     assert_eq!(model.game.game_colors.len(), 1);
@@ -56,7 +59,8 @@ fn a_table_color_can_be_picked_from_the_game_colors() {
     let mut tab = SettingsTab::default();
     {
         // Scrolled so the Table Colors section is in view.
-        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, -300.0, 1280.0, 1000.0);
+        let mut draw =
+            |frame: &mut Frame| tab.draw(frame, &mut model, GeneralSection::Colors, 0.0, -300.0, 1280.0, 1000.0);
         harness.click_region(&Frame::game_color_button_id("gs:tableColor"), &mut draw);
         harness.frame(|frame| draw(frame));
         harness.click_region(&Frame::game_color_row_id("gs:tableColor", 1), &mut draw);

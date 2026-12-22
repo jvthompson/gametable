@@ -25,8 +25,8 @@ use crate::data::gamedef_ops::write_game_definition;
 use crate::data::image_resolver::clear_existence_cache;
 use crate::graphics::webp;
 use crate::screens::gamedef::card_art_job::CardArtJob;
-use crate::ui::draw::TextOptions;
-use crate::ui::overlays::{ConfirmResponse, DialogSpec};
+use crate::screens::gamedef::progress_tray::{CancelButton, TraySlot, counted_entry, show_tray};
+use crate::ui::overlays::ConfirmResponse;
 
 type ConversionResult = Result<GroupConversion, String>;
 
@@ -318,7 +318,7 @@ impl ConvertToWebpFlow {
                     self.stage = Stage::ReadyToApply(converted);
                     return true;
                 }
-                job.show_progress(frame, "towebpprogress", "Converting to WebP");
+                job.show_progress(frame, TraySlot::ConvertToWebp, "Converting to WebP");
                 true
             }
             // The editor applies it this frame and calls `finish`.
@@ -334,18 +334,8 @@ impl ConvertToWebpFlow {
                 let done = deletion.files_done.load(Ordering::Relaxed);
                 let total = deletion.total;
                 let status = format!("Removing the original files: {done} of {total}");
-                let spec = DialogSpec {
-                    title: Some("Converting to WebP"),
-                    width: 420.0,
-                    dismissible: false,
-                    ..DialogSpec::default()
-                };
-                let progress = if total == 0 { None } else { Some(done as f32 / total as f32) };
-                frame.dialog("towebpdeleting", &spec, |frame, x, y, width| {
-                    frame.text(&status, x, y, TextOptions::new().width(width));
-                    frame.progress_bar(x, y + 28.0, width, 4.0, progress, None);
-                    40.0
-                });
+                let entry = counted_entry("Converting to WebP", &status, done, total, CancelButton::Hidden);
+                show_tray(frame, TraySlot::ConvertToWebp, &entry);
                 true
             }
             Stage::Finished { message } => !frame.alert_dialog("towebpdone", "Convert to WebP", message),

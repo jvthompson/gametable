@@ -112,6 +112,16 @@ impl Reorder {
         Reorder { id: id.to_string() }
     }
 
+    /// Records row `index`'s position without drawing its handle, for a row scrolled out of view
+    /// (the drop line still needs every row's place).
+    pub fn record_row(&self, frame: &mut Frame, index: usize, row_y: f32, row_height: f32) {
+        let state = frame.ui.state::<ReorderState>(&self.id);
+        if state.rows.len() <= index {
+            state.rows.resize(index + 1, (0.0, 0.0));
+        }
+        state.rows[index] = (row_y, row_height);
+    }
+
     /// Draws row `index`'s 40×40 handle at (`handle_x`, `handle_y`); the row spans `row_y`..+`row_height`.
     pub fn handle(&self, frame: &mut Frame, index: usize, handle_x: f32, handle_y: f32, row_y: f32, row_height: f32) {
         let state = frame.ui.state::<ReorderState>(&self.id);

@@ -6,7 +6,7 @@ use gametable::app::harness::UiHarness;
 use gametable::screens::gamedef::EditorModel;
 use gametable::screens::gamedef::common::StableKeys;
 use gametable::screens::gamedef::custom_dice_tab::{CustomDiceTab, dice_matching_search, draw_card_dice};
-use gametable::screens::gamedef::settings_tab::SettingsTab;
+use gametable::screens::gamedef::settings_tab::{GeneralSection, SettingsTab};
 use gametable_core::models::{CardDefinition, CustomDie, CustomDieColor, GameDefinition};
 
 fn model() -> EditorModel {
@@ -33,7 +33,8 @@ fn the_general_tab_turns_custom_dice_on() {
     let mut model = model();
     let mut tab = SettingsTab::default();
     {
-        let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
+        let mut draw =
+            |frame: &mut Frame| tab.draw(frame, &mut model, GeneralSection::Overview, 0.0, 40.0, 1280.0, 680.0);
         harness.click_region("gs:usescustomdice", &mut draw);
     }
     assert!(model.game.uses_custom_dice);
@@ -47,8 +48,8 @@ fn adds_glyphs_and_dice_and_removing_a_die_takes_it_off_cards() {
     let mut tab = CustomDiceTab::default();
     {
         let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
-        harness.click_region("cd:addglyph", &mut draw);
-        harness.click_region("cd:addglyph", &mut draw);
+        harness.click_region("cd:glyph:add", &mut draw);
+        harness.click_region("cd:glyph:add", &mut draw);
     }
     let ids: Vec<&str> = model.game.custom_glyphs.iter().map(|glyph| glyph.glyph_id.as_str()).collect();
     assert_eq!(ids, ["A", "B"], "each new glyph gets an unused id");
@@ -56,8 +57,8 @@ fn adds_glyphs_and_dice_and_removing_a_die_takes_it_off_cards() {
 
     {
         let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
-        harness.click_region("cd:subtab:2", &mut draw);
-        harness.click_region("cd:adddie", &mut draw);
+        harness.click_region("cd:mode:1", &mut draw);
+        harness.click_region("cd:die:add", &mut draw);
     }
     assert_eq!(model.game.custom_dice.len(), 1);
     assert_eq!(model.game.custom_dice[0].sides, 6);
@@ -73,7 +74,7 @@ fn adds_glyphs_and_dice_and_removing_a_die_takes_it_off_cards() {
             .as_ref()
             .unwrap()
             .keys()
-            .find(|id| id.starts_with("cd:d") && id.ends_with(":del"))
+            .find(|id| id.starts_with("cd:d") && id.ends_with(":delete"))
             .cloned()
             .expect("a delete button")
     };

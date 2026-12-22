@@ -17,9 +17,9 @@ use crate::graphics::draw_list::{Color, StencilCompare};
 use crate::graphics::tessellation::DrawMode;
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::board_zone_placement::{
-    BoardScreenRect, ZonePasteOutcome, ZonePlacementEditor, paste_zone_placements,
+    BoardScreenRect, ZonePasteOutcome, ZonePlacementEditor, has_unplaced_zones, paste_zone_placements,
 };
-use crate::screens::gamedef::common::{PAD, SectionAction, StableKeys, column};
+use crate::screens::gamedef::common::StableKeys;
 use crate::screens::gamedef::table_board_placement::{
     PreviewCamera, TableBoardEditor, board_display_name, board_kind_label, board_preview_border, canvas_rect,
     draw_center_marker,
@@ -27,16 +27,17 @@ use crate::screens::gamedef::table_board_placement::{
 use crate::screens::token_choosers::{ChooserResponse, TokenChooser};
 use crate::table::board_layout::board_size;
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw};
-use crate::ui::components::{Reorder, argb_color, move_item};
-use crate::ui::context::RegionOptions;
+use crate::ui::components::{argb_color, move_item};
+use crate::ui::context::{Rect, RegionOptions};
 use crate::ui::draw::TextOptions;
-use crate::ui::panel::{Pane, clamp_selection};
-use crate::ui::theme::with_alpha;
+use crate::ui::master_detail::{ListRow, MasterList, RowAction, RowLeading};
+use crate::ui::panel::clamp_selection;
+use crate::ui::theme::Weight;
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, ScrollbarStyle, SliderOptions};
 
-const LIST_WIDTH: f32 = 300.0;
-const ROW_HEIGHT: f32 = 56.0;
-const MODE_BAR_HEIGHT: f32 = 64.0;
+const LIST_WIDTH: f32 = 280.0;
+const TOOLBAR_HEIGHT: f32 = 52.0;
+const INSPECTOR_WIDTH: f32 = 300.0;
 
 /// A standard playing card, purely as a fixed size reference.
 fn reference_card() -> CardDefinition {
@@ -85,7 +86,6 @@ pub struct GameBoardTab {
     /// The reference card's position in the preview, as canvas fractions (never saved).
     card_fraction: (f32, f32),
     chooser: Option<(TokenChooser, ChooserTarget)>,
-    pending_remove: Option<usize>,
     zone_placement: ZonePlacementEditor,
     table_editor: TableBoardEditor,
     copied_zone_placements: Option<CopiedZonePlacements>,
@@ -98,6 +98,14 @@ impl Default for GameBoardTab {
 }
 
 impl GameBoardTab {
+    /// Selects the item at `index` (the Ctrl+K jump).
+    pub fn select_index(&mut self, model: &EditorModel, index: usize) {
+        self.keys.sync(model.game.game_boards.len());
+        if index < self.keys.len() {
+            self.selected = Some(self.keys.key(index));
+        }
+    }
+
     pub fn new() -> GameBoardTab {
         GameBoardTab {
             keys: StableKeys::default(),
@@ -105,7 +113,6 @@ impl GameBoardTab {
             preview: PreviewMode::Board,
             card_fraction: (0.5, 0.72),
             chooser: None,
-            pending_remove: None,
             zone_placement: ZonePlacementEditor::default(),
             table_editor: TableBoardEditor::default(),
             copied_zone_placements: None,
@@ -130,85 +137,67 @@ impl GameBoardTab {
         join_path(&[folder, "_playmats", &board.image_path])
     }
 
-    fn draw_list(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
-        let palette = frame.palette();
-        let action = SectionAction { label: "Add Board", icon: Some("add"), id: "gb:add", disabled: false };
-        let (header_height, add) = frame.section_header(
-            "gb:list",
-            "Game Boards",
-            x + 16.0,
-            y + 12.0,
-            width - 32.0,
-            Some(model.game.game_boards.len()),
-            None,
-            Some(action),
-        );
-        if add {
+    fn draw_list(&mut self, frame: &mut Frame, model: &mut EditorModel, rect: Rect) {
+        let rows: Vec<ListRow> = model
+            .game
+            .game_boards
+            .iter()
+            .enumerate()
+            .map(|(index, board)| {
+                let percent = format!("{}%", (board.scale * 100.0 + 0.5).floor() as i64);
+                ListRow {
+                    key: self.keys.key(index),
+                    title: board_display_name(board),
+                    subtitle: format!("{} · {percent}", board_kind_label(board.kind)),
+                    leading: RowLeading::Image(Some(GameBoardTab::board_image_path(&model.folder_path, board))),
+                    badge: board.is_on_table().then(|| "on table".to_string()),
+                    can_duplicate: true,
+                }
+            })
+            .collect();
+        let list = MasterList {
+            id: "gb",
+            title: "Boards",
+            add_label: "Add",
+            info: None,
+            rows: &rows,
+            selected: self.selected,
+            reorderable: true,
+            add_disabled: false,
+        };
+        let response = frame.master_list(&list, rect, |_, _, _, _| 0.0);
+        if response.add_clicked {
             self.chooser =
                 Some((TokenChooser::for_folder(Some(model.folder_path.clone()), "_playmats"), ChooserTarget::Add));
         }
-        let list_y = y + 12.0 + header_height + 8.0;
-        let list_height = y + height - list_y;
-        let offset = frame.begin_scroll("gb:list", x, list_y, width, list_height);
-        let reorder = Reorder::begin(frame, "gb:boards");
-        let mut row_y = list_y - offset;
-        let thumb = 40.0;
-        for index in 0..model.game.game_boards.len() {
-            let key = self.keys.key(index);
-            let board = &model.game.game_boards[index];
-            let (row_x, row_width) = (x + 8.0, width - 16.0);
-            let is_selected = self.selected == Some(key);
-            let region = frame.ui.region(
-                &format!("gb:row:{key}"),
-                row_x + 40.0,
-                row_y,
-                row_width - 40.0,
-                ROW_HEIGHT,
-                RegionOptions::hand(),
-            );
-            if is_selected {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, palette.secondary_container);
-            } else if region.hovered {
-                frame.fill_rect(row_x, row_y, row_width, ROW_HEIGHT, 8.0, with_alpha(palette.on_surface, 0.05));
-            }
-            reorder.handle(frame, index, row_x, row_y + (ROW_HEIGHT - 40.0) / 2.0, row_y, ROW_HEIGHT);
-            let path = GameBoardTab::board_image_path(&model.folder_path, board);
-            frame.image_preview_box(Some(&path), row_x + 42.0, row_y + (ROW_HEIGHT - thumb) / 2.0, thumb, thumb);
-            let foreground = if is_selected { palette.on_secondary_container } else { palette.on_surface };
-            let text_x = row_x + 42.0 + thumb + 12.0;
-            let mut name = TextOptions::new().width(row_x + row_width - 8.0 - text_x).ellipsis().color(foreground);
-            if is_selected {
-                name = name.medium();
-            }
-            frame.text(&board_display_name(board), text_x, row_y + 9.0, name);
-            let percent = format!("{}%", (board.scale * 100.0 + 0.5).floor() as i64);
-            let details = format!("{} · {percent}", board_kind_label(board.kind));
-            let on_table_icon = 16.0;
-            let options = TextOptions::new()
-                .width(row_x + row_width - 8.0 - text_x - on_table_icon - 4.0)
-                .ellipsis()
-                .size(12.0)
-                .color(palette.on_surface_variant);
-            frame.text(&details, text_x, row_y + 30.0, options);
-            if board.is_on_table() {
-                let icon_x = row_x + row_width - 8.0 - on_table_icon;
-                frame.icon("layers", icon_x, row_y + 30.0, on_table_icon, palette.on_surface_variant);
-            }
-            if region.clicked {
-                self.selected = Some(key);
-                frame.ui.blur();
-            }
-            row_y += ROW_HEIGHT + 2.0;
+        if let Some(key) = response.clicked {
+            self.selected = Some(key);
         }
-        if let Some((from, to)) = reorder.finish(frame, x + 8.0, width - 16.0) {
+        if let Some((from, to)) = response.moved {
             move_item(&mut model.game.game_boards, from, to);
             self.keys.moved(from, to);
         }
-        frame.end_scroll(
-            "gb:list",
-            model.game.game_boards.len() as f32 * (ROW_HEIGHT + 2.0) + 12.0,
-            &ScrollbarStyle::default(),
-        );
+        if let Some((key, action)) = response.row_action
+            && let Some(index) = self.keys.index_of(key)
+        {
+            match action {
+                RowAction::Duplicate => {
+                    let copy = model.game.game_boards[index].clone();
+                    model.game.game_boards.push(copy);
+                    self.keys.sync(model.game.game_boards.len());
+                    self.selected = Some(self.keys.key(model.game.game_boards.len() - 1));
+                }
+                RowAction::Delete => self.remove_board(frame, model, index),
+            }
+        }
+    }
+
+    fn remove_board(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize) {
+        let removed = model.game.game_boards.remove(index);
+        self.keys.removed(index);
+        let count = model.game.game_boards.len();
+        self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
+        frame.ui.toast(&format!("Deleted board \"{}\". Undo with Ctrl+Z.", board_display_name(&removed)), None);
     }
 
     /// `T:drawTablePreview`: the board's size on the table (a shared board centred, a player
@@ -383,74 +372,114 @@ impl GameBoardTab {
         }
     }
 
-    /// `T:drawDetail`: no scroll here; the preview fills whatever space is left.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_detail(
-        &mut self,
-        frame: &mut Frame,
-        model: &mut EditorModel,
-        index: usize,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-    ) {
+    /// The toolbar: the Board / Table switch, and the actions for the current view.
+    fn draw_toolbar(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32) {
+        let palette = frame.palette();
+        frame.fill_rect(x, y, width, TOOLBAR_HEIGHT, 0.0, palette.surface);
+        frame.fill_rect(x, y + TOOLBAR_HEIGHT, width, 1.0, 0.0, palette.outline_variant);
+        let choices = [Choice::new(PreviewMode::Board, "Board"), Choice::new(PreviewMode::Table, "Table")];
+        self.preview = frame.segmented("gb:mode", x + 12.0, y + 10.0, 200.0, &choices, self.preview, Some(32.0), false);
+        let selected_index = self.selected.and_then(|key| self.keys.index_of(key));
+        let mut button_x = x + 12.0 + 200.0 + 16.0;
+        let button_y = y + (TOOLBAR_HEIGHT - 36.0) / 2.0;
+        match self.preview {
+            PreviewMode::Board => {
+                let Some(index) = selected_index else { return };
+                let id = format!("gb:{}", self.keys.key(index));
+                let add_id = format!("{id}:addzone");
+                let add_options = ButtonOptions::variant(ButtonVariant::Tonal)
+                    .icon("add")
+                    .id(&add_id)
+                    .disabled(!has_unplaced_zones(model, index))
+                    .tooltip("Place a zone on this board (or right-click the preview)");
+                let add_width = frame.button_width("Add zone...", &add_options);
+                if frame.button("Add zone...", button_x, button_y, Some(add_width), Some(36.0), &add_options) {
+                    self.zone_placement.open_add_zone_picker(model, index);
+                }
+                button_x += add_width + 8.0;
+                self.draw_copy_and_paste_zone_buttons(frame, model, index, &id, button_x, button_y - 2.0);
+            }
+            PreviewMode::Table => {
+                let add_options = ButtonOptions::variant(ButtonVariant::Tonal)
+                    .icon("add")
+                    .id("gb:addtotable")
+                    .disabled(model.game.game_boards.iter().all(|board| board.table_placement.is_some()))
+                    .tooltip("Put a board on the table (or right-click the table)");
+                let add_width = frame.button_width("Add to table...", &add_options);
+                if frame.button("Add to table...", button_x, button_y, Some(add_width), Some(36.0), &add_options) {
+                    self.table_editor.open_add_to_table_picker(model);
+                }
+            }
+        }
+    }
+
+    /// The Board view: a hint, then the board at its authored size with its zones.
+    fn draw_board_view(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize, rect: Rect) {
+        let palette = frame.palette();
+        let hint = TextOptions::new().size(12.0).width(rect.width - 24.0).ellipsis().color(palette.on_surface_variant);
+        frame.text(
+            "Right-click the preview to add a zone. Drag a zone to move it, or off the board to remove it. The loose card shows the size of a real card.",
+            rect.x + 12.0,
+            rect.y + 8.0,
+            hint,
+        );
+        let preview_y = rect.y + 32.0;
+        let preview_height = (rect.y + rect.height - 12.0 - preview_y).max(100.0);
+        let board = model.game.game_boards[index].clone();
+        let (board_rect, right_clicked) =
+            self.draw_board_preview(frame, model, &board, rect.x + 12.0, preview_y, rect.width - 24.0, preview_height);
+        self.zone_placement.draw_placed_zones(frame, model, index, board_rect);
+        if right_clicked {
+            let (mouse_x, mouse_y) = frame.ui.mouse();
+            self.zone_placement.open_menu(model, index, board_rect, mouse_x, mouse_y);
+        }
+        self.zone_placement.show_menu_and_picker(frame, model, index);
+    }
+
+    /// The inspector: the selected board's image, kind, scale, table placement and zones.
+    fn draw_inspector(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize, rect: Rect) {
+        let palette = frame.palette();
+        frame.fill_rect(rect.x, rect.y, rect.width, rect.height, 0.0, palette.surface);
+        frame.fill_rect(rect.x, rect.y, 1.0, rect.height, 0.0, palette.outline_variant);
         let key = self.keys.key(index);
         let id = format!("gb:{key}");
-        let (column_x, column_width) = column(x, width);
-        let mut row_y = y + PAD;
-        let thumb = 64.0;
+        let scroll_id = "gb:inspector";
+        let offset = frame.begin_scroll(scroll_id, rect.x, rect.y, rect.width, rect.height);
+        let (x, width) = (rect.x + 16.0, rect.width - 32.0);
+        let mut row_y = rect.y + 16.0 - offset;
+
+        let title = board_display_name(&model.game.game_boards[index]);
+        let title_options = TextOptions::new().size(16.0).medium().width(width).ellipsis();
+        frame.text(&title, x, row_y, title_options);
+        row_y += 32.0;
+
         let path = GameBoardTab::board_image_path(&model.folder_path, &model.game.game_boards[index]);
-        frame.image_preview_box(Some(&path), column_x, row_y, thumb, thumb);
+        frame.image_preview_box(Some(&path), x, row_y, 56.0, 56.0);
         let choose_id = format!("{id}:choose");
         let choose_options = ButtonOptions::variant(ButtonVariant::Outlined).id(&choose_id);
-        let choose_width = frame.button_width("Choose Image...", &choose_options);
-        if frame.button(
-            "Choose Image...",
-            column_x + thumb + 12.0,
-            row_y,
-            Some(choose_width),
-            Some(40.0),
-            &choose_options,
-        ) {
+        if frame.button("Replace image...", x + 68.0, row_y + 10.0, Some(width - 68.0), Some(36.0), &choose_options) {
             self.chooser = Some((
                 TokenChooser::for_folder(Some(model.folder_path.clone()), "_playmats"),
                 ChooserTarget::Replace(key),
             ));
         }
-        let copy_x = column_x + thumb + 12.0 + choose_width + 8.0;
-        self.draw_copy_and_paste_zone_buttons(frame, model, index, &id, copy_x, row_y);
-        let delete_id = format!("{id}:del");
-        let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id(&delete_id);
-        let delete_width = frame.button_width("Delete Board", &delete_options);
-        if frame.button(
-            "Delete Board",
-            column_x + column_width - delete_width,
-            row_y,
-            Some(delete_width),
-            Some(40.0),
-            &delete_options,
-        ) {
-            self.pending_remove = Some(index);
-        }
-        row_y += thumb + 16.0;
+        row_y += 56.0 + 16.0;
 
-        let options = TextOptions::new().size(12.0).medium().color(frame.palette().on_surface_variant);
-        frame.text("Kind", column_x, row_y, options);
-        let kinds = [Choice::new(BoardKind::Player, "Player Board"), Choice::new(BoardKind::Shared, "Shared Board")];
+        frame.text("Kind", x, row_y, TextOptions::new().size(12.0).medium().color(palette.on_surface_variant));
+        let kinds = [Choice::new(BoardKind::Player, "Player"), Choice::new(BoardKind::Shared, "Shared")];
         let kind = model.game.game_boards[index].kind;
         model.game.game_boards[index].kind =
-            frame.segmented(&format!("{id}:kind"), column_x, row_y + 18.0, 320.0, &kinds, kind, None, false);
-        row_y += 18.0 + 40.0 + 16.0;
+            frame.segmented(&format!("{id}:kind"), x, row_y + 18.0, width, &kinds, kind, Some(36.0), false);
+        row_y += 18.0 + 36.0 + 12.0;
 
         let format = |value: f32| format!("{}%", (value * 100.0 + 0.5).floor() as i64);
         let options = SliderOptions { step: Some(0.01), disabled: false };
         let (scale, _) = frame.slider_row(
             &format!("{id}:scale"),
             "Scale",
-            column_x,
+            x,
             row_y,
-            column_width.min(400.0),
+            width,
             model.game.game_boards[index].scale as f32,
             0.10,
             2.00,
@@ -460,77 +489,155 @@ impl GameBoardTab {
         if (scale as f64 - model.game.game_boards[index].scale).abs() > 1e-6 {
             model.game.game_boards[index].scale = scale as f64;
         }
-        row_y += 64.0 + 16.0;
-        let label_height = frame.group_label("Board Preview", column_x, row_y, column_width);
-        let hint =
-            TextOptions::new().size(12.0).width(column_width).ellipsis().color(frame.palette().on_surface_variant);
-        frame.text(
-            "Right-click the preview to add a zone. Drag a zone to move it, or off the board to remove it.",
-            column_x,
-            row_y + label_height + 2.0,
-            hint,
-        );
-        row_y += label_height + 2.0 + 20.0;
-        // The preview spans the whole pane and fills the height down to the gutter.
-        let preview_height = (y + height - PAD - row_y).max(100.0);
-        let board = model.game.game_boards[index].clone();
-        let (board_rect, right_clicked) =
-            self.draw_board_preview(frame, model, &board, x + PAD, row_y, width - 2.0 * PAD, preview_height);
-        self.zone_placement.draw_placed_zones(frame, model, index, board_rect);
-        if right_clicked {
-            let (mouse_x, mouse_y) = frame.ui.mouse();
-            self.zone_placement.open_menu(model, index, board_rect, mouse_x, mouse_y);
+        row_y += 64.0 + 8.0;
+
+        // On the table.
+        frame.divider(x, row_y, width, None);
+        row_y += 12.0;
+        row_y += frame.group_label("On the table", x, row_y, width) + 6.0;
+        let board = &model.game.game_boards[index];
+        let placement = board.table_placement.clone();
+        let separate: Vec<String> =
+            board.player_placements.iter().map(|placed| format!("Player {}", placed.player)).collect();
+        let is_shared = board.kind == BoardKind::Shared;
+        match placement {
+            None => {
+                let note = if separate.is_empty() { "Not on the table." } else { "No every-seat copy." };
+                frame.text(note, x, row_y, TextOptions::new().color(palette.on_surface_variant));
+                row_y += 24.0;
+                let put_on_id = format!("{id}:puton");
+                let options = ButtonOptions::variant(ButtonVariant::Tonal).id(&put_on_id);
+                if frame.button("Put on table", x, row_y, Some(width), Some(36.0), &options) {
+                    self.table_editor.put_on_table(frame, model, index);
+                }
+                row_y += 36.0 + 8.0;
+            }
+            Some(placement) => {
+                let note = if is_shared {
+                    if placement.unlocked_from_center {
+                        "Shared board, free to move."
+                    } else {
+                        "Shared board, locked to the centre."
+                    }
+                } else {
+                    "In front of every seat."
+                };
+                frame.text(note, x, row_y, TextOptions::new().color(palette.on_surface_variant));
+                row_y += 26.0;
+                let half = (width - 8.0) / 2.0;
+                let turn_id = format!("{id}:turn");
+                let turn_options = ButtonOptions::variant(ButtonVariant::Outlined).icon("rotate_right").id(&turn_id);
+                if frame.button("Turn 90°", x, row_y, Some(half), Some(36.0), &turn_options) {
+                    self.table_editor.turn_on_table(model, index);
+                }
+                let off_id = format!("{id}:takeoff");
+                let off_options = ButtonOptions::variant(ButtonVariant::Outlined).icon("close").id(&off_id);
+                if frame.button("Take off", x + half + 8.0, row_y, Some(half), Some(36.0), &off_options) {
+                    self.table_editor.take_off_table(model, index);
+                }
+                row_y += 36.0 + 4.0;
+                let (toggleable, height) = frame.toggle_row(
+                    &format!("{id}:toggleable"),
+                    "Can be toggled (F12)",
+                    Some("Players can show and hide this board with F12"),
+                    x,
+                    row_y,
+                    width,
+                    placement.toggleable,
+                    false,
+                );
+                if toggleable != placement.toggleable {
+                    self.table_editor.switch_toggleable(model, index);
+                }
+                row_y += height;
+                if is_shared {
+                    let (locked, height) = frame.toggle_row(
+                        &format!("{id}:lock"),
+                        "Locked to centre",
+                        Some("A locked shared board stays in the middle of the table"),
+                        x,
+                        row_y,
+                        width,
+                        !placement.unlocked_from_center,
+                        false,
+                    );
+                    if locked == placement.unlocked_from_center {
+                        self.table_editor.switch_center_lock(model, index);
+                    }
+                    row_y += height;
+                }
+            }
         }
-        self.zone_placement.show_menu_and_picker(frame, model, index);
+        if !separate.is_empty() {
+            let note = format!(
+                "Also placed separately for {}. Right-click one on the table to change it.",
+                separate.join(", ")
+            );
+            let note_options = TextOptions::new().width(width).size(12.0).color(palette.on_surface_variant);
+            frame.text(&note, x, row_y, note_options);
+            row_y += frame.text_height(&note, width, 12.0, Weight::Regular) + 8.0;
+        }
+
+        // Zones on this board.
+        row_y += 4.0;
+        frame.divider(x, row_y, width, None);
+        row_y += 12.0;
+        row_y += frame.group_label("Zones on this board", x, row_y, width) + 6.0;
+        let count = model.game.game_boards[index].zone_placements.len();
+        let text = if count == 1 { "1 zone placed.".to_string() } else { format!("{count} zones placed.") };
+        frame.text(&text, x, row_y, TextOptions::new().color(palette.on_surface_variant));
+        row_y += 28.0;
+
+        frame.divider(x, row_y, width, None);
+        row_y += 12.0;
+        let delete_id = format!("{id}:delete");
+        let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id(&delete_id);
+        let delete = frame.button("Delete board", x, row_y, None, Some(40.0), &delete_options);
+        row_y += 40.0 + 16.0;
+        frame.end_scroll(scroll_id, row_y + offset - rect.y, &ScrollbarStyle::default());
+        if delete {
+            self.remove_board(frame, model, index);
+        }
     }
 
     pub fn draw(&mut self, frame: &mut Frame, model: &mut EditorModel, x: f32, y: f32, width: f32, height: f32) {
-        let palette = frame.palette();
         self.keys.sync(model.game.game_boards.len());
-        frame.fill_rect(x, y, width, MODE_BAR_HEIGHT, 0.0, palette.surface_container);
-        let options = TextOptions::new().size(12.0).medium().color(palette.on_surface_variant);
-        frame.text("Preview", x + 16.0, y + 10.0, options);
-        let choices =
-            [Choice::new(PreviewMode::Board, "Board Preview"), Choice::new(PreviewMode::Table, "Table Preview")];
-        self.preview = frame.segmented("gb:mode", x + 16.0, y + 28.0, 320.0, &choices, self.preview, Some(32.0), false);
-        frame.fill_rect(x, y + MODE_BAR_HEIGHT, width, 1.0, 0.0, palette.outline_variant);
-
-        self.pending_remove = None;
         let keys: Vec<u64> = (0..model.game.game_boards.len()).map(|index| self.keys.key(index)).collect();
         clamp_selection(&mut self.selected, &keys);
         let selected_index = self.selected.and_then(|key| self.keys.index_of(key));
-        let list_y = y + MODE_BAR_HEIGHT + 1.0;
-        let table_preview = self.preview == PreviewMode::Table && !model.game.game_boards.is_empty();
+
+        self.draw_toolbar(frame, model, x, y, width);
+        let body_y = y + TOOLBAR_HEIGHT + 1.0;
+        let body_height = height - TOOLBAR_HEIGHT - 1.0;
+        let (list_rect, rest) = frame.split_panes("gb", x, body_y, width, body_height, LIST_WIDTH);
+        frame.ui.push_clip(list_rect.x, list_rect.y, list_rect.width, list_rect.height);
+        self.draw_list(frame, model, list_rect);
+        frame.ui.pop_clip();
+
+        // The canvas, and an inspector beside it when there is room.
+        let inspector_width = if rest.width >= 760.0 { INSPECTOR_WIDTH } else { 0.0 };
+        let canvas = Rect::new(rest.x, rest.y, rest.width - inspector_width, rest.height);
+        let inspector = Rect::new(canvas.x + canvas.width, rest.y, inspector_width, rest.height);
+        frame.ui.push_clip(canvas.x, canvas.y, canvas.width, canvas.height);
         let mut clicked_on_table = None;
-        frame.list_detail(
-            x,
-            list_y,
-            width,
-            height - MODE_BAR_HEIGHT - 1.0,
-            LIST_WIDTH,
-            selected_index.is_some() || table_preview,
-            "Add a game board to get started",
-            |frame, pane| match pane {
-                Pane::List(rect) => self.draw_list(frame, model, rect.x, rect.y, rect.width, rect.height),
-                Pane::Detail(rect) if table_preview => {
-                    clicked_on_table =
-                        self.table_editor.draw(frame, model, selected_index, rect.x, rect.y, rect.width, rect.height);
-                }
-                Pane::Detail(rect) => {
-                    if let Some(index) = selected_index {
-                        self.draw_detail(frame, model, index, rect.x, rect.y, rect.width, rect.height);
-                    }
-                }
-            },
-        );
+        if model.game.game_boards.is_empty() {
+            frame.empty_detail(canvas, "Add a game board to get started");
+        } else if self.preview == PreviewMode::Table {
+            clicked_on_table =
+                self.table_editor.draw(frame, model, selected_index, canvas.x, canvas.y, canvas.width, canvas.height);
+        } else if let Some(index) = selected_index {
+            self.draw_board_view(frame, model, index, canvas);
+        }
+        frame.ui.pop_clip();
+        if inspector_width > 0.0
+            && let Some(index) = selected_index
+        {
+            frame.ui.push_clip(inspector.x, inspector.y, inspector.width, inspector.height);
+            self.draw_inspector(frame, model, index, inspector);
+            frame.ui.pop_clip();
+        }
         if let Some(index) = clicked_on_table {
             self.selected = Some(self.keys.key(index));
-        }
-        if let Some(index) = self.pending_remove.take() {
-            model.game.game_boards.remove(index);
-            self.keys.removed(index);
-            let count = model.game.game_boards.len();
-            self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
         }
         if let Some((chooser, _)) = &mut self.chooser {
             match chooser.show(frame) {

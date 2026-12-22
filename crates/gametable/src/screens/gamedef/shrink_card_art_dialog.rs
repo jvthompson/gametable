@@ -13,6 +13,7 @@ use crate::app::Frame;
 use crate::data::card_art_files::card_art_groups;
 use crate::data::image_utils::{ShrinkOutcome, shrink_image_to_max_height};
 use crate::screens::gamedef::card_art_job::CardArtJob;
+use crate::screens::gamedef::progress_tray::TraySlot;
 use crate::ui::overlays::ConfirmResponse;
 
 /// The tallest card art may be after shrinking, in pixels.
@@ -123,6 +124,15 @@ impl ShrinkCardArtFlow {
         ShrinkCardArtFlow { stage: Stage::Confirming { paths: card_art_paths(folder_path, game) } }
     }
 
+    /// Development hook (`GAMETABLE_GAMEDEF_TAB=cards,shrinkart,startshrink`): starts shrinking as
+    /// if Shrink had been clicked.
+    pub fn start_without_confirming_for_development(&mut self) {
+        if let Stage::Confirming { paths } = &mut self.stage {
+            let paths = std::mem::take(paths);
+            self.stage = Stage::Running { job: ShrinkJob::start(paths, "shrink-card-art", shrink_one_file) };
+        }
+    }
+
     /// Draws the current dialog; false once the flow is over.
     pub fn show(&mut self, frame: &mut Frame) -> bool {
         match &mut self.stage {
@@ -161,7 +171,7 @@ impl ShrinkCardArtFlow {
                     self.stage = Stage::Finished { message };
                     return true;
                 }
-                job.show_progress(frame, "shrinkartprogress", "Shrinking Card Art");
+                job.show_progress(frame, TraySlot::ShrinkCardArt, "Shrinking Card Art");
                 true
             }
             Stage::Finished { message } => !frame.alert_dialog("shrinkartdone", "Shrink Card Art", message),

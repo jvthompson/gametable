@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use gametable_core::json::{JsonValue, encode_compact};
+use gametable_core::json::{JsonValue, decode, encode_compact};
 use gametable_core::models::{CardDefinition, GameDefinition};
 
 use super::local_ocr::TextLineCandidate;
@@ -20,6 +20,26 @@ pub fn extra_value_text(value: &JsonValue) -> String {
         JsonValue::Number(number) => number.to_string(),
         JsonValue::Bool(flag) => flag.to_string(),
         other => encode_compact(other).unwrap_or_default(),
+    }
+}
+
+/// The JSON value to store for text typed into an extra field: a field that held a number, a flag,
+/// a list or an object keeps that kind while the text still reads as one, so editing a card
+/// doesn't turn its numbers into strings.
+pub fn typed_extra_value(text: &str, previous: Option<&JsonValue>) -> JsonValue {
+    let as_text = || JsonValue::String(text.to_string());
+    match previous {
+        Some(JsonValue::Number(_)) => match text.trim().parse::<f64>() {
+            Ok(number) if number.is_finite() => JsonValue::Number(number),
+            _ => as_text(),
+        },
+        Some(JsonValue::Bool(_)) => match text.trim() {
+            "true" => JsonValue::Bool(true),
+            "false" => JsonValue::Bool(false),
+            _ => as_text(),
+        },
+        Some(JsonValue::Array(_)) | Some(JsonValue::Object(_)) => decode(text).unwrap_or_else(|_| as_text()),
+        _ => as_text(),
     }
 }
 
@@ -170,5 +190,27 @@ mod tests {
             custom.ends_with("Additional instructions for this field: Use \"Inkable\" or \"Uninkable\"."),
             "{custom}"
         );
+    }
+
+    #[test]
+    fn a_number_stays_a_number_while_it_reads_as_one() {
+        let was = JsonValue::Number(3.0);
+        assert_eq!(typed_extra_value("4", Some(&was)), JsonValue::Number(4.0));
+        assert_eq!(typed_extra_value("2.5", Some(&was)), JsonValue::Number(2.5));
+        assert_eq!(typed_extra_value("three", Some(&was)), JsonValue::String("three".into()));
+        // A field that held text stays text, even when it looks like a number.
+        assert_eq!(typed_extra_value("007", Some(&JsonValue::String("1".into()))), JsonValue::String("007".into()));
+        assert_eq!(typed_extra_value("5", None), JsonValue::String("5".into()));
+    }
+
+    #[test]
+    fn flags_and_lists_keep_their_kind() {
+        assert_eq!(typed_extra_value("false", Some(&JsonValue::Bool(true))), JsonValue::Bool(false));
+        let list = JsonValue::Array(vec![JsonValue::Number(1.0)]);
+        assert_eq!(
+            typed_extra_value("[1,2]", Some(&list)),
+            JsonValue::Array(vec![JsonValue::Number(1.0), JsonValue::Number(2.0)])
+        );
+        assert_eq!(typed_extra_value("[1,", Some(&list)), JsonValue::String("[1,".into()));
     }
 }

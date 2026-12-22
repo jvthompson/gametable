@@ -13,6 +13,7 @@ use crate::data::title_suggestion::{
 };
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::common::display_card_backs;
+use crate::screens::gamedef::progress_tray::{CancelButton, TrayEntry, TraySlot, show_tray};
 use crate::screens::gamedef::suggestion_review::{ReviewCards, ReviewRow, draw_review_rows};
 use crate::screens::gamedef::title_area_picker::{AreaLabels, TitleAreaPicker};
 use crate::screens::gamedef::title_suggestion_dialogs::claude_api_key;
@@ -409,21 +410,10 @@ impl SuggestExtraDataFlow {
             return true;
         }
         let message = if cancelled { "Stopping...".to_string() } else { format!("{done} of {total} cards") };
-        let actions = [DialogAction::text("Cancel").disabled(cancelled)];
-        let spec = DialogSpec {
-            title: Some("Suggesting Extra Data"),
-            width: 420.0,
-            actions: &actions,
-            dismissible: false,
-            ..DialogSpec::default()
-        };
-        let progress = if total == 0 { None } else { Some(done as f32 / total as f32) };
-        let response = frame.dialog("suggestextraprogress", &spec, |frame, x, y, width| {
-            frame.text(&message, x, y, TextOptions::new().width(width));
-            frame.progress_bar(x, y + 28.0, width, 4.0, progress, None);
-            40.0
-        });
-        if response == DialogResponse::Action(0) {
+        let cancel = if cancelled { CancelButton::Stopping } else { CancelButton::Available };
+        let fraction = if total == 0 { None } else { Some(done as f32 / total as f32) };
+        let entry = TrayEntry { title: "Suggesting Extra Data", status: &message, fraction, cancel };
+        if show_tray(frame, TraySlot::SuggestExtraData, &entry) {
             job.cancel();
         }
         true

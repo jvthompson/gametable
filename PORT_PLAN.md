@@ -877,6 +877,37 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
   token (they ignore its image). Tests: `gametable-core/tests/card_tokens.rs`, `tests/table_card_tokens.rs`. Not
   yet tried by hand in the app.
 
+### GDE rework (branch `gde_rework`, started 2026-12-21)
+Overhaul of the Game Definition Editor's layout and chrome; no data-model or file-format changes. Plan:
+`C:\Users\jvtho\.claude\plans\nifty-doodling-candy.md`; clickable design mockup (private artifact):
+https://claude.ai/artifact/Y3MwjC3ydjAJkjpxB4xeHB; feature checklist: `GDE_REWORK_PARITY.md`. Work stays on the branch until the user
+says to merge it. Decisions: left rail (collapsible to icons), Undo/Redo for everything in `gamedef.json`, confirmations only for
+actions that change files on disk (they cannot be undone), plus the extras in the plan (Problems page, safe renames, Ctrl+K,
+progress tray, remembered UI state, autosave recovery, and so on).
+- [x] Shell: header (unsaved dot, Undo, Redo, File menu, Save), grouped navigation rail (`ui/nav_rail.rs`), page enum replacing the
+      tab bar, optional pages shown dimmed with a "Turn on" prompt, Ctrl+S / Ctrl+Z / Ctrl+Y, `UndoHistory`
+      (`screens/gamedef/history.rs`)
+- [x] Shared pieces (`ui/master_detail.rs`): searchable, reorderable list with Add and a row menu, draggable divider, form cards
+      that fill the width, only visible rows drawn
+- [x] Pages on them: Tokens, Sets, Zones, Custom Dice (one Dice/Glyphs switch), Boards (toolbar plus inspector), Scenarios (list and
+      one-row header; placement toolbar has an Add button), Cards (Batch tools menu, form options menu)
+- [x] Problems page (`problems.rs`) with a rail badge; safe renames (`renames.rs`); round-trip test (`tests/gamedef_roundtrip.rs`)
+- [x] General pages restyled (form cards; Overview switches explain the page they add; Card Backs has a visible
+      Make default; Tags is groups on the left and tags on the right, with an Undo toast on delete)
+- [x] Progress tray (`progress_tray.rs`): Shrink, WebP (including deleting originals), Add Set, Suggest Titles and Extra Data
+      show a small non-modal card at the bottom right instead of a dialog; work keeps running and showing on every page.
+      File-changing jobs can't overlap (`mark_file_job`). Save to Zip keeps its dialog.
+- [x] Ctrl+K "Jump to..." (pages and actions; Enter picks the first match) and remembered page and rail choice per game (app
+      settings key `gde_view:<folder>`)
+- [x] Save to Zip finish (Show in folder, Copy path; the "Save to Zip to update it" note clears once the zip is current),
+      autosave recovery drafts (`autosave.rs`, in the app save folder), Scenarios Zones and Deck Builder restyled (explicit
+      +/- on deck rows, badge legend), Ctrl+K jumps to items, remembered split and card pane widths, section headers and
+      the scenario view switch measure their text, keyboard shortcuts sheet (File menu), arrow keys move through lists,
+      Ctrl+A in the card pool, duplicate card, bulk delete, extra-field key autocomplete, extra numbers stay numbers,
+      missing-image check on the Problems page, glyph-id safe renames, "it was used in..." notes on zone and card deletes
+- [ ] Not done: bulk image import into a set, mixed-value markers in the bulk card form (a hint line says the fields show the
+      first card's values), die faces errors per face (needs a core change), Placement inspector with X/Y/rotation
+
 ## Quirks log (original behaviours to preserve or consciously handle)
 
 - GameTable saves a game's boards as `gameBoards` (each with its `kind`), not the original's `playmatType` +
@@ -1578,3 +1609,26 @@ Every item gets Windows, macOS and Linux code paths (see Phase 10b).
 - 2026-12-06: **Release `v0.5.0+61`** (Game Boards editor Copy Zones / Paste Zones): all CI jobs passed; windows
   22.7 MB, linux 24.2 MB, macos 38.6 MB. No server deploy: nothing in `gametable-core` or `gametable-server`
   changed.
+- 2026-12-21: Branch `gde_rework` started for the Game Definition Editor overhaul (see "GDE rework" under "Beyond the port"). First
+  step, the shell: the tab bar and six icon buttons give way to a header (game name, unsaved dot, Undo, Redo, File menu, Save) and a
+  collapsible left rail (`Frame::nav_rail`); the Tools menu moved into File; Ctrl+S saves and Ctrl+Z / Ctrl+Y undo and redo
+  (whole-game snapshots taken when an edit settles, `UndoHistory`, capped at 100 steps; Convert to WebP clears the history). Pages
+  for features that are off (Tokens, Custom Dice, Scenarios) stay in the rail with an Off tag and a "Turn on" prompt. Checked by
+  screenshot on the Arkham Horror game, tests pass.
+- 2026-12-21: GDE rework continued on `gde_rework`. New `ui/master_detail.rs` (list with search, Add and a row menu; draggable
+  divider; form cards; detail header) and pages built on it: Tokens (type is its own field, still saved `Name|Type`), Sets (always
+  shows Pack Settings), Zones (cards: Zone, Ownership, Behavior, Dealing or Shared deck, Starting contents), Custom Dice (Dice/Glyphs
+  switch, glyph insert buttons), Boards (toolbar with Add zone / Copy / Paste / Add to table, an inspector with Kind, Scale, table
+  placement and zones), Scenarios (shared list, one-row header, visible Add button), Cards (Batch tools menu, form options menu,
+  Suggest value for one card). Deletes of data show an Undo toast; only Shrink Card Art and Convert to WebP still confirm (they change
+  files). Also Problems (rail badge), safe renames (zone and card ids update what refers to them, run when an edit settles) and a
+  round-trip test (7 real folder games save back byte-identical). `Reorder::record_row` lets lists skip drawing off-screen rows.
+- 2026-12-21: GDE rework: General pages restyled and the progress tray added (see the checklist under "GDE rework").
+  Drawing a tray from `Screen::update` panics (that runs outside the frame's layers), so trays are drawn from the shell's
+  draw (`show_flows`, `show_progress`). Checked by capture on a temp copy of `hack` (Add Set); the library was not touched.
+- 2026-12-21: GDE rework: Ctrl+K jump palette (reuses `ListPickerDialog`, whose Enter now picks the first match) and remembered view.
+- 2026-12-21: GDE rework: Save to Zip finish, autosave recovery, Scenarios Zones and Deck Builder views, jump to items,
+  remembered pane widths, text-size-aware headers, shortcuts sheet, list arrow keys, Cards extras (duplicate, bulk delete,
+  Ctrl+A, key autocomplete, typed extra values), missing-image check, glyph renames, used-by notes. The Card Placement
+  canvas now reuses a copy of the game for half a second instead of cloning it every frame, and the header's unsaved
+  comparison runs four times a second.
