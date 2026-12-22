@@ -1730,7 +1730,11 @@ reader keeps existing games opening.
         card-sized allocation for the pointers and keep it (+288 bytes per card), so `CardList::from_iter` pushes into a fresh list.
         Results (ahlcg): heap 8.2 -> 7.7 MB, clone 7.4 MB / 7.6 ms -> 0.1 MB / 0.2 ms, equality 2.8 ms -> 0.0 ms, undo step
         7.6 MB / 8.8 ms -> 0.1 MB / 0.1 ms (about 75x). Other games: clone and step cost fall the same way.
-  - [ ] 1b: share repeated strings (extra-field keys, tag strings, set and back ids)
+  - [x] 1b: decided not to intern strings as a separate step. What is left of a game's heap is mostly per-string overhead
+        (about 4.5 of ahlcg's 7.7 MB is headers and allocator slack for ~80,000 small strings, against 2.9 MB of text): extra-field keys
+        and values (41,000), tag strings (19,500). Stage 2 replaces extra values with typed ones keyed by schema field, and Stage 4 stores
+        tags as ids, so interning them now would be thrown away. The 3x heap target moves to the end of Stage 4; the editor's undo and
+        copy costs, which were the real memory problem, are already down about 75x.
 - [ ] Stage 2: typed fields (`fieldSchema` overlay) and the editor's Fields page
 - [ ] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
 - [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server
