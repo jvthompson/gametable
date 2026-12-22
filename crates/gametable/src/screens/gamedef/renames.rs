@@ -1,4 +1,4 @@
-//! Safe renames: when an id is changed in the editor (a zone's or a card's), whatever refers to the
+//! Safe renames: when an id is changed in the editor (a zone's, a card's or a glyph's), whatever refers to the
 //! old id is pointed at the new one, so nothing is left behind as an orphan. It runs once an edit
 //! has settled, by comparing the game before the edit with the game after it, so ids typed one
 //! letter at a time never leave references in between.
@@ -13,24 +13,77 @@ use gametable_core::models::{DeckEntry, GameDefinition};
 pub struct RenameReport {
     pub zone_references: usize,
     pub card_references: usize,
+    /// Entries on die faces that name a renamed glyph.
+    pub glyph_references: usize,
 }
 
 impl RenameReport {
     pub fn is_empty(&self) -> bool {
-        self.zone_references == 0 && self.card_references == 0
+        self.zone_references == 0 && self.card_references == 0 && self.glyph_references == 0
     }
 
     /// The toast text, e.g. "Updated 3 references to renamed zones."
     pub fn message(&self) -> String {
-        let total = self.zone_references + self.card_references;
-        let kinds = match (self.zone_references > 0, self.card_references > 0) {
-            (true, true) => "zones and cards",
-            (true, false) => "zones",
-            _ => "cards",
+        let total = self.zone_references + self.card_references + self.glyph_references;
+        let mut kinds = Vec::new();
+        if self.zone_references > 0 {
+            kinds.push("zones");
+        }
+        if self.card_references > 0 {
+            kinds.push("cards");
+        }
+        if self.glyph_references > 0 {
+            kinds.push("glyphs");
+        }
+        let kinds = match kinds.as_slice() {
+            [only] => (*only).to_string(),
+            [first, second] => format!("{first} and {second}"),
+            [first, second, third] => format!("{first}, {second} and {third}"),
+            _ => String::new(),
         };
         let references = if total == 1 { "reference" } else { "references" };
         format!("Updated {total} {references} to renamed {kinds}.")
     }
+}
+
+/// `faces_text` with entries that name `old` pointed at `new`. Entries are comma separated, each
+/// an optional `^` (cost), sign and amount (a number or X) followed by the glyph id. Returns the
+/// new text and how many entries changed.
+fn rename_glyph_in_faces(faces_text: &str, old: &str, new: &str) -> (String, usize) {
+    let mut changed = 0;
+    let rewritten: Vec<String> = faces_text
+        .split(',')
+        .map(|entry| {
+            let leading = entry.len() - entry.trim_start().len();
+            let body = entry.trim();
+            let mut prefix_length = 0;
+            let characters: Vec<char> = body.chars().collect();
+            let mut position = 0;
+            if characters.get(position) == Some(&'^') {
+                position += 1;
+            }
+            if matches!(characters.get(position), Some('+') | Some('-')) {
+                position += 1;
+            }
+            let amount_start = position;
+            while characters.get(position).is_some_and(char::is_ascii_digit) {
+                position += 1;
+            }
+            // An X amount, unless the glyph's own id starts with that X.
+            let rest_after_digits: String = characters[position..].iter().collect();
+            if position == amount_start && characters.get(position) == Some(&'X') && rest_after_digits != old {
+                position += 1;
+            }
+            prefix_length += characters[..position].iter().map(|character| character.len_utf8()).sum::<usize>();
+            if &body[prefix_length..] == old {
+                changed += 1;
+                format!("{}{}{}{}", &entry[..leading], &body[..prefix_length], new, &entry[leading + body.len()..])
+            } else {
+                entry.to_string()
+            }
+        })
+        .collect();
+    (rewritten.join(","), changed)
 }
 
 /// An id that moved from `old` to `new` and can be followed.
@@ -132,6 +185,24 @@ pub fn update_references_to_renamed_ids(before: &GameDefinition, after: &mut Gam
             }
         }
     }
+
+    // Glyphs: custom dice name them in their faces.
+    let before_glyph_ids: Vec<&str> = before.custom_glyphs.iter().map(|glyph| glyph.glyph_id.as_str()).collect();
+    let after_glyph_ids: Vec<String> = after.custom_glyphs.iter().map(|glyph| glyph.glyph_id.clone()).collect();
+    let after_glyph_refs: Vec<&str> = after_glyph_ids.iter().map(String::as_str).collect();
+    let renamed_glyphs: Vec<(String, String)> = renamed_ids(&before_glyph_ids, &after_glyph_refs)
+        .into_iter()
+        .map(|(old, new)| (old.to_string(), new.to_string()))
+        .collect();
+    for (old, new) in &renamed_glyphs {
+        for die in &mut after.custom_dice {
+            let (rewritten, changed) = rename_glyph_in_faces(&die.faces_text, old, new);
+            if changed > 0 {
+                die.faces_text = rewritten;
+                report.glyph_references += changed;
+            }
+        }
+    }
     report
 }
 
@@ -227,9 +298,33 @@ mod tests {
 
     #[test]
     fn the_message_names_what_was_updated() {
-        let report = RenameReport { zone_references: 3, card_references: 0 };
+        let report = RenameReport { zone_references: 3, card_references: 0, glyph_references: 0 };
         assert_eq!(report.message(), "Updated 3 references to renamed zones.");
-        let both = RenameReport { zone_references: 1, card_references: 2 };
+        let both = RenameReport { zone_references: 1, card_references: 2, glyph_references: 0 };
         assert_eq!(both.message(), "Updated 3 references to renamed zones and cards.");
+    }
+
+    #[test]
+    fn renaming_a_glyph_rewrites_the_die_faces_that_use_it() {
+        let mut before = GameDefinition::new("game", "Game");
+        before.custom_glyphs.push(gametable_core::models::CustomGlyph {
+            glyph_id: "S".into(),
+            name: "Sword".into(),
+            image_path: None,
+            colorable: false,
+        });
+        before.custom_dice.push(gametable_core::models::CustomDie {
+            id: "d".into(),
+            name: "Die".into(),
+            faces_text: "1S, +2S, ^1S, X S, S, 0, 3SS".into(),
+            ..gametable_core::models::CustomDie::default()
+        });
+        let mut after = before.clone();
+        after.custom_glyphs[0].glyph_id = "Sw".to_string();
+        let report = update_references_to_renamed_ids(&before, &mut after);
+        // "X S" has a space inside, "3SS" is a different glyph: both are left alone.
+        assert_eq!(after.custom_dice[0].faces_text, "1Sw, +2Sw, ^1Sw, X S, Sw, 0, 3SS");
+        assert_eq!(report.glyph_references, 4);
+        assert!(report.message().contains("glyphs"));
     }
 }

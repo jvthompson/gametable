@@ -5,7 +5,9 @@ use std::collections::HashSet;
 
 use gametable_core::models::{GameDefinition, UNIQUE_CARD_BACK_ID, glyph_id_problem};
 
+use crate::data::file_system::join_path;
 use crate::data::gamedef_ops::{cards_outside_sets, duplicate_id_groups};
+use crate::data::image_resolver::resolve_bare_image_path;
 
 /// How serious a problem is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,11 @@ pub struct Problem {
 
 fn problem(severity: Severity, page: ProblemPage, message: String) -> Problem {
     Problem { severity, page, message }
+}
+
+/// `one` for a count of 1, otherwise `many` (a verb that has to agree with the count).
+fn agree<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -177,7 +184,11 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
         found.push(problem(
             Severity::Warning,
             ProblemPage::Cards,
-            format!("{} in no set, so they won't be saved.", plural(outside, "card is", "cards are")),
+            format!(
+                "{} in no set, so {} won't be saved.",
+                plural(outside, "card is", "cards are"),
+                if outside == 1 { "it" } else { "they" }
+            ),
         ));
     }
     let duplicate_groups = duplicate_id_groups(game.cards()).len();
@@ -186,8 +197,9 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
             Severity::Warning,
             ProblemPage::Cards,
             format!(
-                "{} share a card ID with another card (File > Check for Duplicate Card IDs).",
-                plural(duplicate_groups, "group of cards", "groups of cards")
+                "{} {} a card ID with another card (File > Check for Duplicate Card IDs).",
+                plural(duplicate_groups, "group of cards", "groups of cards"),
+                agree(duplicate_groups, "shares", "share")
             ),
         ));
     }
@@ -203,7 +215,11 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
         found.push(problem(
             Severity::Warning,
             ProblemPage::Cards,
-            format!("{} pick a card back that no longer exists.", plural(missing_backs, "card", "cards")),
+            format!(
+                "{} {} a card back that no longer exists.",
+                plural(missing_backs, "card", "cards"),
+                agree(missing_backs, "picks", "pick")
+            ),
         ));
     }
     let die_ids: HashSet<&str> = game.custom_dice.iter().map(|die| die.id.as_str()).collect();
@@ -213,7 +229,11 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
         found.push(problem(
             Severity::Warning,
             ProblemPage::Cards,
-            format!("{} come with a die that no longer exists.", plural(missing_dice, "card", "cards")),
+            format!(
+                "{} {} with a die that no longer exists.",
+                plural(missing_dice, "card", "cards"),
+                agree(missing_dice, "comes", "come")
+            ),
         ));
     }
 
@@ -223,7 +243,7 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
         found.push(problem(
             Severity::Warning,
             ProblemPage::Tokens,
-            format!("{} have no name.", plural(unnamed, "token", "tokens")),
+            format!("{} {} no name.", plural(unnamed, "token", "tokens"), agree(unnamed, "has", "have")),
         ));
     }
     let mut seen_tokens = HashSet::new();
@@ -239,8 +259,12 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
             Severity::Warning,
             ProblemPage::Tokens,
             format!(
-                "{} share a name and type with another token.",
-                plural(duplicate_tokens.len(), "token name", "token names")
+                "{} a name and type with another token.",
+                if duplicate_tokens.len() == 1 {
+                    "1 token name shares".to_string()
+                } else {
+                    format!("{} token names share", duplicate_tokens.len())
+                }
             ),
         ));
     }
@@ -251,12 +275,78 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
         found.push(problem(
             Severity::Warning,
             ProblemPage::CardBacks,
-            format!("{} have no image.", plural(backs_without_image, "card back", "card backs")),
+            format!(
+                "{} {} no image.",
+                plural(backs_without_image, "card back", "card backs"),
+                agree(backs_without_image, "has", "have")
+            ),
         ));
     }
 
     // Errors first, otherwise in the order found.
     found.sort_by_key(|problem| problem.severity == Severity::Warning);
+    found
+}
+
+/// Image files the game names that are not in its folder. This reads the disk, so it runs when
+/// asked (the Problems page's button), not after every edit. `exists` says whether a path is a file.
+pub fn find_missing_image_files(
+    folder_path: &str,
+    game: &GameDefinition,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<Problem> {
+    let mut found = Vec::new();
+    let mut report = |page: ProblemPage, missing: Vec<String>, what: &str| {
+        if let Some(first) = missing.first() {
+            let count = missing.len();
+            let (noun, verb) = if count == 1 { (what.to_string(), "is") } else { (format!("{what}s"), "are") };
+            let message = format!("{count} {noun} {verb} missing from the game folder (for example {first}).");
+            found.push(problem(Severity::Warning, page, message));
+        }
+    };
+    let missing_cards: Vec<String> = game
+        .cards()
+        .iter()
+        .filter_map(|card| {
+            let bare = card.image_path.as_deref()?;
+            let path = resolve_bare_image_path(folder_path, bare, card.set_id.as_deref());
+            (!exists(&path)).then(|| bare.to_string())
+        })
+        .collect();
+    report(ProblemPage::Cards, missing_cards, "card image");
+    let missing_backs: Vec<String> = game
+        .card_backs
+        .iter()
+        .filter_map(|back| {
+            let bare = back.image_path.as_deref()?;
+            (!exists(&resolve_bare_image_path(folder_path, bare, None))).then(|| bare.to_string())
+        })
+        .collect();
+    report(ProblemPage::CardBacks, missing_backs, "card back image");
+    let in_folder = |subfolder: &str, name: &str| !exists(&join_path(&[folder_path, subfolder, name]));
+    let missing_boards: Vec<String> = game
+        .game_boards
+        .iter()
+        .filter(|board| in_folder("_playmats", &board.image_path))
+        .map(|board| board.image_path.clone())
+        .collect();
+    report(ProblemPage::Boards, missing_boards, "board image");
+    let missing_tokens: Vec<String> = game
+        .tokens
+        .iter()
+        .filter_map(|token| token.image_path.as_deref())
+        .filter(|name| in_folder("_tokens", name))
+        .map(str::to_string)
+        .collect();
+    report(ProblemPage::Tokens, missing_tokens, "token image");
+    let missing_glyphs: Vec<String> = game
+        .custom_glyphs
+        .iter()
+        .filter_map(|glyph| glyph.image_path.as_deref())
+        .filter(|name| in_folder("_glyphs", name))
+        .map(str::to_string)
+        .collect();
+    report(ProblemPage::CustomDice, missing_glyphs, "glyph image");
     found
 }
 
@@ -334,5 +424,22 @@ mod tests {
         let problems = find_problems(&game);
         assert_eq!(problems.first().map(|problem| problem.severity), Some(Severity::Error));
         assert_eq!(problems.last().map(|problem| problem.severity), Some(Severity::Warning));
+    }
+
+    #[test]
+    fn images_the_game_names_but_the_folder_lacks_are_reported_by_kind() {
+        let mut game = game();
+        let mut card = CardDefinition::new("c1", "Card");
+        card.image_path = Some("here.png".into());
+        let mut gone = CardDefinition::new("c2", "Other");
+        gone.image_path = Some("gone.png".into());
+        game.cards_mut().extend([card, gone]);
+        game.game_boards.push(GameBoardDefinition::new("mat.png"));
+        let problems = find_missing_image_files("F:/game", &game, |path| path.ends_with("here.png"));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems.iter().any(
+            |problem| problem.page == ProblemPage::Cards && problem.message.starts_with("1 card image is missing")
+        ));
+        assert!(problems.iter().any(|problem| problem.page == ProblemPage::Boards));
     }
 }

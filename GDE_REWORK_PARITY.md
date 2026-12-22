@@ -27,7 +27,10 @@ Items marked (NEW) are additions from the rework scope, not parity.
 - [x] (NEW) Round-trip test: real folder games save back byte-identical
 - [x] (NEW) Progress tray replaces the four modal progress dialogs (editing continues while a job runs)
 - [x] (NEW) Ctrl+K jump to pages and actions; last page and rail choice remembered per game
-- [ ] (NEW) Autosave recovery, remembered split widths and zoom, jump to items, text-measuring layout
+- [x] (NEW) Autosave recovery, remembered split and pane widths, jump to items, text-size-aware headers, shortcuts sheet
+- [x] (NEW) Cards: duplicate, bulk delete, Ctrl+A, extra-field key autocomplete, numeric extras stay numbers
+- [x] (NEW) Problems: missing image files (on demand); safe renames now include glyph ids; delete toasts say what used the item
+- [ ] (NEW) Bulk image import into a set; per-face die errors; placement inspector
 
 ## General (Overview, Colors, Card Backs, Tags)
 Split into four rail pages, drawn as form cards (Overview and Colors in two columns when wide; Card Backs has a visible

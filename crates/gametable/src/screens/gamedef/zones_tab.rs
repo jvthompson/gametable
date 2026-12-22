@@ -14,6 +14,7 @@ use crate::app::Frame;
 use crate::data::file_system::join_path;
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::common::{FIELD_HEIGHT, GAP, PAD, StableKeys, ToggleRow, TypedText, orientation_choices};
+use crate::screens::gamedef::usage::zone_usage_note;
 use crate::screens::token_choosers::{ChooserResponse, STEPPER_WIDTH, TokenChooser, token_folder_images};
 use crate::ui::components::move_item;
 use crate::ui::context::{Rect, RegionOptions};
@@ -513,11 +514,12 @@ impl ZonesTab {
     }
 
     fn remove_zone(&mut self, frame: &mut Frame, model: &mut EditorModel, index: usize) {
+        let usage = zone_usage_note(&model.game, &model.game.zones[index].id);
         let removed = model.game.zones.remove(index);
         self.keys.removed(index);
         let count = model.game.zones.len();
         self.selected = (count > 0).then(|| self.keys.key(index.min(count - 1)));
-        frame.ui.toast(&format!("Deleted zone \"{}\". Undo with Ctrl+Z.", removed.name), None);
+        frame.ui.toast(&format!("Deleted zone \"{}\".{usage} Undo with Ctrl+Z.", removed.name), None);
     }
 
     /// Ownership toggles and the zone's orientation. Returns the height used.

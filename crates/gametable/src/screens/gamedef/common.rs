@@ -97,6 +97,12 @@ impl StableKeys {
         crate::ui::components::move_item(&mut self.keys, from, to);
     }
 
+    /// After an item was inserted at `index`: it gets a new key and the rest keep theirs.
+    pub fn inserted(&mut self, index: usize) {
+        let index = index.min(self.keys.len());
+        self.keys.insert(index, StableKeys::new_key());
+    }
+
     pub fn removed(&mut self, index: usize) {
         if index < self.keys.len() {
             self.keys.remove(index);
@@ -477,5 +483,21 @@ impl Frame<'_> {
             list.set_program(FragmentProgram::Plain);
         }
         Some(true)
+    }
+}
+
+#[cfg(test)]
+mod stable_key_tests {
+    use super::*;
+
+    #[test]
+    fn an_inserted_item_gets_a_new_key_and_the_rest_keep_theirs() {
+        let mut keys = StableKeys::default();
+        keys.sync(3);
+        let (first, second, third) = (keys.key(0), keys.key(1), keys.key(2));
+        keys.inserted(1);
+        assert_eq!(keys.len(), 4);
+        assert_eq!((keys.key(0), keys.key(2), keys.key(3)), (first, second, third));
+        assert!(![first, second, third].contains(&keys.key(1)));
     }
 }

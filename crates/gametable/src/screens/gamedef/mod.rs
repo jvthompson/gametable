@@ -33,6 +33,7 @@ pub mod table_board_placement;
 pub mod title_area_picker;
 pub mod title_suggestion_dialogs;
 pub mod tokens_tab;
+pub mod usage;
 pub mod widget_scale_dialog;
 pub mod zones_tab;
 
@@ -71,7 +72,7 @@ use self::dialogs::ToolDialog;
 use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
 use self::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
-use self::problems::{Problem, ProblemPage, Severity, find_problems};
+use self::problems::{Problem, ProblemPage, Severity, find_missing_image_files, find_problems};
 use self::renames::update_references_to_renamed_ids;
 use self::save_to_zip_dialog::SaveToZipFlow;
 use self::scenario_tab::ScenarioTab;
@@ -291,6 +292,7 @@ enum FileAction {
     Save,
     SaveToZip,
     Rulebook,
+    Shortcuts,
     Tool(Tool),
 }
 
@@ -305,6 +307,18 @@ enum HeaderAction {
 
 /// The window width below which the rail starts collapsed to icons.
 const RAIL_AUTO_COLLAPSE_WIDTH: f32 = 1100.0;
+
+/// What File > Keyboard Shortcuts shows.
+const SHORTCUTS_TEXT: &str = "Ctrl+S  Save
+Ctrl+Z  Undo
+Ctrl+Y or Ctrl+Shift+Z  Redo
+Ctrl+K  Jump to a page, an item or an action
+Ctrl+R  Rulebook
+
+On the Cards page:
+Ctrl+A  Select every card shown
+Tab / Shift+Tab  Next or previous card
+Ctrl+click and Shift+click  Select several cards";
 
 pub struct GameDefinitionEditor {
     model: EditorModel,
@@ -327,6 +341,8 @@ pub struct GameDefinitionEditor {
     history: UndoHistory<GameDefinition>,
     /// What is wrong with the game, refreshed after each finished edit.
     problems: Vec<Problem>,
+    /// Missing image files, found when the Problems page's check is run (it reads the disk).
+    image_problems: Option<Vec<Problem>>,
     settings_tab: SettingsTab,
     game_board_tab: GameBoardTab,
     zones_tab: ZonesTab,
@@ -374,6 +390,7 @@ impl GameDefinitionEditor {
             saved_game: game.clone(),
             history: UndoHistory::new(game.clone()),
             problems: find_problems(&game),
+            image_problems: None,
             model: EditorModel { folder_path, game, card_keys },
             page: Page::Overview,
             rail_collapsed: None,
@@ -515,6 +532,11 @@ impl GameDefinitionEditor {
         }
     }
 
+    /// Every problem known, the data ones and any missing image files.
+    fn problem_count(&self) -> usize {
+        self.problems.len() + self.image_problems.as_ref().map_or(0, Vec::len)
+    }
+
     /// The rail's groups, each page with its item count where it has one.
     fn rail_groups(&self) -> Vec<RailGroup<'static>> {
         let game = &self.model.game;
@@ -560,7 +582,7 @@ impl GameDefinitionEditor {
                     id: Page::Problems.id(),
                     icon: "warning_amber",
                     label: "Problems",
-                    badge: (!self.problems.is_empty()).then(|| RailBadge::Problems(self.problems.len())),
+                    badge: (self.problem_count() > 0).then(|| RailBadge::Problems(self.problem_count())),
                     dimmed: false,
                 }],
             },
@@ -646,6 +668,7 @@ impl GameDefinitionEditor {
             FileAction::Save => self.save(frame),
             FileAction::SaveToZip => self.save_to_zip(frame),
             FileAction::Rulebook => self.toggle_rulebook(frame),
+            FileAction::Shortcuts => frame.ui.alert("Keyboard Shortcuts", SHORTCUTS_TEXT),
             FileAction::Tool(Tool::DuplicateIds) => {
                 self.tool_dialog = ToolDialog::duplicate_ids(frame, &self.model.game);
             }
@@ -668,6 +691,7 @@ impl GameDefinitionEditor {
                 .icon("folder_zip")
                 .disabled(!can_save_to_zip),
             MenuItem::new("Rulebook    Ctrl+R", FileAction::Rulebook).icon("menu_book").disabled(busy),
+            MenuItem::new("Keyboard Shortcuts...", FileAction::Shortcuts).icon("keyboard"),
             MenuItem::divider(),
             MenuItem::new("Check for Duplicate Card IDs...", FileAction::Tool(Tool::DuplicateIds))
                 .icon("copy_all")
@@ -1079,13 +1103,33 @@ impl GameDefinitionEditor {
         let intro = "Things that will misbehave in play. Each one has a button to the page where it can be fixed.";
         frame.text(intro, content_x, row_y, TextOptions::new().width(content_width).color(palette.on_surface_variant));
         row_y += 36.0;
+        let check_options = ButtonOptions::variant(ButtonVariant::Tonal).icon("image").id("gde:checkimages");
+        let check_label = if self.image_problems.is_some() { "Check image files again" } else { "Check image files" };
+        let check_width = frame.button_width(check_label, &check_options);
+        if frame.button(check_label, content_x, row_y, Some(check_width), Some(40.0), &check_options) {
+            let folder = self.model.folder_path.clone();
+            let found =
+                find_missing_image_files(&folder, &self.model.game, |path| std::path::Path::new(path).is_file());
+            let message = if found.is_empty() {
+                "Every image file is in the game folder."
+            } else {
+                "Some image files are missing."
+            };
+            frame.ui.toast(message, None);
+            self.image_problems = Some(found);
+        }
+        let note = "Looks for the card, card back, board, token and glyph images in the game folder.";
+        let note_options = TextOptions::new().size(12.0).middle_of(40.0).color(palette.on_surface_variant);
+        frame.text(note, content_x + check_width + 12.0, row_y, note_options);
+        row_y += 40.0 + common::GAP;
         let mut go_to = None;
-        if self.problems.is_empty() {
+        if self.problem_count() == 0 {
             frame.icon("check", content_x, row_y, 24.0, palette.primary);
             frame.text("No problems found.", content_x + 32.0, row_y, TextOptions::new().middle_of(24.0));
             row_y += 40.0;
         }
-        let problems = self.problems.clone();
+        let mut problems = self.problems.clone();
+        problems.extend(self.image_problems.clone().unwrap_or_default());
         for (index, problem) in problems.iter().enumerate() {
             let button_label = problem.page.label();
             let button_id = format!("gde:problem:{index}");

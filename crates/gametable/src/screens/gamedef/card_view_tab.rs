@@ -22,7 +22,7 @@ use crate::data::image_dimensions::image_dimensions;
 use crate::data::image_resolver::resolve_card_back_image_path;
 use crate::data::image_utils::{RotationDirection, rotate_image_file};
 use crate::data::settings::keys;
-use crate::data::title_suggestion::extra_data::extra_value_text;
+use crate::data::title_suggestion::extra_data::{extra_value_text, typed_extra_value};
 use crate::graphics::draw_list::Color;
 use crate::screens::gamedef::EditorModel;
 use crate::screens::gamedef::common::{
@@ -34,8 +34,10 @@ use crate::screens::gamedef::extra_data_suggestion_dialogs::SuggestExtraDataFlow
 use crate::screens::gamedef::progress_tray::{mark_file_job, other_file_job_running, refuse_overlapping_file_job};
 use crate::screens::gamedef::shrink_card_art_dialog::ShrinkCardArtFlow;
 use crate::screens::gamedef::title_suggestion_dialogs::SuggestTitleFlow;
+use crate::screens::gamedef::usage::card_usage_note;
 use crate::table::card_pool_grid::{CardZoom, NAME_LINES, TILE_CARD_HEIGHT, TILE_SCALE, any_card_turned};
 use crate::table::card_render::{CARD_HEIGHT, CARD_WIDTH, CardDraw, orientation_turns};
+use crate::ui::card_filter_bar::extra_field_names;
 use crate::ui::card_filter_bar::{CardFilterState, LeadingButton};
 use crate::ui::components::{CHIP_HEIGHT, ChipOptions, Flow, TAB_BAR_HEIGHT};
 use crate::ui::context::RegionOptions;
@@ -142,6 +144,7 @@ enum BatchAction {
 /// What the form's options menu switches.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum FormOption {
+    DuplicateCard,
     TabNavigatesInsideForm,
     TabFocusesTitle,
 }
@@ -367,6 +370,13 @@ impl CardViewTab {
 
     /// Tab / Shift+Tab with no field focused: next / previous card.
     pub fn key_pressed(&mut self, frame: &mut Frame, model: &EditorModel, key: &str) -> bool {
+        if key == "a" && frame.keyboard.ctrl() && frame.ui.focus.is_none() {
+            // Every card the filters leave.
+            let visible = self.visible(model);
+            self.selected_keys = visible.iter().map(|&(_, known)| known).collect();
+            self.anchor = visible.first().map(|&(_, known)| known);
+            return true;
+        }
         if key == "tab" && frame.ui.focus.is_none() {
             let delta = if frame.keyboard.shift() { -1 } else { 1 };
             self.tab_to_card(frame, model, delta);
@@ -392,10 +402,43 @@ impl CardViewTab {
         self.select_only(Some(key));
     }
 
+    /// A copy right after the card, with its own id and the title marked as a copy.
+    fn duplicate_card(&mut self, frame: &mut Frame, model: &mut EditorModel, key: u64) {
+        let Some(index) = model.card_keys.index_of(key) else { return };
+        let mut copy = model.game.cards()[index].clone();
+        copy.id = new_v4_uuid();
+        copy.card_title = format!("{} copy", copy.card_title);
+        model.game.cards_mut().insert(index + 1, copy);
+        model.card_keys.inserted(index + 1);
+        self.select_only(Some(model.card_keys.key(index + 1)));
+        frame.ui.toast("Duplicated the card. Its image file is shared with the original.", None);
+    }
+
+    /// Removes every selected card (the files are kept, so Undo brings them all back).
+    fn delete_selected_cards(&mut self, frame: &mut Frame, model: &mut EditorModel, indexes: &[usize]) {
+        let doomed: HashSet<usize> = indexes.iter().copied().collect();
+        let mut position = 0;
+        model.game.cards_mut().retain(|_| {
+            let keep = !doomed.contains(&position);
+            position += 1;
+            keep
+        });
+        model.card_keys.retain(|index| !doomed.contains(&index));
+        self.selected_keys.clear();
+        self.anchor = None;
+        self.selected = None;
+        let count = doomed.len();
+        frame.ui.toast(&format!("Deleted {count} cards. The image files are kept. Undo with Ctrl+Z."), None);
+    }
+
     fn delete_card(&mut self, frame: &mut Frame, model: &mut EditorModel, key: u64) {
         let Some(index) = model.card_keys.index_of(key) else { return };
+        let usage = card_usage_note(&model.game, &model.game.cards()[index].id);
         let removed = model.game.cards_mut().remove(index);
-        frame.ui.toast(&format!("Deleted \"{}\". The image file is kept. Undo with Ctrl+Z.", removed.card_title), None);
+        frame.ui.toast(
+            &format!("Deleted \"{}\".{usage} The image file is kept. Undo with Ctrl+Z.", removed.card_title),
+            None,
+        );
         model.card_keys.removed(index);
         self.selected_keys.remove(&key);
         if self.anchor == Some(key) {
@@ -885,6 +928,7 @@ impl CardViewTab {
         let mut row_y = y + padding - offset;
         let options = TextOptions::new().width(form_width).middle_of(28.0).color(palette.on_surface_variant);
         frame.text(&format!("{} cards selected", selected.len()), form_x, row_y, options);
+        let mut delete_selected = false;
         let suggest_options = ButtonOptions::variant(ButtonVariant::Tonal).icon("auto_fix_high").id("cv:bulk:suggest");
         let suggest_width = frame.button_width("Suggest Titles...", &suggest_options);
         if frame.button(
@@ -913,6 +957,21 @@ impl CardViewTab {
             self.suggest_extra_data = Some(SuggestExtraDataFlow::open(frame, model, keys));
         }
         row_y += 28.0 + GAP;
+        let delete_label = format!("Delete {} cards", selected.len());
+        let delete_options = ButtonOptions::variant(ButtonVariant::Text).icon("delete_outline").id("cv:bulk:delete");
+        let delete_width = frame.button_width(&delete_label, &delete_options);
+        if frame.button(&delete_label, form_x - 12.0, row_y, Some(delete_width), Some(36.0), &delete_options) {
+            delete_selected = true;
+        }
+        let hint = "The fields show the first selected card's values; changing one changes every selected card.";
+        let hint_options = TextOptions::new()
+            .width((form_width - delete_width - 4.0).max(0.0))
+            .size(12.0)
+            .middle_of(36.0)
+            .ellipsis()
+            .color(palette.on_surface_variant);
+        frame.text(hint, form_x + delete_width - 4.0, row_y, hint_options);
+        row_y += 36.0 + GAP;
 
         let apply = |model: &mut EditorModel, change: &dyn Fn(&mut CardDefinition)| {
             let cards = model.game.cards_mut();
@@ -1042,6 +1101,9 @@ impl CardViewTab {
             row_y += toggle_height + padding;
         }
         frame.end_scroll("cv:bulkform", row_y + offset - y, &ScrollbarStyle::default());
+        if delete_selected {
+            self.delete_selected_cards(frame, model, selected);
+        }
     }
 
     /// Field options with this tab's Tab behaviour.
@@ -1115,6 +1177,8 @@ impl CardViewTab {
         ) {
             let (mouse_x, mouse_y) = frame.ui.mouse();
             let items = vec![
+                MenuItem::new("Duplicate card", FormOption::DuplicateCard).icon("content_copy"),
+                MenuItem::divider(),
                 MenuItem::new("Tab navigates inside form fields", FormOption::TabNavigatesInsideForm)
                     .checked(self.tab_navigates_inside_form),
                 MenuItem::new("Tab focuses and selects Card Title", FormOption::TabFocusesTitle)
@@ -1353,6 +1417,14 @@ impl CardViewTab {
             extra.source = Some(current);
         }
         let value_height = frame.text_area_height(3, None);
+        // Only gathered while a key is being typed: it reads every card.
+        let editing_a_key = frame
+            .ui
+            .focus
+            .as_deref()
+            .is_some_and(|focus| focus.starts_with(&format!("{id}:extra")) && focus.ends_with(":k"));
+        let known_field_names = if editing_a_key { extra_field_names(&model.game) } else { Vec::new() };
+        let current_keys: Vec<String> = extra.rows.iter().map(|(field, _)| field.clone()).collect();
         let mut tab_delta = None;
         let mut remove = None;
         let mut changed = false;
@@ -1361,8 +1433,28 @@ impl CardViewTab {
             let (field, value) = &mut extra.rows[row_index];
             let mut options = self.field_options("Key");
             options.height = Some(44.0);
-            let response = frame.text_field(&format!("{row_id}:k"), form_x, row_y, form_width - 48.0, field, &options);
+            let key_field_id = format!("{row_id}:k");
+            let response = frame.text_field(&key_field_id, form_x, row_y, form_width - 48.0, field, &options);
             changed |= response.changed;
+            // Other cards' field names, offered while the key is being typed.
+            if frame.ui.focus.as_deref() == Some(key_field_id.as_str()) {
+                let typed = field.to_ascii_lowercase();
+                let taken: HashSet<String> = current_keys.iter().map(|name| name.to_ascii_lowercase()).collect();
+                let names: Vec<String> = known_field_names
+                    .iter()
+                    .filter(|name| !taken.contains(&name.to_ascii_lowercase()) || **name == *field)
+                    .filter(|name| name.as_str() != field.as_str())
+                    .filter(|name| typed.is_empty() || name.to_ascii_lowercase().contains(&typed))
+                    .cloned()
+                    .collect();
+                if let Some(picked) =
+                    frame.suggestion_popup(&key_field_id, &typed, &names, form_x, row_y + 44.0, form_width - 48.0)
+                {
+                    *field = names[picked].clone();
+                    changed = true;
+                    frame.ui.focus_field_at_end(&key_field_id);
+                }
+            }
             if let Some(shift) = response.tab {
                 tab_delta = Some(if shift { -1 } else { 1 });
             }
@@ -1414,7 +1506,8 @@ impl CardViewTab {
         if changed {
             let mut object = JsonObject::new();
             for (field, value) in &extra.rows {
-                object.insert(field.clone(), value.clone());
+                let previous = extra.source.as_ref().and_then(|source| source.get(field));
+                object.insert(field.clone(), typed_extra_value(value, previous));
             }
             model.game.cards_mut()[index].extra_fields = object.clone();
             extra.source = Some(object);
@@ -1576,6 +1669,11 @@ impl CardViewTab {
                 MenuResponse::Selected(option) => {
                     self.options_menu = None;
                     match option {
+                        FormOption::DuplicateCard => {
+                            if let Some(key) = self.selected {
+                                self.duplicate_card(frame, model, key);
+                            }
+                        }
                         FormOption::TabNavigatesInsideForm => {
                             self.tab_navigates_inside_form = !self.tab_navigates_inside_form
                         }

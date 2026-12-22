@@ -80,6 +80,10 @@ pub struct MasterListResponse {
 #[derive(Default)]
 struct SearchText(String);
 
+/// Which list the arrow keys move through: the one a row was last clicked in.
+#[derive(Default)]
+struct ActiveList(String);
+
 #[derive(Default)]
 struct RowMenu(Option<(u64, ContextMenu<RowAction>)>);
 
@@ -211,6 +215,48 @@ impl Frame<'_> {
         self.text(message, rect.x, rect.y, options);
     }
 
+    /// Up and Down move the selection through the rows shown, in the list a row was last clicked in
+    /// (never while a text field has the keys or a dialog is open).
+    fn move_selection_with_arrow_keys(&mut self, list: &MasterList, search: &str, response: &mut MasterListResponse) {
+        const ACTIVE_LIST: &str = "md:activelist";
+        if response.clicked.is_some() {
+            self.ui.state::<ActiveList>(ACTIVE_LIST).0 = list.id.to_string();
+        }
+        if self.ui.state::<ActiveList>(ACTIVE_LIST).0 != list.id
+            || self.ui.focus.is_some()
+            || self.ui.any_overlay_open()
+        {
+            return;
+        }
+        let steps: Vec<isize> = self
+            .ui
+            .input
+            .keys
+            .iter()
+            .filter_map(|press| match press.key {
+                "down" => Some(1),
+                "up" => Some(-1),
+                _ => None,
+            })
+            .collect();
+        if steps.is_empty() {
+            return;
+        }
+        let shown: Vec<u64> = list.rows.iter().filter(|row| matches_search(row, search)).map(|row| row.key).collect();
+        let mut position = list.selected.and_then(|key| shown.iter().position(|&known| known == key));
+        for step in steps {
+            position = match position {
+                None => Some(if step > 0 { 0 } else { shown.len().saturating_sub(1) }),
+                Some(current) => Some(current.saturating_add_signed(step).min(shown.len().saturating_sub(1))),
+            };
+        }
+        if let Some(key) = position.and_then(|position| shown.get(position)).copied()
+            && list.selected != Some(key)
+        {
+            response.clicked = Some(key);
+        }
+    }
+
     /// The list pane: header with an Add button, an optional search box, and the rows.
     /// `below_header` draws anything extra under the header (it returns the height it used).
     pub fn master_list(
@@ -295,6 +341,7 @@ impl Frame<'_> {
             response.moved = Some(moved);
         }
         self.end_scroll(&scroll_id, shown as f32 * (ROW_HEIGHT + ROW_GAP) + 12.0, &ScrollbarStyle::default());
+        self.move_selection_with_arrow_keys(list, &search, &mut response);
         self.ui.state::<SearchText>(&search_id).0 = search;
         self.show_row_menu(&format!("{}:menu", list.id), &mut response);
         response
