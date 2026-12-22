@@ -26,7 +26,8 @@ Items marked (NEW) are additions from the rework scope, not parity.
 - [x] (NEW) Safe renames for zone and card ids (not glyph ids yet)
 - [x] (NEW) Round-trip test: real folder games save back byte-identical
 - [x] (NEW) Progress tray replaces the four modal progress dialogs (editing continues while a job runs)
-- [ ] (NEW) Autosave recovery, Ctrl+K jump, remembered UI state, text-measuring layout
+- [x] (NEW) Ctrl+K jump to pages and actions; last page and rail choice remembered per game
+- [ ] (NEW) Autosave recovery, remembered split widths and zoom, jump to items, text-measuring layout
 
 ## General (Overview, Colors, Card Backs, Tags)
 Split into four rail pages, drawn as form cards (Overview and Colors in two columns when wide; Card Backs has a visible

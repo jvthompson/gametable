@@ -69,6 +69,7 @@ use self::custom_dice_tab::CustomDiceTab;
 use self::dialogs::ToolDialog;
 use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
+use self::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
 use self::problems::{Problem, ProblemPage, Severity, find_problems};
 use self::renames::update_references_to_renamed_ids;
 use self::save_to_zip_dialog::SaveToZipFlow;
@@ -309,6 +310,12 @@ pub struct GameDefinitionEditor {
     page: Page,
     /// The user's choice for the rail; `None` follows the window width.
     rail_collapsed: Option<bool>,
+    /// The Ctrl+K "Jump to..." picker, while open.
+    jump_palette: Option<ListPickerDialog>,
+    /// Whether this game's remembered page and rail choice have been looked up yet.
+    view_restored: bool,
+    /// The remembered view as last written, so settings are only written when it changes.
+    remembered_view: String,
     /// Steps for Undo and Redo, over everything saved in `gamedef.json`.
     history: UndoHistory<GameDefinition>,
     /// What is wrong with the game, refreshed after each finished edit.
@@ -353,6 +360,9 @@ impl GameDefinitionEditor {
             model: EditorModel { folder_path, game, card_keys },
             page: Page::Overview,
             rail_collapsed: None,
+            jump_palette: None,
+            view_restored: false,
+            remembered_view: String::new(),
             settings_tab: SettingsTab::default(),
             game_board_tab: GameBoardTab::new(),
             zones_tab: ZonesTab::default(),
@@ -438,6 +448,7 @@ impl GameDefinitionEditor {
                 "suggest" => self.cards_tab.open_suggest_title_for_development(),
                 "shrinkart" => self.cards_tab.open_shrink_card_art_for_development(&self.model),
                 "towebp" => self.cards_tab.open_convert_to_webp_for_development(&self.model),
+                "jump" => self.open_jump_palette(),
                 "startshrink" => self.cards_tab.start_shrink_card_art_for_development(),
                 "start" => self.cards_tab.start_convert_to_webp_for_development(),
                 "addset" => {
@@ -638,6 +649,108 @@ impl GameDefinitionEditor {
         let mut menu = ContextMenu::new("gde:filemenu", button_x - menu_width + 80.0, button_bottom + 4.0, items);
         menu.width = Some(menu_width);
         self.file_menu = Some(menu);
+    }
+
+    /// Ctrl+K: a filter box over every page and a few actions.
+    fn open_jump_palette(&mut self) {
+        let mut entries = Vec::new();
+        for group in self.rail_groups() {
+            for entry in group.entries {
+                let detail = if self.page_is_on_id(entry.id) {
+                    group.title.to_string()
+                } else {
+                    format!("{} (off)", group.title)
+                };
+                entries.push(PickerEntry::new(format!("page:{}", entry.id), entry.label).detail(detail));
+            }
+        }
+        let actions = [
+            ("action:save", "Save"),
+            ("action:undo", "Undo"),
+            ("action:redo", "Redo"),
+            ("action:rail", "Collapse or expand the menu"),
+            ("action:rulebook", "Rulebook"),
+        ];
+        for (key, label) in actions {
+            entries.push(PickerEntry::new(key, label).detail("Action"));
+        }
+        self.jump_palette = Some(ListPickerDialog::new("gde:jump", "Jump to...", "Nothing to jump to.", entries));
+    }
+
+    fn page_is_on_id(&self, id: &str) -> bool {
+        Page::from_id(id).is_none_or(|page| self.page_is_on(page))
+    }
+
+    fn show_jump_palette(&mut self, frame: &mut Frame) {
+        let Some(palette) = &mut self.jump_palette else { return };
+        match palette.show(frame) {
+            PickerResponse::Open => return,
+            PickerResponse::Cancelled => {}
+            PickerResponse::Picked(key) => match key.as_str() {
+                "action:save" => self.save(frame),
+                "action:undo" => self.undo(frame),
+                "action:redo" => self.redo(frame),
+                "action:rail" => {
+                    let collapsed = self.rail_collapsed.unwrap_or(frame.ui.screen_size().0 < RAIL_AUTO_COLLAPSE_WIDTH);
+                    self.rail_collapsed = Some(!collapsed);
+                }
+                "action:rulebook" => self.toggle_rulebook(frame),
+                other => {
+                    if let Some(page) = other.strip_prefix("page:").and_then(Page::from_id) {
+                        self.page = page;
+                        frame.ui.blur();
+                    }
+                }
+            },
+        }
+        self.jump_palette = None;
+    }
+
+    /// The settings key holding this game's remembered page and rail choice.
+    fn view_key(&self) -> Option<String> {
+        (!self.model.folder_path.is_empty()).then(|| format!("gde_view:{}", self.model.folder_path))
+    }
+
+    fn view_text(&self) -> String {
+        let rail = match self.rail_collapsed {
+            None => "auto",
+            Some(true) => "collapsed",
+            Some(false) => "expanded",
+        };
+        format!("{};{rail}", self.page.id())
+    }
+
+    /// Opens on the page the game was last left on, with the rail as the user left it. Skipped
+    /// when a development hook has chosen the page.
+    fn restore_remembered_view(&mut self, frame: &mut Frame) {
+        if std::mem::replace(&mut self.view_restored, true) {
+            return;
+        }
+        let Some(key) = self.view_key() else { return };
+        if std::env::var_os("GAMETABLE_GAMEDEF_TAB").is_some() {
+            return;
+        }
+        let Some(text) = frame.settings.text(&key).map(str::to_string) else { return };
+        let (page_id, rail) = text.split_once(';').unwrap_or((text.as_str(), "auto"));
+        if let Some(page) = Page::from_id(page_id) {
+            self.page = page;
+        }
+        self.rail_collapsed = match rail {
+            "collapsed" => Some(true),
+            "expanded" => Some(false),
+            _ => None,
+        };
+        self.remembered_view = self.view_text();
+    }
+
+    /// Writes the page and rail choice to the app settings when they have changed.
+    fn remember_view(&mut self, frame: &mut Frame) {
+        let Some(key) = self.view_key() else { return };
+        let text = self.view_text();
+        if text != self.remembered_view {
+            frame.settings.set(&key, text.clone());
+            self.remembered_view = text;
+        }
     }
 
     /// Steps back one change, carrying the editor's view of the game along with it.
@@ -979,6 +1092,12 @@ impl Screen for GameDefinitionEditor {
                     self.redo(frame);
                     return;
                 }
+                "k" => {
+                    if !is_repeat {
+                        self.open_jump_palette();
+                    }
+                    return;
+                }
                 _ => {}
             }
         }
@@ -997,6 +1116,7 @@ impl Screen for GameDefinitionEditor {
 
     fn draw(&mut self, frame: &mut Frame, x: f32, y: f32, width: f32, height: f32) {
         self.model.card_keys.sync(self.model.game.cards().len());
+        self.restore_remembered_view(frame);
         let header_action = self.draw_header(frame, x, y, width);
         let body_y = y + EDITOR_TOOLBAR_HEIGHT + 1.0;
         let body_height = y + height - body_y;
@@ -1090,6 +1210,8 @@ impl Screen for GameDefinitionEditor {
             None => {}
         }
         self.draw_dialogs(frame);
+        self.show_jump_palette(frame);
+        self.remember_view(frame);
         self.commit_finished_edit(frame);
     }
 }

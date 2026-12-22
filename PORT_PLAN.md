@@ -897,7 +897,9 @@ progress tray, remembered UI state, autosave recovery, and so on).
 - [x] Progress tray (`progress_tray.rs`): Shrink, WebP (including deleting originals), Add Set, Suggest Titles and Extra Data
       show a small non-modal card at the bottom right instead of a dialog; work keeps running and showing on every page.
       File-changing jobs can't overlap (`mark_file_job`). Save to Zip keeps its dialog.
-- [ ] Ctrl+K jump, remembered UI state, autosave recovery, Save to Zip finish, text-measuring layout, shortcut cheat
+- [x] Ctrl+K "Jump to..." (pages and actions; Enter picks the first match) and remembered page and rail choice per game (app
+      settings key `gde_view:<folder>`)
+- [ ] Jump to individual items, remembered split widths and card zoom, autosave recovery, Save to Zip finish, text-measuring layout, shortcut cheat
       sheet, Scenarios' Zones and Deck Builder views restyled, per-frame game clones in Scenarios
 
 ## Quirks log (original behaviours to preserve or consciously handle)
@@ -1618,3 +1620,4 @@ progress tray, remembered UI state, autosave recovery, and so on).
 - 2026-12-21: GDE rework: General pages restyled and the progress tray added (see the checklist under "GDE rework").
   Drawing a tray from `Screen::update` panics (that runs outside the frame's layers), so trays are drawn from the shell's
   draw (`show_flows`, `show_progress`). Checked by capture on a temp copy of `hack` (Add Set); the library was not touched.
+- 2026-12-21: GDE rework: Ctrl+K jump palette (reuses `ListPickerDialog`, whose Enter now picks the first match) and remembered view.

@@ -85,12 +85,14 @@ impl ListPickerDialog {
         let filter = &mut self.filter;
         let empty_message = &self.empty_message;
         let mut picked = None;
+        let mut first_shown = None;
         let response = frame.dialog(&id, &spec, |frame, x, y, width| {
             let palette = frame.palette();
             let options = TextFieldOptions { hint: Some("Filter"), autofocus: true, ..TextFieldOptions::default() };
             frame.text_field(&format!("{id}:filter"), x, y, width, filter, &options);
             let list_y = y + FIELD_HEIGHT + 12.0;
             let shown: Vec<&PickerEntry> = entries.iter().filter(|entry| entry.matches(filter)).collect();
+            first_shown = shown.first().map(|entry| entry.key.clone());
             if shown.is_empty() {
                 let message = if entries.is_empty() { empty_message.as_str() } else { "Nothing matches the filter." };
                 let options = TextOptions::new().size(14.0).width(width).color(palette.on_surface_variant);
@@ -145,7 +147,9 @@ impl ListPickerDialog {
             return PickerResponse::Picked(key);
         }
         match response {
-            DialogResponse::Open | DialogResponse::Enter => PickerResponse::Open,
+            // Enter picks the first entry the filter leaves.
+            DialogResponse::Enter => first_shown.map_or(PickerResponse::Open, PickerResponse::Picked),
+            DialogResponse::Open => PickerResponse::Open,
             DialogResponse::Action(_) | DialogResponse::Dismissed => PickerResponse::Cancelled,
         }
     }
