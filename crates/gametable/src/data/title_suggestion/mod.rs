@@ -127,7 +127,7 @@ pub enum SuggestionTarget {
     Title { custom_instructions: String },
     /// One extra field's value ("Suggest Extra Data"); `example_values` come from other cards and
     /// `custom_instructions` (the user's own, possibly empty) are added to Claude's prompt.
-    ExtraField { key: String, example_values: Vec<String>, custom_instructions: String },
+    ExtraField { key: String, example_values: Vec<String>, kind_hint: Option<String>, custom_instructions: String },
 }
 
 /// Everything an engine needs besides the card.
@@ -152,8 +152,8 @@ pub fn suggest_card_text(
 ) -> Result<Option<String>, String> {
     match &context.target {
         SuggestionTarget::Title { .. } => suggest_title(item, source, context),
-        SuggestionTarget::ExtraField { key, example_values, custom_instructions } => {
-            suggest_extra_field_value(item, source, context, key, example_values, custom_instructions)
+        SuggestionTarget::ExtraField { key, example_values, kind_hint, custom_instructions } => {
+            suggest_extra_field_value(item, source, context, key, example_values, kind_hint.as_deref(), custom_instructions)
         }
     }
 }
@@ -165,6 +165,7 @@ fn suggest_extra_field_value(
     context: &SuggestionContext,
     field_key: &str,
     example_values: &[String],
+    kind_hint: Option<&str>,
     custom_instructions: &str,
 ) -> Result<Option<String>, String> {
     let TitleSource::FromImage(engine) = source else { return Ok(None) };
@@ -183,6 +184,7 @@ fn suggest_extra_field_value(
                     field_key,
                     context.title_area.is_some(),
                     example_values,
+                    kind_hint,
                     custom_instructions,
                 ),
                 image_path: image_path.clone(),

@@ -43,6 +43,7 @@ pub fn draw_review_rows(
     summary: &str,
     rows: &mut [ReviewRow],
     cards: &ReviewCards,
+    validate: Option<&dyn Fn(&str) -> Option<String>>,
     x: f32,
     y: f32,
     width: f32,
@@ -53,6 +54,13 @@ pub fn draw_review_rows(
     let summary_options = TextOptions::new().width(width).size(12.0).color(palette.on_surface_variant);
     frame.text(summary, x, row_y, summary_options);
     row_y += frame.text_height(summary, width, 12.0, Weight::Regular) + 8.0;
+    // A value that does not fit (when the caller checks) cannot be applied until it is edited to fit.
+    let problem_of = |text: &str| validate.and_then(|check| check(text));
+    for row in rows.iter_mut() {
+        if problem_of(&row.new_text).is_some() {
+            row.apply = false;
+        }
+    }
     let all_ticked = rows.iter().all(|row| row.apply);
     let toggle_label = if all_ticked { "Select None" } else { "Select All" };
     let toggle_id = format!("{id_prefix}:all");
@@ -75,13 +83,14 @@ pub fn draw_review_rows(
     for row in rows.iter_mut() {
         // Only rows on screen are drawn; long reviews stay quick.
         if row_y + row_height >= 0.0 && row_y <= screen_height {
+            let problem = problem_of(&row.new_text);
             row.apply = frame.checkbox(
                 &format!("{id_prefix}:{}:apply", row.key),
                 x,
                 row_y + 19.0,
                 row.apply,
-                &ToggleOptions::default(),
-            );
+                &ToggleOptions { disabled: problem.is_some(), ..ToggleOptions::default() },
+            ) && problem.is_none();
             if let Some(index) = cards.card_keys.index_of(row.key) {
                 let card = &cards.game.cards()[index];
                 let display = display_card(cards.folder_path, card);
@@ -107,6 +116,7 @@ pub fn draw_review_rows(
             let field_options = TextFieldOptions {
                 height: Some(44.0),
                 label_background: Some(palette.surface_container_high),
+                error: problem.as_deref(),
                 ..TextFieldOptions::label(new_text_label)
             };
             frame.text_field(
