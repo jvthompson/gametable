@@ -373,6 +373,25 @@ mod tests {
     }
 
     #[test]
+    fn ndjson_from_an_api_reads_as_a_list_of_records() {
+        // Windows line endings, a byte order mark, blank lines and a missing final newline.
+        let text = "\u{feff}{\"id\": \"a\", \"name\": \"Alpha\"}\r\n\r\n{\"id\": \"b\", \"name\": \"Beta\"}\r\n{\"id\": \"c\", \"name\": \"Gamma\"}";
+        let root = parse_source(text).unwrap();
+        assert_eq!(find_record_lists(&root)[0], RecordList { path: String::new(), count: 3 });
+        let records = extract_records(&root, "");
+        assert_eq!(records.len(), 3);
+        assert!(summarize_fields(&records).iter().any(|field| field.path == "name"));
+
+        // A file holding a single record on one line is that one record.
+        assert!(matches!(parse_source("{\"id\": \"a\"}\n"), Ok(JsonValue::Object(_))));
+
+        // A broken line is named, so it can be found in a large file.
+        let broken = "{\"id\": 1}\n{\"id\": 2}\n{\"id\": oops}\n";
+        let error = parse_source(broken).unwrap_err();
+        assert!(error.starts_with("Line 3:"), "{error}");
+    }
+
+    #[test]
     fn the_biggest_list_of_objects_is_found_first() {
         let root = parse_source(CARDS).unwrap();
         let lists = find_record_lists(&root);
