@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use gametable_core::card_filters::CardSortOrder;
 use gametable_core::json::JsonObject;
 use gametable_core::models::{
-    CardBackDefinition, CardDefinition, CardOrientation, GameDefinition, UNIQUE_CARD_BACK_ID,
+    CardBackDefinition, CardDefinition, CardList, CardOrientation, GameDefinition, UNIQUE_CARD_BACK_ID,
 };
 use gametable_core::tag_match::{card_has_tag, encode_tag_entry, remove_tag};
 use gametable_core::uuid::new_v4_uuid;
@@ -156,6 +156,8 @@ enum FormOption {
 
 pub struct CardViewTab {
     filters: CardFilterState,
+    /// The cards as they were when the selection was last checked against them.
+    cards_checked: CardList,
     pool_fraction: f32,
     preview_fraction: f32,
     /// Whether the saved pane widths have been read, and whether a drag has changed them since.
@@ -227,6 +229,7 @@ impl CardViewTab {
             card_zoom: CardZoom::new(keys::CARD_VIEW_CARD_ZOOM),
             split_drag: HashMap::new(),
             image_files: ImageFileInfoCache::default(),
+            cards_checked: CardList::default(),
         }
     }
 
@@ -262,6 +265,13 @@ impl CardViewTab {
 
     /// Selected cards' indexes, in card list order.
     fn selected_indexes(&self, model: &EditorModel) -> Vec<usize> {
+        // A few selected cards are looked up one by one; many are found in one pass over the cards.
+        if self.selected_keys.len() <= 8 {
+            let mut indexes: Vec<usize> =
+                self.selected_keys.iter().filter_map(|&key| model.card_keys.index_of(key)).collect();
+            indexes.sort_unstable();
+            return indexes;
+        }
         (0..model.game.cards().len())
             .filter(|&index| self.selected_keys.contains(&model.card_keys.key(index)))
             .collect()
@@ -1718,10 +1728,14 @@ impl CardViewTab {
         let palette = frame.palette();
         model.card_keys.sync(model.game.cards().len());
         self.sync_filters(&model.game);
-        let live: HashSet<u64> = (0..model.game.cards().len()).map(|index| model.card_keys.key(index)).collect();
-        self.selected_keys.retain(|key| live.contains(key));
-        if self.anchor.is_some_and(|key| !live.contains(&key)) {
-            self.anchor = None;
+        // Selected cards that are gone are dropped, but only when the cards have changed.
+        if &self.cards_checked != model.game.cards() {
+            let live: HashSet<u64> = (0..model.game.cards().len()).map(|index| model.card_keys.key(index)).collect();
+            self.selected_keys.retain(|key| live.contains(key));
+            if self.anchor.is_some_and(|key| !live.contains(&key)) {
+                self.anchor = None;
+            }
+            self.cards_checked = model.game.cards().clone();
         }
         let selected = self.selected_indexes(model);
         self.selected = (selected.len() == 1).then(|| model.card_keys.key(selected[0]));
@@ -1775,7 +1789,6 @@ impl CardViewTab {
             row_y += 4.0;
         }
         let visible = self.visible(model);
-        let selected = self.selected_indexes(model);
         let body_height = y + height - row_y;
         self.restore_pane_widths(frame);
         let usable = width - DIVIDER * 2.0;

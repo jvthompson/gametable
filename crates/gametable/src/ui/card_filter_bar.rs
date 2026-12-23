@@ -29,6 +29,26 @@ pub struct CardFilterState {
     pub sort_key: Option<String>,
     /// The last answer of [`visible_indices`](Self::visible_indices). Never takes part in equality.
     cache: VisibleCache,
+    /// The last answer of [`cards_per_set`](Self::cards_per_set). Never takes part in equality.
+    set_counts: SetCountsCache,
+}
+
+/// How many cards each set holds, kept for as long as the cards stay the same.
+#[derive(Debug, Default)]
+struct SetCountsCache(Mutex<Option<(CardList, CardsPerSet)>>);
+
+type CardsPerSet = Arc<HashMap<String, usize>>;
+
+impl Clone for SetCountsCache {
+    fn clone(&self) -> Self {
+        SetCountsCache::default()
+    }
+}
+
+impl PartialEq for SetCountsCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 /// What a list showed last time and what it was worked out from, so a list that is drawn every frame is
@@ -88,6 +108,24 @@ impl CardFilterState {
         !self.sets.is_empty()
             || self.selected.values().any(|tags| !tags.is_empty())
             || self.excluded.values().any(|tags| !tags.is_empty())
+    }
+
+    /// The number of cards in each set, by set id (cards in no set are not counted). Counted in one pass
+    /// and kept until the cards change.
+    pub fn cards_per_set(&self, game: &GameDefinition) -> Arc<HashMap<String, usize>> {
+        let mut cache = self.set_counts.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cards, counts)) = cache.as_ref()
+            && cards == game.cards()
+        {
+            return counts.clone();
+        }
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for set_id in game.cards().iter().filter_map(|card| card.set_id.as_deref()) {
+            *counts.entry(set_id.to_string()).or_default() += 1;
+        }
+        let counts = Arc::new(counts);
+        *cache = Some((game.cards().clone(), counts.clone()));
+        counts
     }
 
     fn choices(&self) -> ChoiceKey {
@@ -247,12 +285,12 @@ impl Frame<'_> {
             return (row_y + 40.0, leading_clicked);
         }
         if !game.sets.is_empty() {
+            let counts = state.cards_per_set(game);
             let options: Vec<FilterOption> = game
                 .sets
                 .iter()
                 .map(|set| {
-                    let count =
-                        game.cards().iter().filter(|card| card.set_id.as_deref() == Some(set.id.as_str())).count();
+                    let count = counts.get(set.id.as_str()).copied().unwrap_or(0);
                     FilterOption::new(set.id.clone(), format!("{} ({count})", set.name))
                 })
                 .collect();
@@ -404,6 +442,23 @@ mod tests {
         state.clear(&game);
         assert!(!state.is_filtered());
         assert_eq!(state.query, "zzz", "clear leaves the search alone");
+    }
+
+    #[test]
+    fn cards_are_counted_per_set_in_one_pass_and_recounted_when_they_change() {
+        let mut game = game();
+        let state = CardFilterState::new(&game);
+        assert!(state.cards_per_set(&game).is_empty(), "the sample cards are in no set");
+        for (index, set) in ["a", "a", "b"].into_iter().enumerate() {
+            let mut card = CardDefinition::new(format!("s{index}"), "S");
+            card.set_id = Some(set.into());
+            game.cards_mut().push(card);
+        }
+        let counts = state.cards_per_set(&game);
+        assert_eq!((counts.get("a"), counts.get("b"), counts.get("c")), (Some(&2), Some(&1), None));
+        assert!(Arc::ptr_eq(&counts, &state.cards_per_set(&game)), "kept while the cards stay as they are");
+        game.cards_mut().get_mut(3).unwrap().set_id = Some("b".into());
+        assert_eq!(state.cards_per_set(&game).get("b"), Some(&2));
     }
 
     #[test]

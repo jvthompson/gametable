@@ -1811,5 +1811,9 @@ reader keeps existing games opening.
         (13.5 MB for 31.5K cards) although they had downloaded it: it now sends `{"gameRef": {"id", "manifestHash"}}`, the client uses its
         downloaded copy when the hash matches and otherwise sends `requestGameData` and gets the whole game (peer-hosted games and spectators
         still get the whole game). Protocol stays 8 (not released yet).
+  - [x] Cards tab on the 31.5K-card game (`examples/cards_tab_speed.rs`, debug build, frames drawn headless): 153 ms per frame, against
+        32 ms for Arkham's 5.7K. Cause: the Set filter button counted each set's cards by scanning every card (264 sets x 31.5K cards per frame).
+        Now one pass, kept until the cards change (`CardFilterState::cards_per_set`); the selection check, the "live keys" set and the second
+        selected-cards scan are also skipped unless the cards changed. Result: 11 ms per frame (Arkham 24 ms).
 - [ ] Stage 5: docs and release (`docs/GAME_FORMAT.md` written with 4a)
 
