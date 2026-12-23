@@ -1789,8 +1789,12 @@ reader keeps existing games opening.
         gamedef.json only): all 12 games in the library (ahlcg 5.2 MB -> 45 KB manifest + 103 files) read back identical, a second save
         writes nothing. End to end: `gametable-server` on a scratch copy of `hack` converted with `examples/gamedef_convert.rs`, then
         `server_interop` passes every check (download of 631 files, 619 cards, room start, packs, trade).
-  - [ ] 4d (not started; each needs a decision, they change what the engine sees): tag ids instead of `"Group|Tag"` strings, `faces` for
-        two-sided cards (replacing `backText`/`backName`), typed values stored as numbers/booleans in `cards.json`, declarative deck rules,
-        lazy loading of set and scenario bodies, and the editor saving only the sets that were edited (the writer already skips unchanged files).
+  - [x] 4d-1: typed values on disk. A declared integer, decimal or `true`/`false` field's value is stored as a JSON number or boolean in
+        `cards.json` only when it reads back as exactly the same text (`007`, `3.0`, `yes` stay text); reading turns them back to text, so
+        the in-memory model and the wire are unchanged. Real library, with `infer_field_schema` applied to every game: 24 migrations, all
+        identical, no rewrites on a second save. Size effect is small (Arkham Horror files 4.89 -> 4.85 MB); the gain is data other tools can use.
+  - [ ] 4d-2 (not started; each needs a decision, they change what the engine sees): tag ids instead of `"Group|Tag"` strings, `faces` for
+        two-sided cards (replacing `backText`/`backName`), declarative deck rules, lazy loading of set and scenario bodies, and the editor
+        saving only the sets that were edited (the writer already skips unchanged files).
 - [ ] Stage 5: docs and release (`docs/GAME_FORMAT.md` written with 4a)
 

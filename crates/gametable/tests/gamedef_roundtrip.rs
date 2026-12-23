@@ -30,11 +30,30 @@ struct Migration {
     /// Files a second save of the unchanged game rewrote (none expected).
     second_save_writes: usize,
     manifest_bytes: usize,
+    /// The size of every file the game was written as.
+    total_bytes: usize,
+}
+
+fn json_bytes_in(folder: &Path) -> usize {
+    let mut total = 0;
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            total += json_bytes_in(&path);
+        } else if path.extension().is_some_and(|extension| extension == "json") {
+            total += std::fs::metadata(&path).map_or(0, |metadata| metadata.len() as usize);
+        }
+    }
+    total
 }
 
 /// Loads `source_json` (copied alone into a temporary folder), saves it in format 2, reads it back.
-fn migrate(source_json: &Path, source_folder: &Path, name: &str) -> Migration {
-    let game = load_game_definition_file(source_json.to_str().unwrap(), source_folder.to_str().unwrap()).unwrap();
+fn migrate(source_json: &Path, source_folder: &Path, name: &str, with_inferred_schema: bool) -> Migration {
+    let mut game = load_game_definition_file(source_json.to_str().unwrap(), source_folder.to_str().unwrap()).unwrap();
+    if with_inferred_schema {
+        // Declares every field the cards use (numbers, yes/no, lists), so typed values are written.
+        game.field_schema = gametable_core::models::infer_field_schema(game.cards()).fields;
+    }
     let destination = temporary_folder(name);
     let destination_text = destination.to_str().unwrap();
     std::fs::copy(source_json, destination.join("gamedef.json")).unwrap();
@@ -44,9 +63,13 @@ fn migrate(source_json: &Path, source_folder: &Path, name: &str) -> Migration {
     let reloaded = gametable_core::json::encode_indented(&reloaded_game.to_json()).unwrap();
     let second = write_game(destination_text, &reloaded_game).unwrap();
     let manifest_bytes = std::fs::metadata(&manifest_path).unwrap().len() as usize;
+    let total_bytes = json_bytes_in(&destination);
     let original = std::fs::read_to_string(source_json).unwrap();
     let single_document = gametable_core::json::encode_indented(&game.to_json()).unwrap();
-    assert!(destination.join("gamedef.v1.json.bak").is_file(), "{name}: the old file is kept");
+    let was_format_1 = !original.contains("\"formatVersion\"");
+    if was_format_1 {
+        assert!(destination.join("gamedef.v1.json.bak").is_file(), "{name}: the old file is kept");
+    }
     let _ = std::fs::remove_dir_all(&destination);
     Migration {
         original,
@@ -55,6 +78,7 @@ fn migrate(source_json: &Path, source_folder: &Path, name: &str) -> Migration {
         files_written: first.files_written,
         second_save_writes: second.files_written,
         manifest_bytes,
+        total_bytes,
     }
 }
 
@@ -124,27 +148,38 @@ fn real_games_migrate_to_format_2_and_read_back_unchanged() {
         let folder = entry.path();
         let Some(json_path) = find_game_definition_file(folder.to_str().unwrap()) else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
-        let migration = migrate(Path::new(&json_path), &folder, &name);
-        checked += 1;
-        println!(
-            "{name}: {} bytes in one file -> manifest of {} bytes + {} more files",
-            migration.original.len(),
-            migration.manifest_bytes,
-            migration.files_written - 1
-        );
-        if migration.single_document != migration.reloaded {
-            let dump = std::env::temp_dir().join(format!("gametable_roundtrip_{name}"));
-            let _ = std::fs::write(dump.with_extension("original.json"), &migration.single_document);
-            let _ = std::fs::write(dump.with_extension("reloaded.json"), &migration.reloaded);
-            problems.push(format!("{name} changed when migrated (both texts are in {})", dump.display()));
-        }
-        if migration.original != migration.single_document {
-            println!("  (the original file is not in GameTable's key order; the content is the same)");
-        }
-        if migration.second_save_writes != 0 {
-            problems.push(format!("{name} rewrote {} files on an unchanged save", migration.second_save_writes));
+        for with_inferred_schema in [false, true] {
+            let migration = migrate(Path::new(&json_path), &folder, &name, with_inferred_schema);
+            checked += 1;
+            check_migration(&name, with_inferred_schema, &migration, &mut problems);
         }
     }
-    println!("Checked {checked} games; {} problems: {problems:?}", problems.len());
+    println!("Checked {checked} migrations; {} problems: {problems:?}", problems.len());
     assert!(problems.is_empty(), "{problems:?}");
+}
+
+fn check_migration(name: &str, with_inferred_schema: bool, migration: &Migration, problems: &mut Vec<String>) {
+    let name = format!("{name}{}", if with_inferred_schema { " (with fields declared)" } else { "" });
+    println!(
+        "{name}: {} bytes in one file -> manifest of {} bytes, {} files, {} bytes in all",
+        migration.original.len(),
+        migration.manifest_bytes,
+        migration.files_written,
+        migration.total_bytes
+    );
+    if migration.single_document != migration.reloaded {
+        let dump = std::env::temp_dir().join(format!("gametable_roundtrip_{name}"));
+        let _ = std::fs::write(dump.with_extension("original.json"), &migration.single_document);
+        let _ = std::fs::write(dump.with_extension("reloaded.json"), &migration.reloaded);
+        problems.push(format!("{name} changed when migrated (both texts are in {})", dump.display()));
+    }
+    if !with_inferred_schema
+        && !migration.original.contains("\"formatVersion\"")
+        && migration.original != migration.single_document
+    {
+        println!("  (the original file is not in GameTable's key order; the content is the same)");
+    }
+    if migration.second_save_writes != 0 {
+        problems.push(format!("{name} rewrote {} files on an unchanged save", migration.second_save_writes));
+    }
 }

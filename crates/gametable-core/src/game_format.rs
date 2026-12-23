@@ -10,12 +10,18 @@
 //! _scenarios/<scenarioId>.json  one scenario
 //! ```
 //!
+//! A card's extra data keeps its text in memory, but a value of a declared whole-number, decimal or true/false
+//! field is written as a JSON number or `true`/`false` when that gives back exactly the same text.
+//!
 //! The manifest says `"formatVersion": 2`; a file without that is format 1 and is still read. The cut is
 //! made on the game's JSON (the same JSON that goes over the wire and into autosave drafts), so putting the
 //! pieces back together gives exactly the single-document JSON, and the rest of the program never sees the
 //! difference. This module has no file access: callers pass in a function that reads one file.
 
+use std::collections::HashMap;
+
 use crate::json::{self, JsonObject, JsonValue};
+use crate::models::{FieldDefinition, FieldKind, value_as_text};
 
 /// The format this build writes.
 pub const FORMAT_VERSION: i64 = 2;
@@ -63,6 +69,7 @@ pub fn split_game(game: &JsonValue) -> SplitGame {
     let mut manifest = JsonObject::new().with("formatVersion", FORMAT_VERSION);
     let mut files = Vec::new();
     let mut names = FileNames::default();
+    let typed_fields = typed_fields_of(game);
     for (key, value) in source.iter() {
         match (key.as_str(), value) {
             ("sets", JsonValue::Array(sets)) => {
@@ -73,7 +80,8 @@ pub fn split_game(game: &JsonValue) -> SplitGame {
                         continue;
                     };
                     let mut entry = set.clone();
-                    let cards = entry.remove("cards").unwrap_or_else(|| JsonValue::Array(Vec::new()));
+                    let mut cards = entry.remove("cards").unwrap_or_else(|| JsonValue::Array(Vec::new()));
+                    store_typed_values(&mut cards, &typed_fields);
                     let id = set.get("id").and_then(JsonValue::as_str).unwrap_or_default();
                     let path = format!("{}/{CARDS_FILE_NAME}", names.folder_for(id));
                     entry.insert("cardCount", cards.as_array().map_or(0, Vec::len));
@@ -85,9 +93,11 @@ pub fn split_game(game: &JsonValue) -> SplitGame {
             }
             ("cards", cards @ JsonValue::Array(list)) if !list.is_empty() => {
                 manifest.insert("cardsFile", CARDS_FILE_NAME);
+                let mut cards = cards.clone();
+                store_typed_values(&mut cards, &typed_fields);
                 files.push(GameFile {
                     path: CARDS_FILE_NAME.to_string(),
-                    contents: JsonObject::new().with("cards", cards.clone()).into(),
+                    contents: JsonObject::new().with("cards", cards).into(),
                 });
             }
             ("scenarios", JsonValue::Array(scenarios)) => {
@@ -123,6 +133,7 @@ pub fn assemble_game(
         return Err(format!("This game is in format {version}, which this version of GameTable cannot read."));
     }
     let JsonValue::Object(source) = manifest else { return Ok(manifest) };
+    let typed_fields = typed_fields_of(&JsonValue::Object(source.clone()));
     let mut game = JsonObject::new();
     for (key, value) in source.iter() {
         match (key.as_str(), value) {
@@ -140,12 +151,18 @@ pub fn assemble_game(
                     let mut set = entry.clone();
                     set.remove("file");
                     set.remove("cardCount");
-                    set.insert("cards", read_cards(path, read_file)?);
+                    let mut cards = read_cards(path, read_file)?;
+                    restore_typed_values(&mut cards, &typed_fields);
+                    set.insert("cards", cards);
                     sets.push(set.into());
                 }
                 game.insert("sets", JsonValue::Array(sets));
             }
-            ("cardsFile", JsonValue::String(path)) => game.insert("cards", read_cards(path, read_file)?),
+            ("cardsFile", JsonValue::String(path)) => {
+                let mut cards = read_cards(path, read_file)?;
+                restore_typed_values(&mut cards, &typed_fields);
+                game.insert("cards", cards);
+            }
             ("scenarios", JsonValue::Array(index)) => {
                 let mut scenarios = Vec::with_capacity(index.len());
                 for entry in index {
@@ -181,6 +198,93 @@ pub fn listed_files(manifest: &JsonValue) -> Vec<String> {
         }
     }
     paths
+}
+
+/// The declared fields whose values can be stored as numbers or flags, by key.
+fn typed_fields_of(game: &JsonValue) -> HashMap<String, FieldKind> {
+    game.get("fieldSchema")
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|field| FieldDefinition::from_json(field).ok())
+        .filter(|field| matches!(field.kind, FieldKind::Integer | FieldKind::Decimal | FieldKind::Flag))
+        .map(|field| (field.key, field.kind))
+        .collect()
+}
+
+/// The text of a number as the game keeps it: whole numbers without a decimal point.
+fn number_text(number: f64) -> String {
+    value_as_text(&JsonValue::Number(number)).unwrap_or_default()
+}
+
+/// Whether a number written to a file reads back as the very same number.
+fn survives_the_file(number: f64) -> bool {
+    json::encode_compact(&JsonValue::Number(number))
+        .ok()
+        .and_then(|text| json::decode(&text).ok())
+        .and_then(|value| value.as_f64())
+        == Some(number)
+}
+
+/// The number or flag a text stands for, only when writing that back gives exactly this text.
+fn typed_value(text: &str, kind: FieldKind) -> Option<JsonValue> {
+    match kind {
+        FieldKind::Integer => {
+            let number: i64 = text.parse().ok()?;
+            let as_float = number as f64;
+            (number.to_string() == text && number.unsigned_abs() < 10_u64.pow(13) && survives_the_file(as_float))
+                .then_some(JsonValue::Number(as_float))
+        }
+        FieldKind::Decimal => {
+            let number: f64 = text.parse().ok()?;
+            (number.is_finite() && number_text(number) == text && survives_the_file(number))
+                .then_some(JsonValue::Number(number))
+        }
+        FieldKind::Flag => match text {
+            "true" => Some(JsonValue::Bool(true)),
+            "false" => Some(JsonValue::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Rewrites the extra data of each card in a list (a JSON array), turning the values of declared typed
+/// fields with `convert` (which returns `None` to leave a value as it is).
+fn convert_extra_values(
+    cards: &mut JsonValue,
+    typed_fields: &HashMap<String, FieldKind>,
+    convert: &dyn Fn(&JsonValue, FieldKind) -> Option<JsonValue>,
+) {
+    if typed_fields.is_empty() {
+        return;
+    }
+    let JsonValue::Array(cards) = cards else { return };
+    for card in cards {
+        let Some(JsonValue::Object(extra)) = card.as_object_mut().and_then(|card| card.get_mut("extraFields")) else {
+            continue;
+        };
+        let mut converted = JsonObject::new();
+        for (key, value) in extra.iter() {
+            let new_value = typed_fields.get(key).and_then(|kind| convert(value, *kind));
+            converted.insert(key.as_str(), new_value.unwrap_or_else(|| value.clone()));
+        }
+        *extra = converted;
+    }
+}
+
+/// Writing: the text of a typed field's value becomes a number or flag where that is exact.
+fn store_typed_values(cards: &mut JsonValue, typed_fields: &HashMap<String, FieldKind>) {
+    convert_extra_values(cards, typed_fields, &|value, kind| typed_value(value.as_str()?, kind));
+}
+
+/// Reading: a number or flag in a typed field's value goes back to the text the game keeps.
+fn restore_typed_values(cards: &mut JsonValue, typed_fields: &HashMap<String, FieldKind>) {
+    convert_extra_values(cards, typed_fields, &|value, _| match value {
+        JsonValue::Number(number) => Some(JsonValue::String(number_text(*number))),
+        JsonValue::Bool(flag) => Some(JsonValue::String(flag.to_string())),
+        _ => None,
+    });
 }
 
 fn read_cards(path: &str, read_file: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>) -> Result<JsonValue, String> {
@@ -325,6 +429,59 @@ mod tests {
             assert!(!is_safe_relative_path(bad), "{bad}");
         }
         assert!(is_safe_relative_path("set 1/cards.json"));
+    }
+
+    #[test]
+    fn typed_values_are_stored_as_numbers_and_flags_only_when_the_text_comes_back_exactly() {
+        let game = json::decode(
+            r#"{"id":"g","name":"G",
+              "fieldSchema":[{"key":"cost","label":"Cost","kind":"integer"},{"key":"power","label":"Power","kind":"decimal"},
+                             {"key":"unique","label":"Unique","kind":"flag"},{"key":"note","label":"Note"}],
+              "cards":[
+                {"id":"a","cardTitle":"A","extraFields":{"cost":"3","power":"1.5","unique":"true","note":"7"}},
+                {"id":"b","cardTitle":"B","extraFields":{"cost":"007","power":"3.0","unique":"yes","note":"x"}},
+                {"id":"c","cardTitle":"C","extraFields":{"cost":"12/15","power":"2","unique":"false","other":"4"}},
+                {"id":"d","cardTitle":"D","extraFields":{"cost":" 4","power":"-0.25","unique":"TRUE"}}]}"#,
+        )
+        .unwrap();
+        let split = split_game(&game);
+        let cards = split.files[1].contents.get("cards").unwrap().as_array().unwrap();
+        let extra = |index: usize, key: &str| cards[index].get("extraFields").unwrap().get(key).unwrap().clone();
+        assert_eq!(extra(0, "cost"), JsonValue::Number(3.0));
+        assert_eq!(extra(0, "power"), JsonValue::Number(1.5));
+        assert_eq!(extra(0, "unique"), JsonValue::Bool(true));
+        assert_eq!(extra(0, "note"), JsonValue::String("7".into()), "a text field stays text");
+        assert_eq!(extra(1, "cost"), JsonValue::String("007".into()), "leading zeros would be lost");
+        assert_eq!(extra(1, "power"), JsonValue::String("3.0".into()));
+        assert_eq!(extra(1, "unique"), JsonValue::String("yes".into()));
+        assert_eq!(extra(2, "cost"), JsonValue::String("12/15".into()));
+        assert_eq!(extra(2, "power"), JsonValue::Number(2.0));
+        assert_eq!(extra(2, "unique"), JsonValue::Bool(false));
+        assert_eq!(extra(2, "other"), JsonValue::String("4".into()), "an undeclared key stays text");
+        assert_eq!(extra(3, "cost"), JsonValue::String(" 4".into()));
+        assert_eq!(extra(3, "power"), JsonValue::Number(-0.25));
+        assert_eq!(extra(3, "unique"), JsonValue::String("TRUE".into()));
+        let text = json::encode_indented(&split.files[1].contents).unwrap();
+        assert!(text.contains("\"cost\": 3,") && !text.contains("\"cost\": \"3\""), "{text}");
+
+        // Read back, every value is the text it was.
+        let rebuilt = assemble_game(split.files[0].contents.clone(), &mut reader(&split)).unwrap();
+        assert_eq!(rebuilt, game);
+    }
+
+    #[test]
+    fn numbers_in_a_hand_written_file_read_as_text_for_declared_fields_only() {
+        let manifest = json::decode(
+            r#"{"formatVersion":2,"id":"g","name":"G","fieldSchema":[{"key":"cost","label":"Cost","kind":"integer"}],"cardsFile":"cards.json"}"#,
+        )
+        .unwrap();
+        let mut read = |_: &str| -> Result<Vec<u8>, String> {
+            Ok(br#"{"cards":[{"id":"a","cardTitle":"A","extraFields":{"cost":3,"other":4}}]}"#.to_vec())
+        };
+        let game = assemble_game(manifest, &mut read).unwrap();
+        let extra = game.get("cards").unwrap().as_array().unwrap()[0].get("extraFields").unwrap().clone();
+        assert_eq!(extra.get("cost"), Some(&JsonValue::String("3".into())));
+        assert_eq!(extra.get("other"), Some(&JsonValue::Number(4.0)), "undeclared keys are left as written");
     }
 
     #[test]

@@ -45,6 +45,22 @@ The same fields as format 1 (`id`, `name`, `zones`, `tagGroups`, `fieldSchema`, 
 Cards are written as in format 1 without `setId` (the file's set is the set). Image paths stay bare file
 names, relative to the set's folder.
 
+### Typed values
+
+A card's `extraFields` hold text in memory (and in format 1). When the manifest's `fieldSchema` declares a
+field as a whole number, a decimal, or a yes/no (`flag`), its value is written as a JSON number or
+`true`/`false` **only if reading it back gives exactly the same text**:
+
+| declared as | text | written as | stays text |
+|---|---|---|---|
+| integer | `"3"`, `"-12"` | `3`, `-12` | `"007"`, `" 4"`, `"12/15"`, `"+3"` |
+| decimal | `"1.5"`, `"2"` | `1.5`, `2` | `"3.0"`, `"1e3"`, `".5"` |
+| flag | `"true"`, `"false"` | `true`, `false` | `"yes"`, `"no"`, `"True"` |
+
+Keys that are not declared, and text fields, are never converted. Readers turn a number or flag in a
+declared field back into text (a whole number without a decimal point, `true`/`false`); a number in an
+undeclared field is left as written.
+
 ## `_scenarios/<id>.json`
 
 One scenario, exactly as it was written inside the single file (`id`, `name`, `zones`, `placements`, ...).
@@ -77,6 +93,5 @@ format 2 game.
 
 ## Not in format 2 yet
 
-Tag ids (tags are still `"Group|Tag"` strings), a `faces` list for two-sided cards, typed values stored as
-numbers and booleans, deck rules in the manifest, and loading set or scenario files only when opened. See
+Tag ids (tags are still `"Group|Tag"` strings), a `faces` list for two-sided cards, deck rules in the manifest, and loading set or scenario files only when opened. See
 the Stage 4 notes in `PORT_PLAN.md`.
