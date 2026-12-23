@@ -13,12 +13,17 @@
 //! A card's extra data keeps its text in memory, but a value of a declared whole-number, decimal or true/false
 //! field is written as a JSON number or `true`/`false` when that gives back exactly the same text.
 //!
+//! A card's tags are written as numbers: each tag of a tag group has an id in the manifest (`tagIds`, beside the
+//! group's `tags`), and a card lists the ids of its tags instead of `"Group|Tag"` text. Renaming a group or
+//! reordering tags therefore changes only the manifest, never the card files. Ids are remembered from the
+//! manifest that was on disk before, matched by the group's id and the tag's name.
+//!
 //! The manifest says `"formatVersion": 2`; a file without that is format 1 and is still read. The cut is
 //! made on the game's JSON (the same JSON that goes over the wire and into autosave drafts), so putting the
 //! pieces back together gives exactly the single-document JSON, and the rest of the program never sees the
 //! difference. This module has no file access: callers pass in a function that reads one file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::json::{self, JsonObject, JsonValue};
 use crate::models::{FieldDefinition, FieldKind, value_as_text};
@@ -61,8 +66,15 @@ pub fn is_safe_relative_path(path: &str) -> bool {
         && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
-/// Cuts a game's single-document JSON (what `GameDefinition::to_json` makes) into format 2 files.
+/// Cuts a game's single-document JSON (what `GameDefinition::to_json` makes) into format 2 files, with
+/// every tag given a new id.
 pub fn split_game(game: &JsonValue) -> SplitGame {
+    split_game_after(game, None)
+}
+
+/// Like [`split_game`], keeping the tag ids of `previous_manifest` (the manifest this game was last saved
+/// with) for the tags that are still there.
+pub fn split_game_after(game: &JsonValue, previous_manifest: Option<&JsonValue>) -> SplitGame {
     let Some(source) = game.as_object() else {
         return SplitGame { files: vec![GameFile { path: MANIFEST_FILE_NAME.to_string(), contents: game.clone() }] };
     };
@@ -70,8 +82,12 @@ pub fn split_game(game: &JsonValue) -> SplitGame {
     let mut files = Vec::new();
     let mut names = FileNames::default();
     let typed_fields = typed_fields_of(game);
+    let tag_ids = TagIds::for_game(game, previous_manifest);
     for (key, value) in source.iter() {
         match (key.as_str(), value) {
+            ("tagGroups", JsonValue::Array(groups)) => {
+                manifest.insert("tagGroups", JsonValue::Array(tag_ids.write_into_groups(groups)));
+            }
             ("sets", JsonValue::Array(sets)) => {
                 let mut index = Vec::with_capacity(sets.len());
                 for set in sets {
@@ -82,6 +98,7 @@ pub fn split_game(game: &JsonValue) -> SplitGame {
                     let mut entry = set.clone();
                     let mut cards = entry.remove("cards").unwrap_or_else(|| JsonValue::Array(Vec::new()));
                     store_typed_values(&mut cards, &typed_fields);
+                    tag_ids.store_in_cards(&mut cards);
                     let id = set.get("id").and_then(JsonValue::as_str).unwrap_or_default();
                     let path = format!("{}/{CARDS_FILE_NAME}", names.folder_for(id));
                     entry.insert("cardCount", cards.as_array().map_or(0, Vec::len));
@@ -95,6 +112,7 @@ pub fn split_game(game: &JsonValue) -> SplitGame {
                 manifest.insert("cardsFile", CARDS_FILE_NAME);
                 let mut cards = cards.clone();
                 store_typed_values(&mut cards, &typed_fields);
+                tag_ids.store_in_cards(&mut cards);
                 files.push(GameFile {
                     path: CARDS_FILE_NAME.to_string(),
                     contents: JsonObject::new().with("cards", cards).into(),
@@ -133,11 +151,16 @@ pub fn assemble_game(
         return Err(format!("This game is in format {version}, which this version of GameTable cannot read."));
     }
     let JsonValue::Object(source) = manifest else { return Ok(manifest) };
-    let typed_fields = typed_fields_of(&JsonValue::Object(source.clone()));
+    let manifest = JsonValue::Object(source.clone());
+    let typed_fields = typed_fields_of(&manifest);
+    let tag_texts = tag_texts_of(&manifest);
     let mut game = JsonObject::new();
     for (key, value) in source.iter() {
         match (key.as_str(), value) {
             ("formatVersion", _) => {}
+            ("tagGroups", JsonValue::Array(groups)) => {
+                game.insert("tagGroups", JsonValue::Array(without_tag_ids(groups)))
+            }
             ("sets", JsonValue::Array(index)) => {
                 let mut sets = Vec::with_capacity(index.len());
                 for entry in index {
@@ -153,6 +176,7 @@ pub fn assemble_game(
                     set.remove("cardCount");
                     let mut cards = read_cards(path, read_file)?;
                     restore_typed_values(&mut cards, &typed_fields);
+                    restore_tag_ids(&mut cards, &tag_texts).map_err(|error| format!("{path}: {error}"))?;
                     set.insert("cards", cards);
                     sets.push(set.into());
                 }
@@ -161,6 +185,7 @@ pub fn assemble_game(
             ("cardsFile", JsonValue::String(path)) => {
                 let mut cards = read_cards(path, read_file)?;
                 restore_typed_values(&mut cards, &typed_fields);
+                restore_tag_ids(&mut cards, &tag_texts).map_err(|error| format!("{path}: {error}"))?;
                 game.insert("cards", cards);
             }
             ("scenarios", JsonValue::Array(index)) => {
@@ -198,6 +223,156 @@ pub fn listed_files(manifest: &JsonValue) -> Vec<String> {
         }
     }
     paths
+}
+
+/// The ids of a game's tags: for each tag group, one id per tag in the group's `tags`.
+struct TagIds {
+    /// By position in the game's `tagGroups`; each list is parallel to the group's `tags`.
+    ids_by_group: Vec<Vec<u64>>,
+    /// A card's `"Group|Tag"` text to the id of the first tag with that group name and tag name.
+    by_text: HashMap<String, u64>,
+}
+
+fn text_list(value: Option<&JsonValue>) -> Vec<String> {
+    value
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.as_str().map(str::to_string))
+        .collect()
+}
+
+impl TagIds {
+    fn for_game(game: &JsonValue, previous_manifest: Option<&JsonValue>) -> TagIds {
+        // What the last save called each tag, by the group's id and the tag's name.
+        let mut remembered: HashMap<(String, String), u64> = HashMap::new();
+        let mut highest = 0;
+        if let Some(previous) = previous_manifest.filter(|previous| format_version(previous) >= FORMAT_VERSION) {
+            for group in previous.get("tagGroups").and_then(JsonValue::as_array).into_iter().flatten() {
+                let group_id = group.get("id").and_then(JsonValue::as_str).unwrap_or_default().to_string();
+                let ids: Vec<u64> = group
+                    .get("tagIds")
+                    .and_then(JsonValue::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_f64().filter(|id| id.fract() == 0.0 && *id >= 0.0).map(|id| id as u64))
+                    .collect();
+                for (tag, id) in text_list(group.get("tags")).into_iter().zip(ids) {
+                    highest = highest.max(id);
+                    remembered.entry((group_id.clone(), tag)).or_insert(id);
+                }
+            }
+        }
+        let mut used = HashSet::new();
+        let mut next = highest + 1;
+        let mut ids_by_group = Vec::new();
+        let mut by_text = HashMap::new();
+        for group in game.get("tagGroups").and_then(JsonValue::as_array).into_iter().flatten() {
+            let group_id = group.get("id").and_then(JsonValue::as_str).unwrap_or_default().to_string();
+            let group_name = group.get("name").and_then(JsonValue::as_str).unwrap_or_default();
+            let mut ids = Vec::new();
+            for tag in text_list(group.get("tags")) {
+                let remembered_id = remembered.get(&(group_id.clone(), tag.clone())).copied();
+                let id = match remembered_id.filter(|id| !used.contains(id)) {
+                    Some(id) => id,
+                    None => {
+                        while used.contains(&next) {
+                            next += 1;
+                        }
+                        next
+                    }
+                };
+                used.insert(id);
+                by_text.entry(format!("{group_name}|{tag}")).or_insert(id);
+                ids.push(id);
+            }
+            ids_by_group.push(ids);
+        }
+        TagIds { ids_by_group, by_text }
+    }
+
+    /// The tag groups as the manifest keeps them: each with its `tagIds`.
+    fn write_into_groups(&self, groups: &[JsonValue]) -> Vec<JsonValue> {
+        groups
+            .iter()
+            .zip(&self.ids_by_group)
+            .map(|(group, ids)| {
+                let JsonValue::Object(object) = group else { return group.clone() };
+                let mut object = object.clone();
+                if !ids.is_empty() {
+                    object.insert(
+                        "tagIds",
+                        JsonValue::Array(ids.iter().map(|id| JsonValue::Number(*id as f64)).collect()),
+                    );
+                }
+                object.into()
+            })
+            .collect()
+    }
+
+    /// Replaces each `"Group|Tag"` entry of the cards' `types` with the tag's id. An entry that is not a
+    /// tag of any group (a bare legacy name, say) stays as it is.
+    fn store_in_cards(&self, cards: &mut JsonValue) {
+        let JsonValue::Array(cards) = cards else { return };
+        for card in cards {
+            let Some(JsonValue::Array(types)) = card.as_object_mut().and_then(|card| card.get_mut("types")) else {
+                continue;
+            };
+            for entry in types.iter_mut() {
+                let id = entry.as_str().and_then(|text| self.by_text.get(text));
+                if let Some(id) = id {
+                    *entry = JsonValue::Number(*id as f64);
+                }
+            }
+        }
+    }
+}
+
+/// Each tag id of a manifest's groups, with the `"Group|Tag"` text it stands for.
+fn tag_texts_of(manifest: &JsonValue) -> HashMap<u64, String> {
+    let mut texts = HashMap::new();
+    for group in manifest.get("tagGroups").and_then(JsonValue::as_array).into_iter().flatten() {
+        let name = group.get("name").and_then(JsonValue::as_str).unwrap_or_default();
+        let ids = group.get("tagIds").and_then(JsonValue::as_array).into_iter().flatten();
+        for (tag, id) in text_list(group.get("tags")).into_iter().zip(ids) {
+            if let Some(id) = id.as_f64().filter(|id| id.fract() == 0.0 && *id >= 0.0) {
+                texts.entry(id as u64).or_insert_with(|| format!("{name}|{tag}"));
+            }
+        }
+    }
+    texts
+}
+
+/// The groups without their `tagIds`, as the single-document form has them.
+fn without_tag_ids(groups: &[JsonValue]) -> Vec<JsonValue> {
+    groups
+        .iter()
+        .map(|group| {
+            let JsonValue::Object(object) = group else { return group.clone() };
+            let mut object = object.clone();
+            object.remove("tagIds");
+            object.into()
+        })
+        .collect()
+}
+
+/// Replaces each tag id in the cards' `types` with its `"Group|Tag"` text.
+fn restore_tag_ids(cards: &mut JsonValue, texts: &HashMap<u64, String>) -> Result<(), String> {
+    let JsonValue::Array(cards) = cards else { return Ok(()) };
+    for card in cards {
+        let Some(JsonValue::Array(types)) = card.as_object_mut().and_then(|card| card.get_mut("types")) else {
+            continue;
+        };
+        for entry in types.iter_mut() {
+            let JsonValue::Number(number) = entry else { continue };
+            let text = (number.fract() == 0.0 && *number >= 0.0).then(|| texts.get(&(*number as u64))).flatten();
+            match text {
+                Some(text) => *entry = JsonValue::String(text.clone()),
+                None => return Err(format!("a card has the tag {number}, which no tag group lists")),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The declared fields whose values can be stored as numbers or flags, by key.
@@ -482,6 +657,101 @@ mod tests {
         let extra = game.get("cards").unwrap().as_array().unwrap()[0].get("extraFields").unwrap().clone();
         assert_eq!(extra.get("cost"), Some(&JsonValue::String("3".into())));
         assert_eq!(extra.get("other"), Some(&JsonValue::Number(4.0)), "undeclared keys are left as written");
+    }
+
+    fn game_with_tags() -> JsonValue {
+        json::decode(
+            r#"{"id":"g","name":"G",
+              "tagGroups":[{"id":"gr","name":"Rarity","tags":["Common","Rare"]},{"id":"gt","name":"Type","tags":["Hero","Rare"]}],
+              "sets":[{"id":"s","name":"S","cards":[
+                {"id":"a","cardTitle":"A","types":["Rarity|Rare","Type|Hero","Plain","Rarity|Gone"]},
+                {"id":"b","cardTitle":"B","types":["Type|Rare","Rarity|Common"]}]}]}"#,
+        )
+        .unwrap()
+    }
+
+    fn card_types(split: &SplitGame, card: usize) -> Vec<JsonValue> {
+        let cards = split.files[1].contents.get("cards").unwrap().as_array().unwrap();
+        cards[card].get("types").unwrap().as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn tags_are_written_as_ids_and_come_back_as_the_same_text() {
+        let game = game_with_tags();
+        let split = split_game(&game);
+        let manifest = &split.files[0].contents;
+        let groups = manifest.get("tagGroups").unwrap().as_array().unwrap();
+        let ids = |group: usize| -> Vec<f64> {
+            groups[group].get("tagIds").unwrap().as_array().unwrap().iter().filter_map(JsonValue::as_f64).collect()
+        };
+        assert_eq!(ids(0), [1.0, 2.0]);
+        assert_eq!(ids(1), [3.0, 4.0], "the same tag name in another group is another tag");
+        // Rarity|Rare is 2, Type|Hero is 3; text that is no tag stays text.
+        assert_eq!(
+            card_types(&split, 0),
+            [JsonValue::Number(2.0), JsonValue::Number(3.0), "Plain".into(), "Rarity|Gone".into()]
+        );
+        assert_eq!(card_types(&split, 1), [JsonValue::Number(4.0), JsonValue::Number(1.0)]);
+
+        let rebuilt = assemble_game(manifest.clone(), &mut reader(&split)).unwrap();
+        assert_eq!(rebuilt, game, "no ids are left in the single-document form");
+    }
+
+    #[test]
+    fn renaming_a_group_and_reordering_tags_change_only_the_manifest() {
+        let game = game_with_tags();
+        let first = split_game(&game);
+
+        let mut edited = json::encode_compact(&game).unwrap();
+        edited = edited
+            .replace(r#""name":"Rarity""#, r#""name":"Scarcity""#)
+            .replace(r#""Rarity|Rare""#, r#""Scarcity|Rare""#)
+            .replace(r#""Rarity|Common""#, r#""Scarcity|Common""#)
+            .replace(r#""tags":["Common","Rare"]"#, r#""tags":["Rare","Common"]"#);
+        let edited = json::decode(&edited).unwrap();
+        let second = split_game_after(&edited, Some(&first.files[0].contents));
+
+        assert_ne!(first.files[0], second.files[0], "the manifest records the new name and order");
+        assert_eq!(first.files[1], second.files[1], "the cards' file is untouched");
+        let ids =
+            second.files[0].contents.get("tagGroups").unwrap().as_array().unwrap()[0].get("tagIds").unwrap().clone();
+        assert_eq!(ids, JsonValue::Array(vec![JsonValue::Number(2.0), JsonValue::Number(1.0)]));
+
+        // A new tag gets an id nobody had; a removed tag's id is not reused for another tag.
+        let with_new = json::decode(
+            &json::encode_compact(&edited).unwrap().replace(r#""Hero","Rare"]"#, r#""Hero","Rare","Boss"]"#),
+        )
+        .unwrap();
+        let third = split_game_after(&with_new, Some(&second.files[0].contents));
+        let type_ids =
+            third.files[0].contents.get("tagGroups").unwrap().as_array().unwrap()[1].get("tagIds").unwrap().clone();
+        assert_eq!(type_ids, JsonValue::Array(vec![3.0, 4.0, 5.0].into_iter().map(JsonValue::Number).collect()));
+        assert_eq!(assemble_game(third.files[0].contents.clone(), &mut reader(&third)).unwrap(), with_new);
+    }
+
+    #[test]
+    fn an_unknown_tag_id_is_named_in_the_error_and_older_format_2_files_still_read() {
+        let game = game_with_tags();
+        let mut split = split_game(&game);
+        let broken = json::encode_compact(&split.files[1].contents).unwrap().replace("2,3,", "9,3,");
+        split.files[1].contents = json::decode(&broken).unwrap();
+        let error = assemble_game(split.files[0].contents.clone(), &mut reader(&split)).unwrap_err();
+        assert!(error.starts_with("s/cards.json:") && error.contains("tag 9"), "{error}");
+
+        // A manifest from before tags had ids lists text in the cards, which is read as it is.
+        let older = json::decode(&json::encode_compact(&game).unwrap()).unwrap();
+        let mut older_split = split_game(&older);
+        older_split.files[0].contents = json::decode(
+            &json::encode_compact(&older_split.files[0].contents)
+                .unwrap()
+                .replace(r#","tagIds":[1,2]"#, "")
+                .replace(r#","tagIds":[3,4]"#, ""),
+        )
+        .unwrap();
+        older_split.files[1].contents =
+            json::decode(&json::encode_compact(&game.get("sets").unwrap().as_array().unwrap()[0]).unwrap()).unwrap();
+        let rebuilt = assemble_game(older_split.files[0].contents.clone(), &mut reader(&older_split)).unwrap();
+        assert_eq!(rebuilt, game);
     }
 
     #[test]

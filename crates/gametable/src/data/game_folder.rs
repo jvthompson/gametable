@@ -10,7 +10,7 @@ use std::path::Path;
 
 use gametable_core::game_format::{
     FORMAT_1_BACKUP_FILE_NAME, MANIFEST_FILE_NAME, assemble_game, format_version, is_safe_relative_path, listed_files,
-    split_game,
+    split_game_after,
 };
 use gametable_core::json::{self, JsonValue};
 use gametable_core::models::GameDefinition;
@@ -63,7 +63,7 @@ pub fn write_game(folder_path: &str, game: &GameDefinition) -> Result<SaveReport
     }
 
     // The manifest goes last: if a save is cut short, the old manifest still points at files that exist.
-    let split = split_game(&game.to_json());
+    let split = split_game_after(&game.to_json(), previous_manifest.as_ref());
     let wanted: HashSet<&str> = split.files.iter().map(|file| file.path.as_str()).collect();
     for file in split.files.iter().skip(1).chain(split.files.first()) {
         let text = json::encode_indented(&file.contents).map_err(|error| error.to_string())?;
@@ -105,7 +105,7 @@ fn write_atomically(path: &str, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gametable_core::models::{CardDefinition, GameSet, Scenario};
+    use gametable_core::models::{CardDefinition, GameSet, Scenario, TagGroup};
 
     fn scratch_folder(name: &str) -> String {
         let folder =
@@ -168,6 +168,27 @@ mod tests {
         write_game(&folder, &game).unwrap();
         assert!(!Path::new(&folder).join("a").join("cards.json").exists());
         assert!(Path::new(&folder).join("a").join("art.png").exists(), "art is never touched");
+    }
+
+    #[test]
+    fn renaming_a_tag_group_rewrites_only_the_manifest() {
+        let folder = scratch_folder("tag-rename");
+        let mut game = sample_game();
+        game.tag_groups =
+            vec![TagGroup { id: "g1".into(), name: "Rarity".into(), tags: vec!["Common".into(), "Rare".into()] }];
+        game.cards_mut().get_mut(0).unwrap().types = vec!["Rarity|Rare".into()];
+        write_game(&folder, &game).unwrap();
+        let cards_text = std::fs::read_to_string(Path::new(&folder).join("a").join("cards.json")).unwrap();
+        assert!(!cards_text.contains("Rarity"), "the card holds the tag's id, not its text: {cards_text}");
+
+        // What the editor does when the group is renamed: the group and every card using it change.
+        game.tag_groups[0].name = "Scarcity".into();
+        game.cards_mut().get_mut(0).unwrap().types = vec!["Scarcity|Rare".into()];
+        let report = write_game(&folder, &game).unwrap();
+        assert_eq!((report.files_written, report.files_unchanged), (1, 2), "only gamedef.json changed");
+        let reloaded = read_game(&join_path(&[&folder, "gamedef.json"])).unwrap();
+        assert_eq!(reloaded.cards()[0].types, ["Scarcity|Rare"]);
+        assert_eq!(reloaded.tag_groups[0].name, "Scarcity");
     }
 
     #[test]

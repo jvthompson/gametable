@@ -45,6 +45,23 @@ The same fields as format 1 (`id`, `name`, `zones`, `tagGroups`, `fieldSchema`, 
 Cards are written as in format 1 without `setId` (the file's set is the set). Image paths stay bare file
 names, relative to the set's folder.
 
+### Tag ids
+
+Each tag of a tag group has an id, listed in the manifest beside the group's `tags` (same order):
+
+```json
+"tagGroups": [ { "id": "7c0e...", "name": "Rarity", "tags": ["Common", "Rare"], "tagIds": [1, 2] } ]
+```
+
+A card's `types` lists its tags as those ids: `"types": [2, 7]` instead of `["Rarity|Rare", "Type|Hero"]`. An
+entry that is not a tag of any group (a bare legacy name, or text naming a tag that was deleted) stays text, so
+`"types": [2, "Plain"]` is valid. Ids are whole numbers, unique in the game; a tag in two groups has two ids.
+
+What this buys: renaming a tag group, or reordering its tags, changes only `gamedef.json`; no card file is
+rewritten. When a game is saved, each tag keeps the id it had in the manifest on disk (matched by the group's
+`id` and the tag's name); a new tag gets a number nobody has used. A card that has a number no group lists makes the game fail to
+load, with the card file named, rather than losing the tag silently.
+
 ### Typed values
 
 A card's `extraFields` hold text in memory (and in format 1). When the manifest's `fieldSchema` declares a
@@ -93,5 +110,5 @@ format 2 game.
 
 ## Not in format 2 yet
 
-Tag ids (tags are still `"Group|Tag"` strings), a `faces` list for two-sided cards, deck rules in the manifest, and loading set or scenario files only when opened. See
+A `faces` list for two-sided cards, deck rules in the manifest, and loading set or scenario files only when opened. See
 the Stage 4 notes in `PORT_PLAN.md`.

@@ -1793,8 +1793,14 @@ reader keeps existing games opening.
         `cards.json` only when it reads back as exactly the same text (`007`, `3.0`, `yes` stay text); reading turns them back to text, so
         the in-memory model and the wire are unchanged. Real library, with `infer_field_schema` applied to every game: 24 migrations, all
         identical, no rewrites on a second save. Size effect is small (Arkham Horror files 4.89 -> 4.85 MB); the gain is data other tools can use.
-  - [ ] 4d-2 (not started; each needs a decision, they change what the engine sees): tag ids instead of `"Group|Tag"` strings, `faces` for
-        two-sided cards (replacing `backText`/`backName`), declarative deck rules, lazy loading of set and scenario bodies, and the editor
-        saving only the sets that were edited (the writer already skips unchanged files).
+  - [x] 4d-2: tag ids. The manifest gives each tag an id (`tagIds` beside a group's `tags`) and `cards.json` lists a card's tags as those ids.
+        Decided to do it in the file format only, like typed values: in memory cards still hold `"Group|Tag"` text, so filters, packs, the
+        server and the editor are untouched (making ids the in-memory form would touch ~70 sites for no visible gain). Ids are remembered from
+        the manifest already on disk (group id + tag name), so renaming a group or reordering tags rewrites only `gamedef.json`; text that is
+        not a tag stays text; an id no group lists is a load error naming the file. Real library: 24 migrations identical; files shrink
+        (swdestiny 1.98 -> 1.75 MB, ahlcg 4.89 -> 4.64 MB). Server interop on a format 2 `swdestiny` copy (6 tag groups): download, room, packs.
+  - [ ] 4d-3 (not started; each needs a decision, they change what the engine sees): `faces` for two-sided cards (replacing
+        `backText`/`backName`), declarative deck rules, lazy loading of set and scenario bodies, and the editor saving only the sets that were
+        edited (the writer already skips unchanged files).
 - [ ] Stage 5: docs and release (`docs/GAME_FORMAT.md` written with 4a)
 
