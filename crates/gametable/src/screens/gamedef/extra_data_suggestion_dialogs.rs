@@ -6,7 +6,9 @@ use crate::app::Frame;
 use crate::data::image_resolver::resolve_bare_image_path;
 use crate::data::settings::keys;
 use crate::data::title_suggestion::claude_vision::ClaudeModel;
-use crate::data::title_suggestion::extra_data::{current_field_value, pick_example_values, set_extra_field};
+use crate::data::title_suggestion::extra_data::{
+    current_field_value, fit_to_field, kind_hint, pick_example_values, set_extra_field,
+};
 use crate::data::title_suggestion::local_ocr;
 use crate::data::title_suggestion::{
     CardToSuggest, ClaudeAccess, ImageEngine, SuggestionContext, SuggestionJob, SuggestionTarget, TitleSource,
@@ -24,6 +26,7 @@ use crate::ui::overlays::{DialogAction, DialogResponse, DialogSpec};
 use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::Weight;
 use crate::ui::widgets::Choice;
+use gametable_core::models::FieldDefinition;
 
 /// Which field the run fills in.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +89,8 @@ pub struct SuggestExtraDataFlow {
     instructions_loaded_for: Option<String>,
     /// The field being filled in, fixed when the run starts.
     running_field_key: String,
+    /// What the game declares that field to be (a number, a yes/no, a list of choices...), if it does.
+    running_field: Option<FieldDefinition>,
 }
 
 /// Where a field's Claude instructions are remembered: per game and field (ignoring case).
@@ -99,7 +104,14 @@ impl SuggestExtraDataFlow {
         if reader == ReaderChoice::Claude && claude_api_key(frame).is_none() {
             reader = ReaderChoice::LocalOcr;
         }
-        let existing_fields = extra_field_names(&model.game);
+        // Fields some card has, and fields the game declares even if no card has a value for them yet.
+        let mut existing_fields = extra_field_names(&model.game);
+        for field in &model.game.field_schema {
+            if !existing_fields.iter().any(|name| name.eq_ignore_ascii_case(&field.key)) {
+                existing_fields.push(field.key.clone());
+            }
+        }
+        existing_fields.sort_by_key(|name| name.to_ascii_lowercase());
         let field_choice =
             existing_fields.first().map_or(FieldChoice::CreateNew, |name| FieldChoice::Existing(name.clone()));
         let mut selected_cards = selected_cards;
@@ -115,6 +127,7 @@ impl SuggestExtraDataFlow {
             custom_instructions: String::new(),
             instructions_loaded_for: None,
             running_field_key: String::new(),
+            running_field: None,
         }
     }
 
@@ -327,6 +340,7 @@ impl SuggestExtraDataFlow {
 
     fn start(&mut self, frame: &mut Frame, model: &mut EditorModel) {
         let Some(field_key) = self.chosen_field_key() else { return };
+        let declared = model.game.field_schema.iter().find(|field| field.key.eq_ignore_ascii_case(&field_key)).cloned();
         let cards: Vec<CardToSuggest> = self
             .selected_cards
             .iter()
@@ -345,6 +359,7 @@ impl SuggestExtraDataFlow {
             target: SuggestionTarget::ExtraField {
                 key: field_key.clone(),
                 example_values: pick_example_values(&model.game, &field_key),
+                kind_hint: declared.as_ref().and_then(kind_hint),
                 custom_instructions: if self.reader == ReaderChoice::Claude {
                     self.custom_instructions.trim().to_string()
                 } else {
@@ -360,6 +375,7 @@ impl SuggestExtraDataFlow {
             ocr_models_folder: local_ocr::models_folder(&frame.paths.app_folder),
         };
         self.running_field_key = field_key;
+        self.running_field = declared;
         let job = SuggestionJob::start(cards, TitleSource::FromImage(self.reader.image_engine()), context);
         self.stage = Stage::Running { job };
     }
@@ -373,18 +389,33 @@ impl SuggestExtraDataFlow {
             let outcomes = std::mem::take(&mut job.outcomes);
             let field_key = &self.running_field_key;
             let mut rows = Vec::new();
-            let (mut failures, mut first_error, mut nothing_found) = (0, None, 0);
+            let (mut failures, mut first_error, mut nothing_found, mut misfits) = (0, None, 0, 0);
             for outcome in outcomes {
                 let Some(index) = model.card_keys.index_of(outcome.key) else { continue };
                 let old_value = current_field_value(&model.game.cards()[index], field_key);
                 match outcome.suggestion {
-                    Ok(Some(value)) if Some(&value) != old_value.as_ref() => rows.push(ReviewRow {
-                        key: outcome.key,
-                        old_text: old_value.unwrap_or_else(|| "—".to_string()),
-                        new_text: value,
-                        apply: true,
-                    }),
-                    Ok(_) => nothing_found += 1,
+                    Ok(Some(value)) => {
+                        // A declared field's value is written the way the field keeps its values; one
+                        // that does not fit is still listed, unticked, so it can be corrected by hand.
+                        let fitted = match &self.running_field {
+                            Some(field) => fit_to_field(field, &value, old_value.as_deref().unwrap_or("")),
+                            None => Ok(value.clone()),
+                        };
+                        let fits = fitted.is_ok();
+                        let new_text = fitted.unwrap_or(value);
+                        if fits && Some(&new_text) == old_value.as_ref() {
+                            nothing_found += 1;
+                            continue;
+                        }
+                        misfits += usize::from(!fits);
+                        rows.push(ReviewRow {
+                            key: outcome.key,
+                            old_text: old_value.unwrap_or_else(|| "—".to_string()),
+                            new_text,
+                            apply: fits,
+                        });
+                    }
+                    Ok(None) => nothing_found += 1,
                     Err(error) => {
                         failures += 1;
                         first_error.get_or_insert(error);
@@ -398,6 +429,14 @@ impl SuggestExtraDataFlow {
             }
             if failures > 0 {
                 summary += &format!(", {failures} failed ({})", first_error.unwrap_or_default());
+            }
+            if misfits > 0 {
+                summary += &format!(
+                    ", {misfits} {} fit this field's type and {} unticked (edit {} to apply)",
+                    if misfits == 1 { "doesn't" } else { "don't" },
+                    if misfits == 1 { "is" } else { "are" },
+                    if misfits == 1 { "it" } else { "them" }
+                );
             }
             if cancelled && done < total {
                 summary += &format!(" -- stopped after {done} of {total}");
@@ -437,8 +476,26 @@ impl SuggestExtraDataFlow {
             card_keys: &model.card_keys,
             display_backs: &display_backs,
         };
+        let declared = self.running_field.clone();
+        let check = |text: &str| -> Option<String> {
+            let field = declared.as_ref()?;
+            let reason = fit_to_field(field, text, "").err()?;
+            let mut letters = reason.chars();
+            Some(letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect()))
+        };
         let response = frame.dialog("suggestextrareview", &spec, |frame, x, y, width| {
-            draw_review_rows(frame, "suggestextrareview", "New value", summary, rows, &review_cards, x, y, width)
+            draw_review_rows(
+                frame,
+                "suggestextrareview",
+                "New value",
+                summary,
+                rows,
+                &review_cards,
+                Some(&check),
+                x,
+                y,
+                width,
+            )
         });
         match response {
             DialogResponse::Action(1) => {
@@ -446,7 +503,13 @@ impl SuggestExtraDataFlow {
                 let cards = model.game.cards_mut();
                 for row in rows.iter().filter(|row| row.apply && !row.new_text.trim().is_empty()) {
                     if let Some(index) = model.card_keys.index_of(row.key) {
-                        set_extra_field(&mut cards[index], field_key, row.new_text.trim());
+                        // Written the way the field keeps its values ("3.0" as "3").
+                        let value = match &self.running_field {
+                            Some(field) => fit_to_field(field, &row.new_text, &row.old_text)
+                                .unwrap_or_else(|_| row.new_text.trim().to_string()),
+                            None => row.new_text.trim().to_string(),
+                        };
+                        set_extra_field(&mut cards[index], field_key, &value);
                     }
                 }
                 frame.ui.toast(

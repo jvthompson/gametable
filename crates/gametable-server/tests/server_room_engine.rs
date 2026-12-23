@@ -157,6 +157,11 @@ async fn large_game() {
     let (mut a, _) = TestClient::register(&server.address, "a@x.com", "A").await;
     let (mut b, _) = TestClient::register(&server.address, "b@x.com", "B").await;
     start_room(&mut a, &mut [&mut b], "big").await;
+    // The room names the game (clients downloaded it already) instead of sending all 3000 cards...
+    let reference = a.expect("gameData").await;
+    assert!(reference.contains(r#""gameRef""#) && reference.line.len() < 300, "{}", reference.line);
+    // ...and a client that has not got it asks for the whole game.
+    a.send("requestGameData", object([])).await;
     let game_data = a.expect("gameData").await;
     assert!(game_data.line.len() >= 300_000, "gameData is only {} bytes", game_data.line.len());
     assert_eq!(parse_full_state(&b.expect("fullState").await).cards.len(), 3000, "the shared pile holds every card");
@@ -171,6 +176,8 @@ async fn game_data_keeps_same_orientation_for_all() {
     );
     let (mut a, _) = TestClient::register(&server.address, "a@x.com", "A").await;
     start_room(&mut a, &mut [], "oriented").await;
+    a.expect("gameData").await;
+    a.send("requestGameData", object([])).await;
     let game_data = a.expect("gameData").await;
     assert!(game_data.contains(r#""sameOrientationForAll":true"#), "{}", game_data.line);
 }

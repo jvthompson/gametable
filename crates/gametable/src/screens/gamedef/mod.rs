@@ -10,6 +10,7 @@
 
 pub mod autosave;
 pub mod board_zone_placement;
+pub mod bulk_mix;
 pub mod card_art_job;
 pub mod card_view_tab;
 pub mod common;
@@ -17,8 +18,11 @@ pub mod convert_to_webp_dialog;
 pub mod custom_dice_tab;
 pub mod dialogs;
 pub mod extra_data_suggestion_dialogs;
+pub mod fields_tab;
 pub mod game_board_tab;
 pub mod history;
+pub mod import_rows;
+pub mod import_wizard;
 pub mod list_picker_dialog;
 pub mod placement_inspector;
 pub mod problems;
@@ -45,11 +49,13 @@ use crate::app::{Frame, Screen, ScreenCommand};
 use crate::data::file_system::{base_name, join_path, parent_folder};
 use crate::data::game_extract::{GameExtractJob, extraction_folder};
 use crate::data::game_files::is_packaged_game_folder;
+use crate::data::game_folder::write_game;
 use crate::data::game_package::game_package_path;
 use crate::data::gamedef_ops::{
     cards_outside_sets, create_game_definition, find_game_definition_file, load_game_definition_file,
-    scan_game_library, validate_game_id, write_game_definition,
+    scan_game_library, validate_game_id,
 };
+use crate::data::image_download::{DownloadItem, DownloadOutcome, fetch_image};
 use crate::data::image_resolver::clear_existence_cache;
 use crate::data::paths::set_games_folder;
 use crate::screens::file_picker::{FileFilter, FilePicker, FilePickerResponse, PickerMode};
@@ -64,16 +70,24 @@ use crate::ui::overlays::{
 use crate::ui::text_field::{TextFieldOptions, text_field_height};
 use crate::ui::theme::{Weight, with_alpha};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions};
+use gametable_core::game_format::FORMAT_1_BACKUP_FILE_NAME;
 
+use self::card_art_job::CardArtJob;
 use self::card_view_tab::CardViewTab;
 use self::common::StableKeys;
 use self::convert_to_webp_dialog::apply_webp_conversion;
 use self::custom_dice_tab::CustomDiceTab;
 use self::dialogs::ToolDialog;
+use self::fields_tab::FieldsTab;
 use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
+use self::import_wizard::{ImportWizard, WizardResponse};
 use self::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
-use self::problems::{Problem, ProblemPage, Severity, find_missing_image_files, find_problems};
+use self::problems::{
+    DownloadFailure, Problem, ProblemPage, Severity, download_failure_problems, find_missing_image_files,
+    find_problems,
+};
+use self::progress_tray::{TraySlot, mark_file_job};
 use self::renames::update_references_to_renamed_ids;
 use self::save_to_zip_dialog::SaveToZipFlow;
 use self::scenario_tab::ScenarioTab;
@@ -201,6 +215,15 @@ fn show_open_picker(frame: &mut Frame, picker: &mut Option<FilePicker>) -> Optio
 // Editor
 // ---------------------------------------------------------------------------
 
+/// Where the offer to declare a game's card fields stands.
+#[derive(Debug, Clone, PartialEq)]
+enum FieldsPrompt {
+    NotChecked,
+    /// Showing this message.
+    Asking(String),
+    Done,
+}
+
 /// A page of the editor, chosen from the navigation rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -212,6 +235,7 @@ enum Page {
     Zones,
     Sets,
     Cards,
+    Fields,
     Tokens,
     CustomDice,
     Scenarios,
@@ -230,6 +254,7 @@ impl Page {
             Page::Zones => "zones",
             Page::Sets => "sets",
             Page::Cards => "cards",
+            Page::Fields => "fields",
             Page::Tokens => "tokens",
             Page::CustomDice => "dice",
             Page::Scenarios => "scenarios",
@@ -247,6 +272,7 @@ impl Page {
             Page::Zones,
             Page::Sets,
             Page::Cards,
+            Page::Fields,
             Page::Tokens,
             Page::CustomDice,
             Page::Scenarios,
@@ -292,6 +318,7 @@ enum FileAction {
     Open,
     Save,
     SaveToZip,
+    Import,
     Rulebook,
     Shortcuts,
     Tool(Tool),
@@ -344,12 +371,21 @@ pub struct GameDefinitionEditor {
     problems: Vec<Problem>,
     /// Missing image files, found when the Problems page's check is run (it reads the disk).
     image_problems: Option<Vec<Problem>>,
+    /// Images the last import could not download, with the reasons.
+    download_problems: Vec<Problem>,
     settings_tab: SettingsTab,
     game_board_tab: GameBoardTab,
     zones_tab: ZonesTab,
     sets_tab: SetsTab,
     cards_tab: CardViewTab,
     tokens_tab: Option<TokensTab>,
+    fields_tab: Option<FieldsTab>,
+    /// Whether to offer declaring the fields the cards use, when the game is opened.
+    fields_prompt: FieldsPrompt,
+    /// File > Import Data while it is open.
+    import_wizard: Option<ImportWizard>,
+    /// The image downloads of an import while they run.
+    import_download: Option<CardArtJob<DownloadItem, DownloadOutcome>>,
     custom_dice_tab: Option<CustomDiceTab>,
     scenario_tab: Option<ScenarioTab>,
     rulebook: RulebookViewer,
@@ -392,6 +428,7 @@ impl GameDefinitionEditor {
             history: UndoHistory::new(game.clone()),
             problems: find_problems(&game),
             image_problems: None,
+            download_problems: Vec::new(),
             model: EditorModel { folder_path, game, card_keys },
             page: Page::Overview,
             rail_collapsed: None,
@@ -407,6 +444,10 @@ impl GameDefinitionEditor {
             zones_tab: ZonesTab::default(),
             sets_tab: SetsTab::default(),
             tokens_tab: None,
+            fields_tab: None,
+            fields_prompt: FieldsPrompt::NotChecked,
+            import_wizard: None,
+            import_download: None,
             custom_dice_tab: None,
             scenario_tab: None,
             new_game: None,
@@ -490,6 +531,17 @@ impl GameDefinitionEditor {
                     self.game_board_tab.select_first(&self.model);
                 }
                 "cardzone" => self.zones_tab.select_card_zone_for_development(&self.model),
+                "import" => {
+                    if let Ok(path) = std::env::var("GAMETABLE_IMPORT_FILE") {
+                        self.import_wizard = Some(ImportWizard::for_development(&path, &self.model.folder_path));
+                    }
+                }
+                "importreview" => {
+                    if let Some(wizard) = &mut self.import_wizard {
+                        wizard.go_to_review_for_development(&self.model);
+                    }
+                }
+                "extratab" => self.cards_tab.show_extra_data_tab_for_development(),
                 "suggest" => self.cards_tab.open_suggest_title_for_development(),
                 "shrinkart" => self.cards_tab.open_shrink_card_art_for_development(&self.model),
                 "towebp" => self.cards_tab.open_convert_to_webp_for_development(&self.model),
@@ -501,6 +553,13 @@ impl GameDefinitionEditor {
                         self.sets_tab.open_import_options_for_development(folder);
                     }
                 }
+                "findfields" => {
+                    self.fields_tab.get_or_insert_with(FieldsTab::default).open_suggestion_for_development(&self.model)
+                }
+                "applyfields" => self
+                    .fields_tab
+                    .get_or_insert_with(FieldsTab::default)
+                    .apply_suggestion_for_development(&mut self.model),
                 "addimages" => {
                     if let Ok(folder) = std::env::var("GAMETABLE_SET_FOLDER") {
                         self.sets_tab.open_images_import_for_development(&self.model, folder);
@@ -540,7 +599,7 @@ impl GameDefinitionEditor {
 
     /// Every problem known, the data ones and any missing image files.
     fn problem_count(&self) -> usize {
-        self.problems.len() + self.image_problems.as_ref().map_or(0, Vec::len)
+        self.problems.len() + self.download_problems.len() + self.image_problems.as_ref().map_or(0, Vec::len)
     }
 
     /// The rail's groups, each page with its item count where it has one.
@@ -572,6 +631,7 @@ impl GameDefinitionEditor {
                 entries: vec![
                     entry(Page::Sets, "library_books", "Sets", Some(game.sets.len())),
                     entry(Page::Cards, "style", "Cards", Some(game.cards().len())),
+                    entry(Page::Fields, "edit", "Fields", Some(game.field_schema.len())),
                 ],
             },
             RailGroup {
@@ -628,16 +688,24 @@ impl GameDefinitionEditor {
     }
 
     fn write(&mut self, frame: &mut Frame) {
-        let result = write_game_definition(&self.model.folder_path, &self.model.game);
+        let result = write_game(&self.model.folder_path, &self.model.game);
         clear_existence_cache();
         match result {
-            Ok(()) => {
+            Ok(report) => {
                 self.saved_game = self.model.game.clone();
                 self.save_count += 1;
                 self.unsaved_checked_at = f64::NEG_INFINITY;
                 self.draft_dirty = false;
                 autosave::delete_draft(frame.paths.save_folder(), &self.model.folder_path);
-                frame.ui.toast(&format!("Saved to {}", self.model.folder_path), None)
+                let message = if report.converted_from_format_1 {
+                    format!(
+                        "Saved to {}. This game now uses the newer file layout (cards in a file per set, a file per scenario); the old gamedef.json is kept as {FORMAT_1_BACKUP_FILE_NAME}.",
+                        self.model.folder_path
+                    )
+                } else {
+                    format!("Saved to {}", self.model.folder_path)
+                };
+                frame.ui.toast(&message, None)
             }
             Err(error) => frame.ui.toast(&format!("Could not save: {error}"), None),
         }
@@ -673,6 +741,13 @@ impl GameDefinitionEditor {
             FileAction::Open => self.leave_or_confirm(frame, LeaveAction::OpenExisting),
             FileAction::Save => self.save(frame),
             FileAction::SaveToZip => self.save_to_zip(frame),
+            FileAction::Import => {
+                if self.import_download.is_some() {
+                    frame.ui.toast("Wait for the image download to finish first.", None);
+                } else {
+                    self.import_wizard = Some(ImportWizard::new(frame, &self.model.folder_path));
+                }
+            }
             FileAction::Rulebook => self.toggle_rulebook(frame),
             FileAction::Shortcuts => frame.ui.alert("Keyboard Shortcuts", SHORTCUTS_TEXT),
             FileAction::Tool(Tool::DuplicateIds) => {
@@ -696,6 +771,7 @@ impl GameDefinitionEditor {
             MenuItem::new("Save to Zip (a .gamedef file)", FileAction::SaveToZip)
                 .icon("folder_zip")
                 .disabled(!can_save_to_zip),
+            MenuItem::new("Import Data (JSON)...", FileAction::Import).icon("upload_file").disabled(busy),
             MenuItem::new("Rulebook    Ctrl+R", FileAction::Rulebook).icon("menu_book").disabled(busy),
             MenuItem::new("Keyboard Shortcuts...", FileAction::Shortcuts).icon("keyboard"),
             MenuItem::divider(),
@@ -727,6 +803,7 @@ impl GameDefinitionEditor {
         }
         self.add_item_entries(&mut entries);
         let actions = [
+            ("action:import", "Import Data (JSON)..."),
             ("action:save", "Save"),
             ("action:undo", "Undo"),
             ("action:redo", "Redo"),
@@ -762,6 +839,9 @@ impl GameDefinitionEditor {
         for (index, card) in game.cards().iter().enumerate() {
             let set = card.set_id.as_deref().unwrap_or("no set");
             add(Page::Cards, "card", index, &card.card_title, format!("Card, {set}"));
+        }
+        for (index, field) in game.field_schema.iter().enumerate() {
+            add(Page::Fields, "field", index, &field.label, "Field".to_string());
         }
         if game.uses_tokens {
             for (index, token) in game.tokens.iter().enumerate() {
@@ -801,6 +881,7 @@ impl GameDefinitionEditor {
             "zone" => self.zones_tab.select_index(model, index),
             "set" => self.sets_tab.select_index(model, index),
             "card" => self.cards_tab.select_index(model, index),
+            "field" => self.fields_tab.get_or_insert_with(FieldsTab::default).select_index(model, index),
             "token" => self.tokens_tab.get_or_insert_with(TokensTab::default).select_index(model, index),
             "glyph" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).select_index(model, true, index),
             "die" => self.custom_dice_tab.get_or_insert_with(CustomDiceTab::default).select_index(model, false, index),
@@ -827,6 +908,7 @@ impl GameDefinitionEditor {
                     self.rail_collapsed = Some(!collapsed);
                 }
                 "action:rulebook" => self.toggle_rulebook(frame),
+                "action:import" => self.carry_out_file_action(frame, FileAction::Import),
                 other if other.starts_with("item:") => self.jump_to_item(frame, other),
                 other => {
                     if let Some(page) = other.strip_prefix("page:").and_then(Page::from_id) {
@@ -1083,6 +1165,9 @@ impl GameDefinitionEditor {
             ProblemPage::Scenarios => Page::Scenarios,
             ProblemPage::CustomDice => Page::CustomDice,
             ProblemPage::Cards => Page::Cards,
+            ProblemPage::Fields => Page::Fields,
+            ProblemPage::Sets => Page::Sets,
+            ProblemPage::Tags => Page::Tags,
             ProblemPage::Tokens => Page::Tokens,
             ProblemPage::CardBacks => Page::CardBacks,
         }
@@ -1123,6 +1208,8 @@ impl GameDefinitionEditor {
             };
             frame.ui.toast(message, None);
             self.image_problems = Some(found);
+            // The files were looked for just now: what an import could not fetch is among what is missing.
+            self.download_problems.clear();
         }
         let note = "Looks for the card, card back, board, token and glyph images in the game folder.";
         let note_options = TextOptions::new().size(12.0).middle_of(40.0).color(palette.on_surface_variant);
@@ -1135,6 +1222,7 @@ impl GameDefinitionEditor {
             row_y += 40.0;
         }
         let mut problems = self.problems.clone();
+        problems.extend(self.download_problems.clone());
         problems.extend(self.image_problems.clone().unwrap_or_default());
         for (index, problem) in problems.iter().enumerate() {
             let button_label = problem.page.label();
@@ -1211,7 +1299,128 @@ impl GameDefinitionEditor {
         }
     }
 
+    /// The import wizard; when it finishes, the plan is applied to the game (one undoable step) and the
+    /// image downloads it asked for start.
+    fn show_import_wizard(&mut self, frame: &mut Frame) {
+        let Some(wizard) = &mut self.import_wizard else { return };
+        match wizard.show(frame, &self.model) {
+            WizardResponse::Open => {}
+            WizardResponse::Cancelled => self.import_wizard = None,
+            WizardResponse::Finished(request) => {
+                self.import_wizard = None;
+                request.plan.apply(&mut self.model.game);
+                let mut message = format!("Imported: {}.", request.summary);
+                if !request.downloads.is_empty() {
+                    message.push_str(&format!(" Downloading {} images...", request.downloads.len()));
+                    self.download_problems.clear();
+                    self.import_download = Some(CardArtJob::start(request.downloads, "import-images", fetch_image));
+                }
+                frame.ui.toast(&format!("{message} Undo with Ctrl+Z."), None);
+            }
+        }
+    }
+
+    /// The tray for the image downloads, and what to tell the designer when they are done.
+    fn show_import_download_progress(&mut self, frame: &mut Frame) {
+        mark_file_job(frame, "import", self.import_download.is_some());
+        let Some(job) = &mut self.import_download else { return };
+        if !job.poll() {
+            job.show_progress(frame, TraySlot::ImportImages, "Downloading card images");
+            return;
+        }
+        let results = job.take_results();
+        let stopped_early = job.stopped_early();
+        self.import_download = None;
+        let downloaded =
+            results.iter().filter(|(_, outcome)| matches!(outcome, DownloadOutcome::Downloaded { .. })).count();
+        let failures: Vec<&(DownloadItem, DownloadOutcome)> =
+            results.iter().filter(|(_, outcome)| matches!(outcome, DownloadOutcome::Failed(_))).collect();
+        for (item, outcome) in &results {
+            if matches!(outcome, DownloadOutcome::Downloaded { .. }) {
+                frame.images.invalidate(&item.destination.to_string_lossy());
+            }
+        }
+        clear_existence_cache();
+        let mut message = format!("Downloaded {downloaded} image{}.", if downloaded == 1 { "" } else { "s" });
+        if !failures.is_empty() {
+            let (item, outcome) = failures[0];
+            let reason = if let DownloadOutcome::Failed(reason) = outcome { reason.as_str() } else { "" };
+            message.push_str(&format!(
+                " {} failed (first: {} - {reason}); they show on the Problems page.",
+                failures.len(),
+                item.url
+            ));
+        }
+        if let Some((done, total)) = stopped_early {
+            message.push_str(&format!(" Stopped after {done} of {total}; run the import again to fetch the rest."));
+        }
+        let failed: Vec<DownloadFailure> = failures
+            .iter()
+            .map(|(item, outcome)| {
+                let file_name =
+                    item.destination.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                let reason = if let DownloadOutcome::Failed(reason) = outcome { reason.clone() } else { String::new() };
+                (file_name, item.url.clone(), reason)
+            })
+            .collect();
+        self.download_problems = download_failure_problems(&failed);
+        self.image_problems = None;
+        frame.ui.toast(&message, Some(10.0));
+    }
+
+    /// The dialog offered when a game is opened that has extra data on its cards but declares no fields:
+    /// "Declare Fields" adds them (one undo step); "Not now" is remembered for this game.
+    fn show_fields_prompt(&mut self, frame: &mut Frame) {
+        let setting_key = format!("gde_fields_prompt:{}", self.model.folder_path);
+        match &self.fields_prompt {
+            FieldsPrompt::Done => {}
+            FieldsPrompt::NotChecked => {
+                self.fields_prompt = FieldsPrompt::Done;
+                let skipped = self.model.folder_path.is_empty()
+                    || std::env::var_os("GAMETABLE_GAMEDEF_TAB").is_some()
+                    || frame.settings.text(&setting_key) == Some("dismissed");
+                if skipped {
+                    return;
+                }
+                if let Some(message) = FieldsTab::first_open_message(&self.model) {
+                    self.fields_prompt = FieldsPrompt::Asking(message);
+                }
+            }
+            FieldsPrompt::Asking(message) => {
+                let actions = [
+                    DialogAction::text("Don't ask again"),
+                    DialogAction::text("Not now"),
+                    DialogAction::filled("Declare Fields"),
+                ];
+                let spec = DialogSpec {
+                    title: Some("Declare this game's card fields?"),
+                    message: Some(message),
+                    width: 460.0,
+                    actions: &actions,
+                    ..DialogSpec::default()
+                };
+                match frame.dialog("gde:fieldsprompt", &spec, |_, _, _, _| 0.0) {
+                    DialogResponse::Open | DialogResponse::Enter => {}
+                    DialogResponse::Action(0) => {
+                        frame.settings.set(&setting_key, "dismissed");
+                        self.fields_prompt = FieldsPrompt::Done;
+                    }
+                    DialogResponse::Action(2) => {
+                        self.fields_prompt = FieldsPrompt::Done;
+                        let tab = self.fields_tab.get_or_insert_with(FieldsTab::default);
+                        if let Some(done) = tab.apply_found_fields(&mut self.model) {
+                            frame.ui.toast(&format!("{done} Undo with Ctrl+Z."), None);
+                        }
+                    }
+                    // Not now (or closed): ask again the next time the game is opened.
+                    _ => self.fields_prompt = FieldsPrompt::Done,
+                }
+            }
+        }
+    }
+
     fn draw_dialogs(&mut self, frame: &mut Frame) {
+        self.show_fields_prompt(frame);
         if let Some(dialog) = &mut self.new_game {
             match dialog.show(frame) {
                 NewGameResponse::Open => {}
@@ -1235,6 +1444,7 @@ impl GameDefinitionEditor {
                 }
             }
         }
+        self.show_import_wizard(frame);
         if let Some(dialog) = &mut self.tool_dialog
             && !dialog.show(frame, &mut self.model.game, &mut self.model.card_keys)
         {
@@ -1399,6 +1609,14 @@ impl Screen for GameDefinitionEditor {
                     page_width,
                     body_height,
                 ),
+                Page::Fields => self.fields_tab.get_or_insert_with(FieldsTab::default).draw(
+                    frame,
+                    model,
+                    page_x,
+                    body_y,
+                    page_width,
+                    body_height,
+                ),
                 Page::Tokens => self.tokens_tab.get_or_insert_with(TokensTab::default).draw(
                     frame,
                     model,
@@ -1430,6 +1648,7 @@ impl Screen for GameDefinitionEditor {
             self.cards_tab.show_flows(frame, &mut self.model);
         }
         self.sets_tab.show_progress(frame);
+        self.show_import_download_progress(frame);
         self.apply_finished_webp_conversion(frame);
         if self.rulebook.is_open() {
             let close = frame.overlay(|frame| self.rulebook.draw(frame, None));

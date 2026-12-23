@@ -41,6 +41,9 @@ pub struct HostEngine {
     last_broadcast_revision: Option<i64>,
     last_seen_notification_count: u64,
     previously_connected_ids: HashSet<String>,
+    /// For a game the clients already hold a copy of (a server room's), the game's id and manifest hash:
+    /// `gameData` then names the game instead of carrying all of it.
+    game_data_reference: Option<(String, String)>,
 }
 
 /// Reads typed fields from a request payload, treating wrong types as absent (Lua's `num`/`str`).
@@ -93,6 +96,28 @@ impl HostEngine {
             last_broadcast_revision: None,
             last_seen_notification_count: 0,
             previously_connected_ids: HashSet::new(),
+            game_data_reference: None,
+        }
+    }
+
+    /// Makes `gameData` carry only the game's id and manifest hash (`{"gameRef": {"id", "manifestHash"}}`)
+    /// for clients that downloaded this very game. A client that does not have it asks with
+    /// `requestGameData` and gets the whole game.
+    pub fn send_game_data_by_reference(&mut self, manifest_hash: &str) {
+        self.game_data_reference = Some((self.session.game.id.clone(), manifest_hash.to_string()));
+    }
+
+    /// What a `gameData` message carries: the whole game, or a reference to it (see
+    /// [`send_game_data_by_reference`](Self::send_game_data_by_reference)).
+    pub fn game_data_payload(&self) -> JsonValue {
+        match &self.game_data_reference {
+            Some((game_id, manifest_hash)) => JsonObject::new()
+                .with(
+                    "gameRef",
+                    JsonObject::new().with("id", game_id.as_str()).with("manifestHash", manifest_hash.as_str()),
+                )
+                .into(),
+            None => self.session.game.to_json(),
         }
     }
 
@@ -125,7 +150,7 @@ impl HostEngine {
         let newly_connected: BTreeSet<&String> =
             connected.iter().filter(|id| !self.previously_connected_ids.contains(*id)).collect();
         for player_id in newly_connected {
-            transport.send_to(player_id, "gameData", self.session.game.to_json());
+            transport.send_to(player_id, "gameData", self.game_data_payload());
         }
         let departed: BTreeSet<String> = self.previously_connected_ids.difference(&connected).cloned().collect();
         for player_id in departed {
@@ -705,6 +730,8 @@ impl HostEngine {
                     self.reveal_card_from_hand(client_id, instance_id, p.text("toPlayerId"), transport);
                 }
             }
+            // A client that was sent only a reference and does not have that game.
+            "requestGameData" => transport.send_to(client_id, "gameData", self.session.game.to_json()),
             _ => {}
         }
         Ok(())

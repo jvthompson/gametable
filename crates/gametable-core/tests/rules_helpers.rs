@@ -343,6 +343,32 @@ fn extra_field_search() {
 }
 
 #[test]
+fn extra_field_search_understands_number_tests() {
+    let card_with_cost = |cost: &str| {
+        let mut card = CardDefinition::new("x", "X Card");
+        card.extra_fields.insert("cost", cost);
+        card
+    };
+    let search = |text: &str| CardFilterSelection { search_query: text.to_string(), ..Default::default() };
+    let matches = |cost: &str, query: &str| card_matches_filters(&card_with_cost(cost), &[], &search(query));
+    assert!(matches("10", ":cost >=3"));
+    assert!(!matches("2", ":cost >=3"));
+    assert!(matches("3", ":cost >=3"));
+    assert!(matches("2", ":cost <3"));
+    assert!(!matches("3", ":cost <3"));
+    assert!(matches("3", ":cost <=3") && matches("3", ":cost =3") && !matches("4", ":cost =3"));
+    assert!(matches("4", ":cost >3"));
+    assert!(matches("2", ":cost 2..4") && matches("4", ":cost 2..4") && !matches("5", ":cost 2..4"));
+    assert!(matches("1", ":cost ..2") && !matches("3", ":cost ..2"));
+    assert!(matches("9", ":cost 5..") && !matches("4", ":cost 5.."));
+    assert!(matches("2.5", ":cost 2..3"), "decimals are numbers too");
+    assert!(!matches("many", ":cost >=3"), "a value that is not a number never passes a number test");
+    // Anything that is not a number test is still a plain text search.
+    assert!(matches("a>=b", ":cost >=b"));
+    assert!(matches("2..x", ":cost 2..x"));
+}
+
+#[test]
 fn qualified_tags_do_not_cross_match_between_groups() {
     let (sets, race, cards) = sort_fixture();
     let faction = TagGroup { id: "faction".into(), name: "Faction".into(), tags: vec!["Elf".into(), "Human".into()] };

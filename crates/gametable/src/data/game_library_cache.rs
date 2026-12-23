@@ -3,7 +3,7 @@
 //! opened, which froze the window for a moment with a large library.
 //!
 //! A loaded library is reused for as long as its game files look unchanged: the same game
-//! folders and packages, with each `gamedef.json` and package keeping its size and modified time.
+//! folders and packages, with each `gamedef.json`, set `cards.json`, scenario file and package keeping its size and modified time.
 //! Editor saves, extracted or installed packages and games copied in from outside are therefore
 //! picked up the next time a picker asks, without any of them having to report the change.
 
@@ -11,9 +11,10 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use gametable_core::game_archive::is_game_package_path;
+use gametable_core::game_format::{CARDS_FILE_NAME, SCENARIO_FOLDER_NAME};
 use gametable_core::models::GameDefinition;
 
-use super::file_system::{join_path, list_folder};
+use super::file_system::{FolderEntry, join_path, list_folder};
 use super::game_loader::{GameLoadError, load_games_from_folder};
 
 /// Every game in one library folder.
@@ -39,6 +40,21 @@ struct GameFileStamp {
     modified_at: f64,
 }
 
+/// The files inside a game's subfolder that belong in its stamp: every scenario file in `_scenarios`, and
+/// just the `cards.json` (looked up directly, since a set folder is full of art) in any other folder.
+fn stamped_files_in(folder: &str, is_scenario_folder: bool) -> Vec<FolderEntry> {
+    if is_scenario_folder {
+        return list_folder(Path::new(folder)).unwrap_or_default().into_iter().filter(|file| !file.is_folder).collect();
+    }
+    let Ok(metadata) = std::fs::metadata(join_path(&[folder, CARDS_FILE_NAME])) else { return Vec::new() };
+    let modified_at = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+    vec![FolderEntry { name: CARDS_FILE_NAME.to_string(), is_folder: false, size: metadata.len(), modified_at }]
+}
+
 /// What the library's game files looked like when it was loaded.
 type LibraryStamp = Vec<GameFileStamp>;
 
@@ -52,13 +68,31 @@ fn read_library_stamp(folder_path: &str) -> LibraryStamp {
         }
         if entry.is_folder {
             let game_folder = join_path(&[folder_path, &entry.name]);
-            for file in list_folder(Path::new(&game_folder)).unwrap_or_default() {
-                if !file.is_folder && file.name.eq_ignore_ascii_case("gamedef.json") {
+            let game_files = list_folder(Path::new(&game_folder)).unwrap_or_default();
+            if !game_files.iter().any(|file| !file.is_folder && file.name.eq_ignore_ascii_case("gamedef.json")) {
+                continue;
+            }
+            for file in &game_files {
+                let is_definition = !file.is_folder && file.name.eq_ignore_ascii_case("gamedef.json");
+                // A game in format 2 keeps its cards in each set's folder and its scenarios in `_scenarios`,
+                // so an edit there leaves `gamedef.json` as it was.
+                let is_card_file = !file.is_folder && file.name.eq_ignore_ascii_case(CARDS_FILE_NAME);
+                if is_definition || is_card_file {
                     stamps.push(GameFileStamp {
                         entry_name: format!("{}/{}", entry.name, file.name),
                         size: file.size,
                         modified_at: file.modified_at,
                     });
+                } else if file.is_folder && !file.name.starts_with('.') {
+                    let folder = join_path(&[&game_folder, &file.name]);
+                    let is_scenario_folder = file.name == SCENARIO_FOLDER_NAME;
+                    for inside in stamped_files_in(&folder, is_scenario_folder) {
+                        stamps.push(GameFileStamp {
+                            entry_name: format!("{}/{}/{}", entry.name, file.name, inside.name),
+                            size: inside.size,
+                            modified_at: inside.modified_at,
+                        });
+                    }
                 }
             }
         } else if is_game_package_path(&entry.name) {

@@ -277,11 +277,11 @@ impl Session {
         for card in game.cards().iter().chain(standard_deck_cards.iter()) {
             definitions_by_id.insert(card.id.as_str(), card); // later wins, as with Lua's defs[c.id] = c
         }
-        let one_of_each = |cards: &[CardDefinition]| -> Vec<DeckEntry> {
-            cards.iter().map(|card| DeckEntry::new(card.id.clone(), 1)).collect()
+        let one_of_each = |cards: Vec<&CardDefinition>| -> Vec<DeckEntry> {
+            cards.into_iter().map(|card| DeckEntry::new(card.id.clone(), 1)).collect()
         };
-        let full_deck_entries = one_of_each(game.cards());
-        let standard_deck_entries = one_of_each(&standard_deck_cards);
+        let full_deck_entries = one_of_each(game.cards().iter().collect());
+        let standard_deck_entries = one_of_each(standard_deck_cards.iter().collect());
 
         let mut cards: Vec<CardInstance> = Vec::new();
         let mut deal = |entries: &[DeckEntry],

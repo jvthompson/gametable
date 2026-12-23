@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::json::JsonValue;
-use crate::models::{CardDefinition, GameSet, TagGroup};
+use crate::models::{CardDefinition, FieldDefinition, FieldKind, FieldValue, GameSet, TagGroup, compare_field_values};
 use crate::tag_match::{card_has_tag, parse_tag_entry};
 use crate::util::trim_lua_whitespace;
 
@@ -17,11 +17,21 @@ pub enum CardSortOrder {
     ByName,
     /// By the tag order of the tag group with this id, then title.
     ByTagGroup(String),
+    /// By a declared card field (`"field:<key>"`): numbers by size, text ignoring case, cards without a
+    /// value last, then title.
+    ByField(String),
 }
 
 impl CardSortOrder {
     pub const BY_SET_KEY: &'static str = "set";
     pub const BY_NAME_KEY: &'static str = "name";
+    /// What the key of a sort by a card field starts with (a tag group id never does: those are UUIDs).
+    pub const FIELD_KEY_PREFIX: &'static str = "field:";
+
+    /// The sort key for ordering by the card field `field_key`.
+    pub fn field_key(field_key: &str) -> String {
+        format!("{}{field_key}", Self::FIELD_KEY_PREFIX)
+    }
 
     /// The key the original stores for this order (`"set"`, `"name"`, or a tag group id).
     pub fn key(&self) -> &str {
@@ -29,6 +39,7 @@ impl CardSortOrder {
             CardSortOrder::BySet => Self::BY_SET_KEY,
             CardSortOrder::ByName => Self::BY_NAME_KEY,
             CardSortOrder::ByTagGroup(group_id) => group_id,
+            CardSortOrder::ByField(key) => key,
         }
     }
 
@@ -36,6 +47,7 @@ impl CardSortOrder {
         match key {
             Self::BY_SET_KEY => CardSortOrder::BySet,
             Self::BY_NAME_KEY => CardSortOrder::ByName,
+            field if field.starts_with(Self::FIELD_KEY_PREFIX) => CardSortOrder::ByField(field.to_string()),
             group_id => CardSortOrder::ByTagGroup(group_id.to_string()),
         }
     }
@@ -48,6 +60,39 @@ pub fn sort_card_definitions<'cards>(
     sets: &[GameSet],
     tag_groups: &[TagGroup],
 ) -> Vec<&'cards CardDefinition> {
+    sort_card_definitions_with_fields(cards, order, sets, tag_groups, &[])
+}
+
+/// [`sort_card_definitions`] that also knows the game's declared fields, so a [`CardSortOrder::ByField`]
+/// order can compare numbers by size.
+pub fn sort_card_definitions_with_fields<'cards>(
+    cards: &[&'cards CardDefinition],
+    order: &CardSortOrder,
+    sets: &[GameSet],
+    tag_groups: &[TagGroup],
+    fields: &[FieldDefinition],
+) -> Vec<&'cards CardDefinition> {
+    if let CardSortOrder::ByField(sort_key) = order {
+        let key = sort_key.strip_prefix(CardSortOrder::FIELD_KEY_PREFIX).unwrap_or(sort_key);
+        // A key the schema doesn't declare sorts as plain text.
+        let field = fields
+            .iter()
+            .find(|field| field.key == key)
+            .cloned()
+            .unwrap_or_else(|| FieldDefinition::new(key, FieldKind::Text));
+        let mut ranked: Vec<(Option<FieldValue>, String, usize, &'cards CardDefinition)> = cards
+            .iter()
+            .enumerate()
+            .map(|(position, card)| {
+                let value = field.value_of(card).and_then(Result::ok);
+                (value, card.card_title.to_ascii_lowercase(), position, *card)
+            })
+            .collect();
+        ranked.sort_by(|a, b| {
+            compare_field_values(a.0.as_ref(), b.0.as_ref()).then_with(|| (&a.1, a.2).cmp(&(&b.1, b.2)))
+        });
+        return ranked.into_iter().map(|(_, _, _, card)| card).collect();
+    }
     let rank_of: Box<dyn Fn(&CardDefinition) -> usize> = match order {
         CardSortOrder::BySet => {
             let set_positions: HashMap<&str, usize> =
@@ -58,6 +103,7 @@ pub fn sort_card_definitions<'cards>(
             })
         }
         CardSortOrder::ByName => Box::new(|_| 0),
+        CardSortOrder::ByField(_) => unreachable!("handled above"),
         CardSortOrder::ByTagGroup(group_id) => {
             let group = tag_groups.iter().find(|group| group.id == *group_id);
             let tags: &[String] = group.map(|group| group.tags.as_slice()).unwrap_or(&[]);
@@ -138,8 +184,61 @@ pub fn card_matches_filters(card: &CardDefinition, tag_groups: &[TagGroup], filt
     card.card_title.to_ascii_lowercase().contains(&query) || card.id.to_ascii_lowercase().contains(&query)
 }
 
+/// A numeric test typed after a field name in the search box: `>=3`, `<=3`, `>3`, `<3`, `=3`, `2..4`
+/// (both ends included), `..4` or `2..`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum NumberTest {
+    AtLeast(f64),
+    AtMost(f64),
+    MoreThan(f64),
+    LessThan(f64),
+    Equal(f64),
+    Between(Option<f64>, Option<f64>),
+}
+
+impl NumberTest {
+    /// The test `text` spells, or `None` when it is plain text to look for.
+    fn parse(text: &str) -> Option<NumberTest> {
+        let number = |text: &str| text.trim().parse::<f64>().ok().filter(|number| number.is_finite());
+        let text = text.trim();
+        if let Some(rest) = text.strip_prefix(">=") {
+            return number(rest).map(NumberTest::AtLeast);
+        }
+        if let Some(rest) = text.strip_prefix("<=") {
+            return number(rest).map(NumberTest::AtMost);
+        }
+        if let Some(rest) = text.strip_prefix('>') {
+            return number(rest).map(NumberTest::MoreThan);
+        }
+        if let Some(rest) = text.strip_prefix('<') {
+            return number(rest).map(NumberTest::LessThan);
+        }
+        if let Some(rest) = text.strip_prefix('=') {
+            return number(rest).map(NumberTest::Equal);
+        }
+        let (low, high) = text.split_once("..")?;
+        let end = |end: &str| if end.trim().is_empty() { Some(None) } else { number(end).map(Some) };
+        let (low, high) = (end(low)?, end(high)?);
+        (low.is_some() || high.is_some()).then_some(NumberTest::Between(low, high))
+    }
+
+    fn accepts(self, value: f64) -> bool {
+        match self {
+            NumberTest::AtLeast(limit) => value >= limit,
+            NumberTest::AtMost(limit) => value <= limit,
+            NumberTest::MoreThan(limit) => value > limit,
+            NumberTest::LessThan(limit) => value < limit,
+            NumberTest::Equal(wanted) => value == wanted,
+            NumberTest::Between(low, high) => {
+                low.is_none_or(|low| value >= low) && high.is_none_or(|high| value <= high)
+            }
+        }
+    }
+}
+
 /// Handles `":fieldName text"` (already lowercased, without the colon): the named extra field
-/// (compared case-insensitively) must contain the text.
+/// (compared case-insensitively) must contain the text. When the text is a number test such as `>=3` or
+/// `2..4`, the field's value must be a number that passes it.
 fn card_extra_field_matches(card: &CardDefinition, field_query: &str) -> bool {
     // Lua: query:sub(2):match("^(%S+)%s*(.*)$")
     let is_lua_space = |character: char| matches!(character, ' ' | '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r');
@@ -151,7 +250,11 @@ fn card_extra_field_matches(card: &CardDefinition, field_query: &str) -> bool {
     let wanted_text = field_query[field_name_end..].trim_start_matches(is_lua_space);
     for (key, value) in card.extra_fields.iter() {
         if key.to_ascii_lowercase() == field_name {
-            return lua_tostring(value).to_ascii_lowercase().contains(wanted_text);
+            let value_text = lua_tostring(value).to_ascii_lowercase();
+            if let Some(test) = NumberTest::parse(wanted_text) {
+                return value_text.trim().parse::<f64>().is_ok_and(|number| test.accepts(number));
+            }
+            return value_text.contains(wanted_text);
         }
     }
     false

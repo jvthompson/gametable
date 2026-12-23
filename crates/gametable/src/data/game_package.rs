@@ -34,10 +34,11 @@ fn is_skipped_folder(folder_name: &str) -> bool {
 }
 
 /// Extensions of files used to build a game rather than play it (matched ignoring case).
-const SKIPPED_EXTENSIONS: [&str; 1] = [".py"];
+/// (`.bak` is the format 1 `gamedef.json` a converted game keeps.)
+const SKIPPED_EXTENSIONS: [&str; 2] = [".py", ".bak"];
 
 /// Left behind by an interrupted image rewrite; never worth packing.
-const TEMPORARY_FILE_SUFFIX: &str = ".gametable-tmp";
+pub const TEMPORARY_FILE_SUFFIX: &str = ".gametable-tmp";
 
 /// `<library>/lorcana` -> `<library>/lorcana.gamedef`.
 pub fn game_package_path(game_folder_path: &str) -> String {

@@ -11,9 +11,11 @@ use std::time::SystemTime;
 use gametable_core::card_filters::CardSortOrder;
 use gametable_core::json::JsonObject;
 use gametable_core::models::{
-    CardBackDefinition, CardDefinition, CardOrientation, GameDefinition, UNIQUE_CARD_BACK_ID,
+    CardBackDefinition, CardDefinition, CardList, CardOrientation, GameDefinition, UNIQUE_CARD_BACK_ID,
 };
 use gametable_core::tag_match::{card_has_tag, encode_tag_entry, remove_tag};
+
+use super::bulk_mix::{BulkSummary, TagPresence};
 use gametable_core::uuid::new_v4_uuid;
 
 use crate::app::Frame;
@@ -31,6 +33,7 @@ use crate::screens::gamedef::common::{
 use crate::screens::gamedef::convert_to_webp_dialog::{AppliedConversion, ConvertToWebpFlow, ConvertedCardArt};
 use crate::screens::gamedef::custom_dice_tab::draw_card_dice;
 use crate::screens::gamedef::extra_data_suggestion_dialogs::SuggestExtraDataFlow;
+use crate::screens::gamedef::fields_tab::draw_field_input;
 use crate::screens::gamedef::progress_tray::{mark_file_job, other_file_job_running, refuse_overlapping_file_job};
 use crate::screens::gamedef::shrink_card_art_dialog::ShrinkCardArtFlow;
 use crate::screens::gamedef::title_suggestion_dialogs::SuggestTitleFlow;
@@ -63,6 +66,10 @@ enum FormTab {
 struct ExtraRows {
     rows: Vec<(String, String)>,
     source: Option<JsonObject>,
+    /// Keys of declared fields the card has no value for: shown as empty inputs, and left out of the card while empty.
+    schema_only_keys: HashSet<String>,
+    /// The declared field keys the rows were made with; a different list rebuilds them.
+    schema_keys: Vec<String>,
 }
 
 /// `turnsOf(orientation)`.
@@ -151,6 +158,11 @@ enum FormOption {
 
 pub struct CardViewTab {
     filters: CardFilterState,
+    /// The cards as they were when the selection was last checked against them.
+    cards_checked: CardList,
+    /// What the selected cards have in common, for the bulk form: the cards and the selection it was
+    /// worked out for, and the answer.
+    bulk_summary: Option<(CardList, Vec<usize>, std::sync::Arc<BulkSummary>)>,
     pool_fraction: f32,
     preview_fraction: f32,
     /// Whether the saved pane widths have been read, and whether a drag has changed them since.
@@ -222,6 +234,8 @@ impl CardViewTab {
             card_zoom: CardZoom::new(keys::CARD_VIEW_CARD_ZOOM),
             split_drag: HashMap::new(),
             image_files: ImageFileInfoCache::default(),
+            cards_checked: CardList::default(),
+            bulk_summary: None,
         }
     }
 
@@ -243,6 +257,7 @@ impl CardViewTab {
             && key != CardSortOrder::BY_SET_KEY
             && key != CardSortOrder::BY_NAME_KEY
             && !group_ids.contains(key.as_str())
+            && !game.field_schema.iter().any(|field| field.sortable && CardSortOrder::field_key(&field.key) == *key)
         {
             filters.sort_key = None;
         }
@@ -251,23 +266,18 @@ impl CardViewTab {
 
     /// The filtered cards as (index, key), in the filter's order.
     fn visible(&self, model: &EditorModel) -> Vec<(usize, u64)> {
-        let cards = model.game.cards();
-        let base = cards.as_ptr() as usize;
-        let size = std::mem::size_of::<CardDefinition>().max(1);
-        // `visible` returns references into the card list, so each one's index follows from its
-        // address.
-        self.filters
-            .visible(&model.game)
-            .into_iter()
-            .map(|card| {
-                let index = (card as *const CardDefinition as usize - base) / size;
-                (index, model.card_keys.key(index))
-            })
-            .collect()
+        self.filters.visible_indices(&model.game).iter().map(|&index| (index, model.card_keys.key(index))).collect()
     }
 
     /// Selected cards' indexes, in card list order.
     fn selected_indexes(&self, model: &EditorModel) -> Vec<usize> {
+        // A few selected cards are looked up one by one; many are found in one pass over the cards.
+        if self.selected_keys.len() <= 8 {
+            let mut indexes: Vec<usize> =
+                self.selected_keys.iter().filter_map(|&key| model.card_keys.index_of(key)).collect();
+            indexes.sort_unstable();
+            return indexes;
+        }
         (0..model.game.cards().len())
             .filter(|&index| self.selected_keys.contains(&model.card_keys.key(index)))
             .collect()
@@ -278,6 +288,12 @@ impl CardViewTab {
         if !model.game.cards().is_empty() {
             self.select_only(Some(model.card_keys.key(0)));
         }
+    }
+
+    /// Development hook: selects every card.
+    pub fn select_all_for_development(&mut self, model: &EditorModel) {
+        self.selected_keys = (0..model.game.cards().len()).map(|index| model.card_keys.key(index)).collect();
+        self.anchor = self.selected_keys.iter().next().copied();
     }
 
     /// The pane widths the user last chose, kept in the app settings.
@@ -842,6 +858,7 @@ impl CardViewTab {
         game: &GameDefinition,
         id_prefix: &str,
         is_on: &dyn Fn(&str, &str) -> bool,
+        is_partial: &dyn Fn(&str, &str) -> bool,
         toggles: &mut Vec<(String, String, bool)>,
         x: f32,
         mut y: f32,
@@ -874,7 +891,9 @@ impl CardViewTab {
                 let mut flow = Flow::new(x, y, width, CHIP_HEIGHT, 8.0);
                 for (tag_index, tag) in group.tags.iter().enumerate() {
                     let selected = is_on(&group.name, tag);
-                    let chip_width = frame.chip_width(tag, selected, false);
+                    // A tag only some of the selected cards have shows a dash instead of a check.
+                    let partial = !selected && is_partial(&group.name, tag);
+                    let chip_width = frame.chip_width(tag, selected, partial);
                     let (chip_x, chip_y) = flow.place(chip_width);
                     let chip_id = format!("{id_prefix}:tag:{}:{}", group.id, tag_index + 1);
                     let (clicked, _) = frame.chip(
@@ -882,7 +901,12 @@ impl CardViewTab {
                         chip_x,
                         chip_y,
                         selected,
-                        &ChipOptions { id: Some(&chip_id), ..ChipOptions::default() },
+                        &ChipOptions {
+                            id: Some(&chip_id),
+                            icon: partial.then_some("remove"),
+                            tooltip: partial
+                                .then_some("Some of the selected cards have this tag. Click to give it to all."),
+                        },
                     );
                     if clicked {
                         toggles.push((group.name.clone(), tag.clone(), selected));
@@ -898,10 +922,23 @@ impl CardViewTab {
         for (group, tag, was_on) in toggles {
             if *was_on {
                 remove_tag(&mut card.types, group, tag);
-            } else {
+            } else if !card_has_tag(&card.types, group, tag) {
                 card.types.push(encode_tag_entry(group, tag));
             }
         }
+    }
+
+    /// What the selected cards have in common, worked out again only when the cards or the selection change.
+    fn bulk_summary(&mut self, model: &EditorModel, selected: &[usize]) -> std::sync::Arc<BulkSummary> {
+        if let Some((cards, indexes, summary)) = &self.bulk_summary
+            && cards == model.game.cards()
+            && indexes == selected
+        {
+            return summary.clone();
+        }
+        let summary = std::sync::Arc::new(BulkSummary::of(selected.iter().map(|&index| &model.game.cards()[index])));
+        self.bulk_summary = Some((model.game.cards().clone(), selected.to_vec(), summary.clone()));
+        summary
     }
 
     /// The bulk form for several selected cards: only fields that needn't be unique per card.
@@ -919,6 +956,8 @@ impl CardViewTab {
     ) {
         let palette = frame.palette();
         let representative = model.game.cards()[selected[0]].clone();
+        let summary = self.bulk_summary(model, selected);
+        let mixed = summary.mixed;
         let offset = frame.begin_scroll("cv:bulkform", x, y, width, height);
         let padding = 16.0;
         let (form_x, form_width) = (x + padding, width - 2.0 * padding);
@@ -961,7 +1000,8 @@ impl CardViewTab {
         if frame.button(&delete_label, form_x - 12.0, row_y, Some(delete_width), Some(36.0), &delete_options) {
             delete_selected = true;
         }
-        let hint = "The fields show the first selected card's values; changing one changes every selected card.";
+        let hint = "A field marked (mixed) differs between the selected cards and shows the first card's value. \
+                    Changing a field changes every selected card.";
         let hint_options = TextOptions::new()
             .width((form_width - delete_width - 4.0).max(0.0))
             .size(12.0)
@@ -979,7 +1019,11 @@ impl CardViewTab {
         };
 
         let has_sets = !model.game.sets.is_empty();
-        let options = DropdownOptions { label: Some("Orientation"), height: Some(44.0), ..DropdownOptions::default() };
+        let options = DropdownOptions {
+            label: Some(if mixed.orientation { "Orientation (mixed)" } else { "Orientation" }),
+            height: Some(44.0),
+            ..DropdownOptions::default()
+        };
         let orientation = frame.dropdown(
             "cv:bulk:orient",
             form_x,
@@ -993,7 +1037,11 @@ impl CardViewTab {
             apply(model, &|card| card.orientation = orientation);
         }
         if has_sets {
-            let options = DropdownOptions { label: Some("Set"), height: Some(44.0), ..DropdownOptions::default() };
+            let options = DropdownOptions {
+                label: Some(if mixed.set { "Set (mixed)" } else { "Set" }),
+                height: Some(44.0),
+                ..DropdownOptions::default()
+            };
             let set_id = frame.dropdown(
                 "cv:bulk:set",
                 form_x + half_width + GAP,
@@ -1010,7 +1058,11 @@ impl CardViewTab {
         row_y += 44.0 + GAP;
 
         let mut unique = representative.card_back_id.as_deref() == Some(UNIQUE_CARD_BACK_ID);
-        let options = DropdownOptions { label: Some("Card Back"), height: Some(44.0), ..DropdownOptions::default() };
+        let options = DropdownOptions {
+            label: Some(if mixed.card_back { "Card Back (mixed)" } else { "Card Back" }),
+            height: Some(44.0),
+            ..DropdownOptions::default()
+        };
         let back_id = frame.dropdown(
             "cv:bulk:back",
             form_x,
@@ -1025,8 +1077,11 @@ impl CardViewTab {
             apply(model, &|card| card.card_back_id = back_id.clone());
         }
         if unique {
-            let options =
-                DropdownOptions { label: Some("Back Orientation"), height: Some(44.0), ..DropdownOptions::default() };
+            let options = DropdownOptions {
+                label: Some(if mixed.back_orientation { "Back Orientation (mixed)" } else { "Back Orientation" }),
+                height: Some(44.0),
+                ..DropdownOptions::default()
+            };
             let back_orientation = frame.dropdown(
                 "cv:bulk:backorient",
                 form_x + half_width + GAP,
@@ -1042,18 +1097,28 @@ impl CardViewTab {
         }
         row_y += 44.0;
 
-        let types = representative.types.clone();
-        let is_on = |group: &str, tag: &str| card_has_tag(&types, group, tag);
+        let is_on = |group: &str, tag: &str| summary.tag_presence(group, tag) == TagPresence::All;
+        let is_partial = |group: &str, tag: &str| summary.tag_presence(group, tag) == TagPresence::Some;
         let mut toggles = Vec::new();
         let game = model.game.clone();
-        row_y = self.draw_tag_sections(frame, &game, "cv:bulk", &is_on, &mut toggles, form_x, row_y, form_width);
+        row_y = self.draw_tag_sections(
+            frame,
+            &game,
+            "cv:bulk",
+            &is_on,
+            &is_partial,
+            &mut toggles,
+            form_x,
+            row_y,
+            form_width,
+        );
         if !toggles.is_empty() {
             apply(model, &|card| CardViewTab::apply_tag_toggles(card, &toggles));
         }
 
         let (unownable, toggle_height) = frame.toggle_row(
             "cv:bulk:unownable",
-            "Unownable",
+            if mixed.unownable { "Unownable (mixed)" } else { "Unownable" },
             Some("Always stays unowned on the table -- any player can interact with it"),
             form_x,
             row_y,
@@ -1067,7 +1132,7 @@ impl CardViewTab {
         row_y += toggle_height + padding;
         let (free, toggle_height) = frame.toggle_row(
             "cv:bulk:freecard",
-            "Free Card",
+            if mixed.free_card { "Free Card (mixed)" } else { "Free Card" },
             Some("On collection-mode servers, every player always has unlimited copies"),
             form_x,
             row_y,
@@ -1082,7 +1147,7 @@ impl CardViewTab {
         if model.game.has_scenarios {
             let (scenario, toggle_height) = frame.toggle_row(
                 "cv:bulk:scenariocard",
-                "Scenario Card",
+                if mixed.scenario_card { "Scenario Card (mixed)" } else { "Scenario Card" },
                 Some(
                     "Belongs to a scenario's card pool (Card Placement / Deck Builder) instead of the regular player \
                      card pool",
@@ -1327,7 +1392,8 @@ impl CardViewTab {
         let is_on = |group: &str, tag: &str| card_has_tag(&types, group, tag);
         let mut toggles = Vec::new();
         let game = model.game.clone();
-        row_y = self.draw_tag_sections(frame, &game, &id, &is_on, &mut toggles, form_x, row_y, form_width);
+        row_y =
+            self.draw_tag_sections(frame, &game, &id, &is_on, &|_, _| false, &mut toggles, form_x, row_y, form_width);
         CardViewTab::apply_tag_toggles(&mut changed, &toggles);
 
         let (unownable, toggle_height) = frame.toggle_row(
@@ -1409,10 +1475,20 @@ impl CardViewTab {
         let mut row_y = y + padding - offset;
         let state_id = format!("cv:extra:{key}");
         let current = model.game.cards()[index].extra_fields.clone();
+        let schema = model.game.field_schema.clone();
+        let schema_keys: Vec<String> = schema.iter().map(|field| field.key.clone()).collect();
         let mut extra = std::mem::take(frame.ui.state::<ExtraRows>(&state_id));
-        if extra.source.as_ref() != Some(&current) {
+        if extra.source.as_ref() != Some(&current) || extra.schema_keys != schema_keys {
             extra.rows = current.iter().map(|(field, value)| (field.clone(), extra_value_text(value))).collect();
+            extra.schema_only_keys.clear();
+            for field in &schema {
+                if !extra.rows.iter().any(|(key, _)| key.eq_ignore_ascii_case(&field.key)) {
+                    extra.rows.push((field.key.clone(), String::new()));
+                    extra.schema_only_keys.insert(field.key.clone());
+                }
+            }
             extra.source = Some(current);
+            extra.schema_keys = schema_keys;
         }
         let value_height = frame.text_area_height(3, None);
         // Only gathered while a key is being typed: it reads every card.
@@ -1429,6 +1505,26 @@ impl CardViewTab {
         for row_index in 0..extra.rows.len() {
             let row_id = format!("{id}:extra{}", row_index + 1);
             let (field, value) = &mut extra.rows[row_index];
+            // A declared field gets the input its kind calls for, with its label instead of an editable key.
+            if let Some(declared) = schema.iter().find(|declared| declared.key.eq_ignore_ascii_case(field)) {
+                let input = draw_field_input(
+                    frame,
+                    &format!("{row_id}:v"),
+                    declared,
+                    value,
+                    form_x,
+                    row_y,
+                    form_width,
+                    value_height,
+                    self.tab_navigates_inside_form,
+                );
+                changed |= input.changed;
+                if let Some(shift) = input.tab {
+                    tab_delta = Some(if shift { -1 } else { 1 });
+                }
+                row_y += input.height + 12.0;
+                continue;
+            }
             let mut options = self.field_options("Key");
             options.height = Some(44.0);
             let key_field_id = format!("{row_id}:k");
@@ -1504,6 +1600,9 @@ impl CardViewTab {
         if changed {
             let mut object = JsonObject::new();
             for (field, value) in &extra.rows {
+                if value.trim().is_empty() && extra.schema_only_keys.contains(field) {
+                    continue;
+                }
                 let previous = extra.source.as_ref().and_then(|source| source.get(field));
                 object.insert(field.clone(), typed_extra_value(value, previous));
             }
@@ -1538,6 +1637,11 @@ impl CardViewTab {
             self.split_drag.remove(id);
         }
         delta
+    }
+
+    /// Development hook (`GAMETABLE_GAMEDEF_TAB=cards,select,extratab`): shows the Extra Data tab of the form.
+    pub fn show_extra_data_tab_for_development(&mut self) {
+        self.form_tab = FormTab::Extra;
     }
 
     /// Development hook (`GAMETABLE_GAMEDEF_TAB=cards,select,suggest`).
@@ -1686,10 +1790,14 @@ impl CardViewTab {
         let palette = frame.palette();
         model.card_keys.sync(model.game.cards().len());
         self.sync_filters(&model.game);
-        let live: HashSet<u64> = (0..model.game.cards().len()).map(|index| model.card_keys.key(index)).collect();
-        self.selected_keys.retain(|key| live.contains(key));
-        if self.anchor.is_some_and(|key| !live.contains(&key)) {
-            self.anchor = None;
+        // Selected cards that are gone are dropped, but only when the cards have changed.
+        if &self.cards_checked != model.game.cards() {
+            let live: HashSet<u64> = (0..model.game.cards().len()).map(|index| model.card_keys.key(index)).collect();
+            self.selected_keys.retain(|key| live.contains(key));
+            if self.anchor.is_some_and(|key| !live.contains(&key)) {
+                self.anchor = None;
+            }
+            self.cards_checked = model.game.cards().clone();
         }
         let selected = self.selected_indexes(model);
         self.selected = (selected.len() == 1).then(|| model.card_keys.key(selected[0]));
@@ -1743,7 +1851,6 @@ impl CardViewTab {
             row_y += 4.0;
         }
         let visible = self.visible(model);
-        let selected = self.selected_indexes(model);
         let body_height = y + height - row_y;
         self.restore_pane_widths(frame);
         let usable = width - DIVIDER * 2.0;

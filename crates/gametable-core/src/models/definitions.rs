@@ -5,8 +5,9 @@ use std::sync::OnceLock;
 
 use super::json_fields::{FieldReader, SparseObjectWriter, string_list_to_json};
 use super::{
-    BoardKind, CardOrientation, CustomDie, CustomGlyph, DEFAULT_BOARD_WIDGET_BACKGROUND_COLOR,
-    DEFAULT_BOARD_WIDGET_TEXT_COLOR, ModelError, STANDARD_DECK_ID_PREFIX, SharedZoneSide, ZoneKind, ZoneWidgetKind,
+    BoardKind, CardList, CardOrientation, CustomDie, CustomGlyph, DEFAULT_BOARD_WIDGET_BACKGROUND_COLOR,
+    DEFAULT_BOARD_WIDGET_TEXT_COLOR, FieldDefinition, ModelError, STANDARD_DECK_ID_PREFIX, SharedZoneSide, ZoneKind,
+    ZoneWidgetKind,
 };
 use crate::color::ArgbColor;
 use crate::json::{JsonObject, JsonValue};
@@ -1104,11 +1105,14 @@ pub struct GameDefinition {
     pub name: String,
     /// Every card; access through [`cards`](Self::cards) / [`cards_mut`](Self::cards_mut) so the
     /// id lookup stays correct.
-    cards: Vec<CardDefinition>,
+    cards: CardList,
     card_id_index: CardIdIndex,
     pub card_backs: Vec<CardBackDefinition>,
     pub zones: Vec<ZoneDefinition>,
     pub tag_groups: Vec<TagGroup>,
+    /// The extra-data fields cards of this game use (a GameTable addition; empty for a game that
+    /// declares none, in which case every key is free text).
+    pub field_schema: Vec<FieldDefinition>,
     pub sets: Vec<GameSet>,
     /// Named colours offered by the editor's colour fields.
     pub game_colors: Vec<GameColor>,
@@ -1143,16 +1147,16 @@ impl GameDefinition {
     }
 
     pub fn with_cards(mut self, cards: Vec<CardDefinition>) -> Self {
-        *self.cards_mut() = cards;
+        *self.cards_mut() = cards.into();
         self
     }
 
-    pub fn cards(&self) -> &[CardDefinition] {
+    pub fn cards(&self) -> &CardList {
         &self.cards
     }
 
     /// Mutable access to the cards; clears the id lookup so it is rebuilt on next use.
-    pub fn cards_mut(&mut self) -> &mut Vec<CardDefinition> {
+    pub fn cards_mut(&mut self) -> &mut CardList {
         self.card_id_index = CardIdIndex::default();
         &mut self.cards
     }
@@ -1249,11 +1253,12 @@ impl GameDefinition {
         Ok(Self {
             id,
             name,
-            cards,
+            cards: cards.into(),
             card_id_index: CardIdIndex::default(),
             card_backs,
             zones: fields.list_of("zones", ZoneDefinition::from_json)?,
             tag_groups: fields.list_of("tagGroups", TagGroup::from_json)?,
+            field_schema: fields.list_of("fieldSchema", FieldDefinition::from_json)?,
             sets,
             game_colors: fields.list_of("gameColors", GameColor::from_json)?,
             table_color: fields.optional_string("tableColor")?,
@@ -1278,7 +1283,8 @@ impl GameDefinition {
     pub fn to_json(&self) -> JsonValue {
         let mut writer = SparseObjectWriter::new().field("id", &self.id).field("name", &self.name);
         if self.sets.is_empty() {
-            writer = writer.list("cards", &self.cards, |card| card.to_json(false));
+            writer =
+                writer.field("cards", JsonValue::Array(self.cards.iter().map(|card| card.to_json(false)).collect()));
         } else {
             let sets_json: Vec<JsonValue> = self
                 .sets
@@ -1301,6 +1307,7 @@ impl GameDefinition {
             .non_empty_list("cardBacks", &self.card_backs, CardBackDefinition::to_json)
             .non_empty_list("zones", &self.zones, ZoneDefinition::to_json)
             .non_empty_list("tagGroups", &self.tag_groups, TagGroup::to_json)
+            .non_empty_list("fieldSchema", &self.field_schema, FieldDefinition::to_json)
             .non_empty_list("gameColors", &self.game_colors, GameColor::to_json)
             .optional("tableColor", self.table_color.as_ref())
             .optional("playmatBorderColor", self.playmat_border_color.as_ref())

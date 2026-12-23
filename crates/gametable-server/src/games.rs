@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use gametable_core::game_archive::{GameArchive, is_game_package_path, open_game_archive};
+use gametable_core::game_format::assemble_game;
 
 use sha2::{Digest, Sha256};
 
@@ -150,6 +151,13 @@ impl ServerGame {
         }
     }
 
+    /// The game as one JSON document (what the game engine and the clients are given): `gamedef.json`
+    /// with, for a game in format 2, its set and scenario files put back in.
+    pub fn assemble_definition(&self) -> Result<JsonValue, String> {
+        let manifest = json::decode_bytes(&self.definition_bytes).map_err(|error| error.to_string())?;
+        assemble_game(manifest, &mut |path| self.read_file(path).map_err(|error| format!("{path}: {error}")))
+    }
+
     /// Whether the game has files of its own (a folder or a package), so an admin can remove it.
     pub fn is_removable(&self) -> bool {
         self.folder.is_some() || self.package.is_some()
@@ -249,9 +257,19 @@ fn parse_server_card(raw: &JsonValue, set_id: &str) -> Option<ServerCard> {
     })
 }
 
-/// Parses the server's view of a game definition.
+/// Parses the server's view of a game definition that is all in one file (format 1, or a built-in game).
 pub fn parse_game_definition(definition_bytes: &[u8]) -> Result<ServerGame, String> {
-    let value = json::decode_bytes(definition_bytes).map_err(|error| error.to_string())?;
+    parse_game_definition_with(definition_bytes, &mut |path| Err(format!("{path}: there are no other files")))
+}
+
+/// Parses the server's view of a game definition. A game in format 2 keeps its cards and scenarios in
+/// other files, which `read_file` reads (paths relative to the game folder).
+pub fn parse_game_definition_with(
+    definition_bytes: &[u8],
+    read_file: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<ServerGame, String> {
+    let manifest = json::decode_bytes(definition_bytes).map_err(|error| error.to_string())?;
+    let value = assemble_game(manifest, read_file)?;
     if !matches!(value, JsonValue::Object(_)) {
         return Err("game definition is not an object".to_string());
     }
@@ -507,7 +525,9 @@ impl GameLibrary {
         };
         let definition_file_name = definition_path.file_name().unwrap().to_string_lossy().to_string();
         let definition_bytes = std::fs::read(&definition_path).map_err(|error| error.to_string())?;
-        let mut game = parse_game_definition(&definition_bytes)?;
+        let mut game = parse_game_definition_with(&definition_bytes, &mut |path| {
+            std::fs::read(folder.join(path)).map_err(|error| error.to_string())
+        })?;
         game.folder = Some(folder.to_path_buf());
         game.starter_decks = scan_starter_decks(&built_in_decks_folder(folder), &game.id);
 
@@ -525,7 +545,10 @@ impl GameLibrary {
         let definition_path =
             package.game_definition_path().ok_or_else(|| "no gamedef.json in the package".to_string())?.to_string();
         let definition_bytes = package.read(&definition_path).map_err(|error| error.to_string())?;
-        let mut game = parse_game_definition(&definition_bytes)?;
+        let definition_folder = definition_path.rfind('/').map_or("", |slash| &definition_path[..=slash]).to_string();
+        let mut game = parse_game_definition_with(&definition_bytes, &mut |path| {
+            package.read(&format!("{definition_folder}{path}")).map_err(|error| error.to_string())
+        })?;
         game.starter_decks = scan_packaged_starter_decks(&package, &game.id);
         let modified = std::fs::metadata(package_path).and_then(|metadata| metadata.modified()).ok();
         let mut files = Vec::new();
@@ -649,6 +672,49 @@ mod tests {
         ];
         let expected = &sha256_hex(b"a.png:11\ngamedef.json:22\n")[..16];
         assert_eq!(manifest_hash(&files), expected);
+    }
+
+    #[test]
+    fn a_game_in_format_2_is_scanned_listed_and_put_back_together() {
+        let root = temporary_folder("format2");
+        write(
+            &root.join("g/gamedef.json"),
+            r#"{"formatVersion":2,"id":"g","name":"G","sets":[{"id":"s","name":"S","cardCount":2,"file":"s/cards.json"}],"zones":[{"id":"z","shared":true,"deckName":"Starter"}],"hasScenarios":true,"scenarios":[{"id":"one","name":"One","file":"_scenarios/one.json"}]}"#,
+        );
+        write(
+            &root.join("g/s/cards.json"),
+            r#"{"cards":[{"id":"c1","cardTitle":"One","types":["Rarity|Rare"]},{"id":"c2","unownable":true}]}"#,
+        );
+        write(&root.join("g/_scenarios/one.json"), r#"{"id":"one","name":"One"}"#);
+        write(
+            &root.join("broken/gamedef.json"),
+            r#"{"formatVersion":2,"id":"b","name":"B","sets":[{"id":"s","name":"S","file":"s/cards.json"}]}"#,
+        );
+
+        let mut library = GameLibrary::new(&root, Vec::new());
+        library.scan().unwrap();
+        assert_eq!(
+            library.scan_errors().len(),
+            1,
+            "a game with a missing set file is reported: {:?}",
+            library.scan_errors()
+        );
+        assert!(library.scan_errors()[0].contains("s/cards.json"));
+
+        let game = library.game("g").unwrap();
+        assert_eq!(game.cards.len(), 2);
+        assert_eq!(game.set_cards("s").iter().map(|card| card.id.as_str()).collect::<Vec<_>>(), ["c1", "c2"]);
+        let paths: Vec<&str> = game.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["_scenarios/one.json", "gamedef.json", "s/cards.json"], "every piece is downloadable");
+        let document = game.assemble_definition().unwrap();
+        assert_eq!(document.get("formatVersion"), None);
+        let cards =
+            document.get("sets").unwrap().as_array().unwrap()[0].get("cards").unwrap().as_array().unwrap().len();
+        assert_eq!(cards, 2);
+        assert_eq!(
+            document.get("scenarios").unwrap().as_array().unwrap()[0].get("id").and_then(JsonValue::as_str),
+            Some("one")
+        );
     }
 
     #[test]

@@ -22,7 +22,7 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done and tested
 - All data files are plain JSON (plus images, Markdown, PDF). No game definition contains code; no Lua interpreter is needed.
 - The server is Go (`cardflux-love/server/`, ~5.3k LOC) and runs the client's Lua rules engine in gopher-lua. It is fully
   authoritative. In Rust the rules engine is the shared `gametable-core` crate.
-- Wire format: newline-delimited JSON `{"type","payload"}` over plain TCP, default port 51234, protocol version 7,
+- Wire format: newline-delimited JSON `{"type","payload"}` over plain TCP, default port 51234, protocol version 8 (7 until the format 2 change),
   full-state snapshots filtered per recipient (no deltas).
 - No undo/redo, touch, joystick, IME composition, localization, or card-database web APIs.
 
@@ -1701,4 +1701,128 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
   placement inspector and drag gate, practice-game undo, the Clippy cleanup) were merged into `main` and released with
   `tools/package.py --publish`. The live server (`192.168.1.119`) was redeployed first with `tools/deploy-server.ps1` (dry run, then
   the real run: tests passed, trial on port 51299 clean, backup `~/backups/20261222-204938`, all 14 games loaded).
+
+### Game format rework (branch `gamedef-rework`, started 2026-12-22)
+Plan: memory first, then typed fields (schema), then a JSON importer (with URL image downloads), then a v2 on-disk format
+(manifest plus per-set card files and per-scenario files). Decisions: original CardTable compatibility is dropped; a permanent v1
+reader keeps existing games opening.
+- [x] Stage 0: baseline. `cargo run --release -p gametable --example gamedef_memory -- <library>` (read only, counting allocator, std only).
+      Baseline on the real library (2026-12-22):
+
+      | game | cards | file KB | heap MB | bytes/card | load ms | clone MB | clone ms | == ms | step KB | step ms |
+      |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+      | Battletech | 1047 | 313 | 0.9 | 867 | 6 | 0.6 | 0.5 | 0.1 | 576 | 0.6 |
+      | ahlcg | 5711 | 5243 | 8.2 | 1514 | 68 | 7.4 | 7.6 | 2.8 | 7617 | 8.8 |
+      | guardians | 679 | 126 | 0.4 | 609 | 3 | 0.3 | 0.2 | 0.1 | 265 | 0.3 |
+      | hack | 619 | 81 | 0.3 | 546 | 2 | 0.2 | 0.1 | 0.0 | 223 | 0.2 |
+      | ontheedge | 669 | 307 | 0.6 | 953 | 5 | 0.5 | 0.5 | 0.1 | 507 | 0.5 |
+      | swdestiny | 2864 | 2173 | 3.7 | 1364 | 33 | 3.2 | 3.5 | 0.8 | 3244 | 4.0 |
+      | swu | 2376 | 971 | 2.1 | 907 | 16 | 1.5 | 1.5 | 0.5 | 1516 | 1.6 |
+
+      The editor's cost: one undo step of Arkham Horror is 7.6 MB (100 steps is about 760 MB), a whole-game clone is 7.4 MB, and the
+      history's equality check against its snapshot is 2.8 ms (every frame the user isn't editing). Stage 1 targets: clone and step
+      under 1% of these, heap at least 3x smaller.
+- [ ] Stage 1: memory
+  - [x] 1a: `GameDefinition` stores its cards in a `CardList` (`models/card_list.rs`): one `Arc` per card, edited with `Arc::make_mut`
+        (`iter_mut`, `get_mut`, and `edit_where` for edits that touch only some cards). A game clone is a list of pointers, an undo
+        step shares every card the edit didn't touch, and comparing two copies skips shared cards. Files unchanged (round trip 7 games,
+        0 differ). Gotcha found on the way: collecting a `Vec<CardDefinition>` straight into `Vec<Arc<_>>` makes std reuse the
+        card-sized allocation for the pointers and keep it (+288 bytes per card), so `CardList::from_iter` pushes into a fresh list.
+        Results (ahlcg): heap 8.2 -> 7.7 MB, clone 7.4 MB / 7.6 ms -> 0.1 MB / 0.2 ms, equality 2.8 ms -> 0.0 ms, undo step
+        7.6 MB / 8.8 ms -> 0.1 MB / 0.1 ms (about 75x). Other games: clone and step cost fall the same way.
+  - [x] 1b: decided not to intern strings as a separate step. What is left of a game's heap is mostly per-string overhead
+        (about 4.5 of ahlcg's 7.7 MB is headers and allocator slack for ~80,000 small strings, against 2.9 MB of text): extra-field keys
+        and values (41,000), tag strings (19,500). Stage 2 replaces extra values with typed ones keyed by schema field, and Stage 4 stores
+        tags as ids, so interning them now would be thrown away. The 3x heap target moves to the end of Stage 4; the editor's undo and
+        copy costs, which were the real memory problem, are already down about 75x.
+- [ ] Stage 2: typed fields (`fieldSchema` overlay) and the editor's Fields page
+  - [x] 2a: core `FieldDefinition`/`FieldKind`/`FieldValue`, typed parsing, inference from cards, case-variant key merging, optional
+        `fieldSchema` in `gamedef.json` (omitted when empty, so the 7 real games still round-trip byte-identical).
+  - [x] 2b: card lists sort by a declared field (`field:<key>`; numbers by size, text ignoring case, missing last) from the filter bar's Sort menu.
+  - [x] 2c: editor **Fields** page (list, label/key/kind/choices, filter/sort flags, usage and misfit counts, "Find fields on the cards" with
+        a confirmation dialog); renaming a field key moves the value on every card (safe renames); dev hooks `findfields`/`applyfields`.
+  - [x] 2d: Cards form typed inputs for declared fields (number box with -/+ steppers, Yes/No list, choice list, long-text area, one-line text;
+        undeclared keys keep the old key/value rows; declared fields a card lacks show as empty inputs and stay out of the card while empty);
+        numeric tests in the field search (`:cost >=3`, `:cost 2..4`, `<`, `<=`, `>`, `=`, open ends; works with or without a schema);
+        the shared filter bar gives the Deck Builder the same sort-by-field and number search.
+  - [x] 2e: Problems page: duplicate or blank keys, choice fields with no choices, values that don't fit the kind, declared fields no card uses,
+        and keys on cards that aren't declared (only for games that declare fields).
+  - [x] 2f (done after Stage 4, 2026-12-23): (1) the bulk card form marks fields that differ between the selected cards ("Orientation (mixed)",
+        "Unownable (mixed)"...; a tag only some cards have shows a dash chip and a click gives it to all; `screens/gamedef/bulk_mix.rs`);
+        (2) Suggest Extra Data reads a declared field as its kind: the Claude prompt says what is wanted (whole number, yes or no, one of the
+        choices), values are tidied ("3.0" -> "3", a choice takes the list's spelling, a yes/no follows the card's style), values that don't fit
+        are listed unticked with the reason and re-checked as they are edited, and declared fields no card has yet are offered in the field list;
+        (3) opening a game that declares no fields but has extra data on its cards offers to declare them (Declare Fields / Not now / Don't ask
+        again, remembered per game; one undo step; not shown for the dev screenshot hooks).
+  - [x] Problems page additions (same pass): duplicate set ids (error: a set's cards would be saved into each), set ids a folder name can't
+        have, duplicate scenario ids, card tags no tag group lists (games with tag groups), scenario token images missing from `_tokens`, and
+        the reasons an import's image downloads failed, grouped (these were only a toast, whose text said they were on the Problems page).
+        Run over the 13 real games: no new problems reported, so no false alarms (`examples/problems_report.rs`).
+- [x] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
+  - [x] 3a: engine in `gametable-core/src/import/`: `scan` (JSON or JSON Lines, finds record lists incl. cards inside sets with `^` holder
+        values, flattens nested objects, `list[].key` for lists of objects, per-field summaries), `mapping` (sources: field or `{template}`;
+        transforms: trim, case, take before/after/after-last, split, replace, keep number, strip HTML, yes-if-contains; targets: id, title, set,
+        set name, tag group, tag-if-yes, card field, image file/URL, free/scenario flags; JSON profile round trip), `build` (cards, sets, tag groups,
+        inferred typed fields, image jobs, warnings; duplicate ids made unique), `merge` (dry-run plan: new / changed with per-value before and
+        after / unchanged / missing from source; apply keeps untouched cards shared), `presets` (Destiny, ArkhamDB, Scryfall + a guesser).
+  - [x] 3b: `data/image_download.rs` (ureq, 10 s connect / 30 s response timeouts, one retry for temporary errors, `.part` then rename, magic-byte
+        check, skips existing files so a stopped run resumes; tested against a local std `TcpListener` server: success, 404, HTML page, slow, flaky 503).
+  - [x] 3c: File > Import Data (JSON)... wizard (`screens/gamedef/import_wizard.rs`, `import_rows.rs`): file picker, record-list and starting-point
+        dropdowns (recognised preset / guess / other presets / saved `_import/*.json` profiles), mapping table, image address template, review
+        (counts, new sets/tags/fields, changed cards, warnings, update/match options, download checkbox), applied as one undo step; downloads run
+        through `CardArtJob` with a progress tray; Ctrl+K action; dev hooks `import` (+`GAMETABLE_IMPORT_FILE`) and `importreview`.
+  - [x] Check against real data (ignored test `import_real_games`): the Destiny preset on `swdestiny/cards.json` reproduces the generator's
+        2,864 cards with 0 tag and 0 set differences; 19 newer cards only in cards.json.
+  - Known limits of Stage 3: the wizard reads the whole file at once (files over 250 MB are refused, so Scryfall's full bulk file needs the
+        oracle/default cards file); no regex transform (no regex crate); the ArkhamDB and Scryfall presets were written from the published field
+        names and are not yet checked against live data (the Destiny one is); the wizard edits one transform per field (split) in the table, richer
+        chains from presets or saved profiles are kept but shown as unchanged extras; image download progress shows in the tray, failures are
+        summarised in a toast (not yet listed on the Problems page; "Check image files" finds what is still missing).
+- [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server
+  - [x] 4a: file layout. `gamedef.json` becomes a manifest (`"formatVersion": 2`, everything but cards and scenario bodies, plus an index:
+        `sets[]` with `cardCount` and `file`, `scenarios[]` as `{id, name, file}`); cards live in `<setId>/cards.json` beside the art (a
+        set-less game's in `cards.json`; an empty list stays inline), each scenario in `_scenarios/<id>.json`. The cut is made on the game's
+        single-document JSON (`gametable-core/src/game_format.rs`: `split_game` / `assemble_game`, no file access), so the in-memory model, the
+        wire (`gameData`) and autosave drafts are unchanged and the pieces always reassemble to exactly the old document. A file without
+        `formatVersion` is format 1 and is read forever; a newer version is refused with a clear message; paths in a manifest that leave the
+        game folder are rejected.
+  - [x] 4b: client I/O (`data/game_folder.rs`): `read_game` (loose folder or `.gamedef` package, any format), `write_game` (writes only files whose
+        bytes changed, atomic temp-file rename, manifest last, removes the set and scenario files the game no longer lists but never art or
+        other files, keeps the first format 1 `gamedef.json` as `gamedef.v1.json.bak`). The game loader, editor open/save, library scan and
+        Convert to WebP all go through it; the editor's save toast says when a game was converted. The library cache's stamp now includes
+        each set's `cards.json` and the scenario files (an edit that leaves `gamedef.json` alone still reloads). Packages skip `.bak`.
+  - [x] 4c: server (`gametable-server/src/games.rs`): scan reads set and scenario files from the folder or package, the manifest lists every
+        file (so clients download them like any asset), a room start assembles the game; protocol 7 -> 8 so an old build says so instead of
+        misreading a format 2 game. Test: format 2 folder scan, missing set file reported by name.
+  - [x] Check against real data (ignored `gamedef_roundtrip::real_games_migrate_to_format_2_and_read_back_unchanged`, scratch copies of
+        gamedef.json only): all 12 games in the library (ahlcg 5.2 MB -> 45 KB manifest + 103 files) read back identical, a second save
+        writes nothing. End to end: `gametable-server` on a scratch copy of `hack` converted with `examples/gamedef_convert.rs`, then
+        `server_interop` passes every check (download of 631 files, 619 cards, room start, packs, trade).
+  - [x] 4d-1: typed values on disk. A declared integer, decimal or `true`/`false` field's value is stored as a JSON number or boolean in
+        `cards.json` only when it reads back as exactly the same text (`007`, `3.0`, `yes` stay text); reading turns them back to text, so
+        the in-memory model and the wire are unchanged. Real library, with `infer_field_schema` applied to every game: 24 migrations, all
+        identical, no rewrites on a second save. Size effect is small (Arkham Horror files 4.89 -> 4.85 MB); the gain is data other tools can use.
+  - [x] 4d-2: tag ids. The manifest gives each tag an id (`tagIds` beside a group's `tags`) and `cards.json` lists a card's tags as those ids.
+        Decided to do it in the file format only, like typed values: in memory cards still hold `"Group|Tag"` text, so filters, packs, the
+        server and the editor are untouched (making ids the in-memory form would touch ~70 sites for no visible gain). Ids are remembered from
+        the manifest already on disk (group id + tag name), so renaming a group or reordering tags rewrites only `gamedef.json`; text that is
+        not a tag stays text; an id no group lists is a load error naming the file. Real library: 24 migrations identical; files shrink
+        (swdestiny 1.98 -> 1.75 MB, ahlcg 4.89 -> 4.64 MB). Server interop on a format 2 `swdestiny` copy (6 tag groups): download, room, packs.
+  - [ ] 4d-3 (not started; each needs a decision, they change what the engine sees): `faces` for two-sided cards (replacing
+        `backText`/`backName`), declarative deck rules, lazy loading of set and scenario bodies, and the editor saving only the sets that were
+        edited (the writer already skips unchanged files).
+  - [x] Large games (a 31,504-card test game made from swdestiny, 264 sets, 22 MB single file; `examples/filter_speed.rs`,
+        `gamedef_memory`): client load 315 ms and 38 MB (release), server 93 MB with it loaded, an undo step 0.4 MB, so no lazy loading
+        needed yet (it would touch the 272 places that read the whole card list; revisit past ~100K cards). Two costs did grow with the game
+        and are fixed: (1) the card list filtered and sorted every card on every frame it was drawn (56-97 ms per frame in a debug build,
+        7-19 ms release); `CardFilterState::visible_indices` now keeps its answer until the cards, tags, sets, fields or choices change (0.27 ms
+        per frame; typing in the search box still pays one pass per change); (2) a server room sent every player the whole game in `gameData`
+        (13.5 MB for 31.5K cards) although they had downloaded it: it now sends `{"gameRef": {"id", "manifestHash"}}`, the client uses its
+        downloaded copy when the hash matches and otherwise sends `requestGameData` and gets the whole game (peer-hosted games and spectators
+        still get the whole game). Protocol stays 8 (not released yet).
+  - [x] Cards tab on the 31.5K-card game (`examples/cards_tab_speed.rs`, debug build, frames drawn headless): 153 ms per frame, against
+        32 ms for Arkham's 5.7K. Cause: the Set filter button counted each set's cards by scanning every card (264 sets x 31.5K cards per frame).
+        Now one pass, kept until the cards change (`CardFilterState::cards_per_set`); the selection check, the "live keys" set and the second
+        selected-cards scan are also skipped unless the cards changed. Result: 11 ms per frame (Arkham 24 ms).
+- [ ] Stage 5: docs and release (`docs/GAME_FORMAT.md` written with 4a)
 

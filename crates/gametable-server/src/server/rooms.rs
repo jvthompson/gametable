@@ -259,7 +259,10 @@ impl HostTransport for RoomTransport<'_> {
 
 /// What a room needs to start its game.
 struct GameStartPlan {
-    definition_bytes: Vec<u8>,
+    /// The whole game as one JSON document.
+    definition: JsonValue,
+    /// The game's manifest hash, which tells a client whether the copy it downloaded is this one.
+    manifest_hash: String,
     seats: Vec<Seat>,
     /// Zone id -> built-in deck JSON, for shared zones with a `deckName`.
     shared_deck_bytes: Vec<(String, Vec<u8>)>,
@@ -272,8 +275,7 @@ impl RoomGame {
         plan: GameStartPlan,
         runtime_members: (&HashMap<String, LiveMember>, &HashMap<String, LiveMember>),
     ) -> Result<RoomGame, String> {
-        let definition_json = json::decode_bytes(&plan.definition_bytes).map_err(|error| error.to_string())?;
-        let mut game = GameDefinition::from_json(&definition_json).map_err(|error| error.to_string())?;
+        let mut game = GameDefinition::from_json(&plan.definition).map_err(|error| error.to_string())?;
         // As the client's game loader does: games with a standard-deck zone carry the 52 generated cards.
         if game.zones.iter().any(|zone| zone.standard_deck) {
             let existing_ids: HashSet<String> = game.cards().iter().map(|card| card.id.clone()).collect();
@@ -304,10 +306,11 @@ impl RoomGame {
             SessionEnvironment::system(),
         );
         let mut host = HostEngine::new(session, SERVER_PLAYER_ID, Some(plan.owner_id));
+        host.send_game_data_by_reference(&plan.manifest_hash);
         let (live_players, live_spectators) = runtime_members;
         let mut transport = RoomTransport { seated_players: &seated_players, live_players, live_spectators };
         // Everyone already has the game from the lobby, but gameData moves a waiting client onto the table.
-        let game_data = host.game().to_json();
+        let game_data = host.game_data_payload();
         for player in &seated_players {
             transport.send_to(&player.id, "gameData", game_data.clone());
         }
@@ -819,7 +822,7 @@ impl Request<'_> {
         let Some(room_id) = self.owned_waiting_room_id(user) else { return };
         let server = self.server;
         let game_id = server.state().rooms.get(&room_id).map(|room| room.game_id.clone()).unwrap_or_default();
-        let (definition_bytes, shared_deck_bytes) = {
+        let (definition, manifest_hash, shared_deck_bytes) = {
             let library = server.library.read().unwrap();
             let Some(game) = library.game(&game_id) else {
                 drop(library);
@@ -839,7 +842,14 @@ impl Request<'_> {
                     shared_deck_bytes.push((zone.id.clone(), bytes));
                 }
             }
-            (game.definition_bytes.clone(), shared_deck_bytes)
+            match game.assemble_definition() {
+                Ok(definition) => (definition, game.manifest_hash.clone(), shared_deck_bytes),
+                Err(error) => {
+                    drop(library);
+                    self.fail("noGame", &format!("The server could not read this game: {error}"));
+                    return;
+                }
+            }
         };
         let (room_name, game_name) = {
             let mut state = server.state();
@@ -865,7 +875,8 @@ impl Request<'_> {
                 })
                 .collect();
             let plan = GameStartPlan {
-                definition_bytes,
+                definition,
+                manifest_hash,
                 seats: room.seats.clone(),
                 shared_deck_bytes,
                 owner_id: room.owner_id.clone(),

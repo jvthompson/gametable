@@ -11,8 +11,10 @@ pub mod color;
 pub mod deck_widget_zones;
 pub mod dice;
 pub mod game_archive;
+pub mod game_format;
 pub mod geometry;
 pub mod host_engine;
+pub mod import;
 pub mod json;
 pub mod models;
 pub mod pack_generator;
@@ -28,7 +30,7 @@ pub mod util;
 pub mod uuid;
 
 /// Version of the lobby-server wire protocol. Must match the original's `serverProtocolVersion`.
-pub const SERVER_PROTOCOL_VERSION: u32 = 7;
+pub const SERVER_PROTOCOL_VERSION: u32 = 8;
 
 /// TCP port used by both peer hosting and the lobby server when none is specified.
 pub const DEFAULT_NETWORK_PORT: u16 = 51234;

@@ -67,9 +67,7 @@ pub fn load_standard_deck() -> GameDefinition {
 }
 
 fn load_game_file(path: &str, folder_path: &str) -> Result<GameDefinition, String> {
-    let bytes = game_files::read(path).map_err(|error| format!("{path}: {error}"))?;
-    let raw = json::decode_bytes(&bytes).map_err(|error| error.to_string())?;
-    let game = GameDefinition::from_json(&raw).map_err(|error| error.to_string())?;
+    let game = super::game_folder::read_game(path)?;
     Ok(with_standard_deck_cards(resolve_game_image_paths(game, folder_path)))
 }
 

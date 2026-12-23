@@ -7,8 +7,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use gametable_core::json;
-use gametable_core::models::{CARD_BACK_FILE_SUFFIX, CardDefinition, GameDefinition, TagGroup};
+use gametable_core::models::{CARD_BACK_FILE_SUFFIX, CardDefinition, CardList, GameDefinition, TagGroup};
 use gametable_core::tag_match::{encode_tag_entry, parse_tag_entry};
 use gametable_core::util::trim_lua_whitespace;
 
@@ -109,11 +108,10 @@ pub fn build_cards_from_image_folder(
         .collect()
 }
 
-/// `O.writeGameDefinition`: `gamedef.json` with a 2-space indent.
+/// `O.writeGameDefinition`: the game's files in the game folder (`gamedef.json` and, beside it, each
+/// set's cards and each scenario; see [`super::game_folder`]), written only where they changed.
 pub fn write_game_definition(folder_path: &str, game: &GameDefinition) -> Result<(), String> {
-    std::fs::create_dir_all(folder_path).map_err(|error| error.to_string())?;
-    let text = json::encode_indented(&game.to_json()).map_err(|error| error.to_string())?;
-    std::fs::write(join_path(&[folder_path, "gamedef.json"]), text).map_err(|error| error.to_string())
+    super::game_folder::write_game(folder_path, game).map(|_| ())
 }
 
 /// `O.validateGameId`: an id must work as a folder name.
@@ -132,9 +130,7 @@ pub fn validate_game_id(id: &str) -> Option<&'static str> {
 
 /// `O.loadGameDefFile`: loads a `gamedef.json` with its image paths left bare.
 pub fn load_game_definition_file(json_path: &str, folder_path: &str) -> Result<GameDefinition, String> {
-    let bytes = std::fs::read(json_path).map_err(|error| format!("{json_path}: {error}"))?;
-    let raw = json::decode_bytes(&bytes).map_err(|error| error.to_string())?;
-    let mut game = GameDefinition::from_json(&raw).map_err(|error| error.to_string())?;
+    let mut game = super::game_folder::read_game(json_path)?;
     game.folder_path = Some(folder_path.to_string());
     Ok(game)
 }
@@ -143,9 +139,11 @@ pub fn load_game_definition_file(json_path: &str, folder_path: &str) -> Result<G
 /// is the package (so the entry screen can offer to extract it).
 pub fn load_packaged_game_definition(package_path: &str) -> Result<GameDefinition, String> {
     let archive = gametable_core::game_archive::open_game_archive(Path::new(package_path))?;
-    let bytes = archive.game_definition_bytes()?;
-    let raw = json::decode_bytes(&bytes).map_err(|error| error.to_string())?;
-    let mut game = GameDefinition::from_json(&raw).map_err(|error| error.to_string())?;
+    let definition_path = archive
+        .game_definition_path()
+        .ok_or_else(|| format!("No gamedef.json found inside {package_path}."))?
+        .to_string();
+    let mut game = super::game_folder::read_game(&join_path(&[package_path, &definition_path]))?;
     game.folder_path = Some(package_path.to_string());
     Ok(game)
 }
@@ -200,7 +198,7 @@ pub struct CardGroup {
 
 /// Groups card indexes by `key_of` (`None` skips the card), keeping groups of two or more in
 /// first-seen order.
-fn duplicate_groups(cards: &[CardDefinition], key_of: impl Fn(&CardDefinition) -> Option<String>) -> Vec<CardGroup> {
+fn duplicate_groups(cards: &CardList, key_of: impl Fn(&CardDefinition) -> Option<String>) -> Vec<CardGroup> {
     let mut groups: Vec<CardGroup> = Vec::new();
     for (index, card) in cards.iter().enumerate() {
         let Some(key) = key_of(card) else { continue };
@@ -214,13 +212,13 @@ fn duplicate_groups(cards: &[CardDefinition], key_of: impl Fn(&CardDefinition) -
 }
 
 /// `O.duplicateIdGroups`: ids shared by more than one card.
-pub fn duplicate_id_groups(cards: &[CardDefinition]) -> Vec<CardGroup> {
+pub fn duplicate_id_groups(cards: &CardList) -> Vec<CardGroup> {
     duplicate_groups(cards, |card| Some(card.id.clone()))
 }
 
 /// `O.duplicateImageGroups`: cards sharing both their set and their exact image (cards without
 /// an image never count).
-pub fn duplicate_image_groups(cards: &[CardDefinition]) -> Vec<CardGroup> {
+pub fn duplicate_image_groups(cards: &CardList) -> Vec<CardGroup> {
     duplicate_groups(cards, |card| {
         let image = card.image_path.as_ref()?;
         Some(format!("{}\0{image}", card.set_id.as_deref().unwrap_or("")))
@@ -228,7 +226,7 @@ pub fn duplicate_image_groups(cards: &[CardDefinition]) -> Vec<CardGroup> {
 }
 
 /// `O.unionTypes`: the group's tags, first-seen order.
-pub fn union_types(cards: &[CardDefinition], indexes: &[usize]) -> Vec<String> {
+pub fn union_types(cards: &CardList, indexes: &[usize]) -> Vec<String> {
     let mut types: Vec<String> = Vec::new();
     for &index in indexes {
         for entry in &cards[index].types {
@@ -242,7 +240,7 @@ pub fn union_types(cards: &[CardDefinition], indexes: &[usize]) -> Vec<String> {
 
 /// `O.mergeDuplicateImageCards`: each same-set, same-image group becomes its first card with the
 /// group's tags combined; the others are dropped.
-pub fn merge_duplicate_image_cards(cards: &[CardDefinition]) -> Vec<CardDefinition> {
+pub fn merge_duplicate_image_cards(cards: &CardList) -> CardList {
     let mut merged: Vec<Option<CardDefinition>> = cards.iter().cloned().map(Some).collect();
     for group in duplicate_image_groups(cards) {
         let types = union_types(cards, &group.indexes);
@@ -279,15 +277,17 @@ pub fn rarity_tags(tag_groups: &[TagGroup]) -> Vec<String> {
 
 /// `O.renameTagGroupInCards`: rewrites `"old|Tag"` entries to `"new|Tag"` so renaming a group
 /// keeps its cards tagged. Other groups' and legacy bare entries are untouched.
-pub fn rename_tag_group_in_cards(cards: &mut [CardDefinition], old_name: &str, new_name: &str) {
-    for card in cards {
+pub fn rename_tag_group_in_cards(cards: &mut CardList, old_name: &str, new_name: &str) {
+    let in_old_group =
+        |card: &CardDefinition| card.types.iter().any(|entry| parse_tag_entry(entry).0 == Some(old_name));
+    cards.edit_where(in_old_group, |card| {
         for entry in &mut card.types {
             let (group, tag) = parse_tag_entry(entry);
             if group == Some(old_name) {
                 *entry = encode_tag_entry(new_name, tag);
             }
         }
-    }
+    });
 }
 
 #[cfg(test)]
@@ -320,14 +320,14 @@ mod tests {
 
     #[test]
     fn duplicates_and_merging() {
-        let cards = vec![
+        let cards = CardList::from(vec![
             card("a", Some("s"), Some("1.png"), &["T|x"]),
             card("a", Some("s"), Some("2.png"), &[]),
             card("b", Some("s"), Some("1.png"), &["T|y", "T|x"]),
             card("c", Some("t"), Some("1.png"), &[]),
             card("d", None, None, &[]),
             card("e", None, None, &[]),
-        ];
+        ]);
         assert_eq!(duplicate_id_groups(&cards), vec![CardGroup { key: "a".into(), indexes: vec![0, 1] }]);
         let image_groups = duplicate_image_groups(&cards);
         assert_eq!(image_groups.len(), 1);
@@ -356,7 +356,7 @@ mod tests {
         ];
         assert_eq!(rarity_tags(&groups), ["Common", "Rare"]);
         assert!(rarity_tags(&groups[..1]).is_empty());
-        let mut cards = vec![card("a", None, None, &["Old|X", "Other|X", "X"])];
+        let mut cards = CardList::from(vec![card("a", None, None, &["Old|X", "Other|X", "X"])]);
         rename_tag_group_in_cards(&mut cards, "Old", "New");
         assert_eq!(cards[0].types, ["New|X", "Other|X", "X"]);
     }
@@ -384,7 +384,10 @@ mod tests {
         let games = scan_game_library(&root_text).unwrap();
         assert_eq!(games.iter().map(|game| game.id.as_str()).collect::<Vec<_>>(), ["newgame"]);
         let written = std::fs::read_to_string(root.join("newgame").join("gamedef.json")).unwrap();
-        assert_eq!(written, "{\n  \"id\": \"newgame\",\n  \"name\": \"newgame\",\n  \"cards\": []\n}");
+        assert_eq!(
+            written,
+            "{\n  \"formatVersion\": 2,\n  \"id\": \"newgame\",\n  \"name\": \"newgame\",\n  \"cards\": []\n}"
+        );
         assert_eq!(scan_game_library(&join_path(&[&root_text, "missing"])).unwrap(), Vec::new());
         std::fs::remove_dir_all(&root).unwrap();
     }

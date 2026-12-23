@@ -430,7 +430,7 @@ impl SuggestTitleFlow {
             display_backs: &display_backs,
         };
         let response = frame.dialog("suggestreview", &spec, |frame, x, y, width| {
-            draw_review_rows(frame, "suggestreview", "New title", summary, rows, &review_cards, x, y, width)
+            draw_review_rows(frame, "suggestreview", "New title", summary, rows, &review_cards, None, x, y, width)
         });
         match response {
             DialogResponse::Action(1) => {
