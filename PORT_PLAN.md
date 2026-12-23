@@ -1747,8 +1747,17 @@ reader keeps existing games opening.
         the shared filter bar gives the Deck Builder the same sort-by-field and number search.
   - [x] 2e: Problems page: duplicate or blank keys, choice fields with no choices, values that don't fit the kind, declared fields no card uses,
         and keys on cards that aren't declared (only for games that declare fields).
-  - [ ] 2f (left for later, none blocks Stage 3): bulk form mixed-value markers, Suggest Extra Data validating against the kind, a dialog
-        reporting what the schema inference found when a game without a schema is first opened, Ctrl+K jump already covers fields.
+  - [x] 2f (done after Stage 4, 2026-12-23): (1) the bulk card form marks fields that differ between the selected cards ("Orientation (mixed)",
+        "Unownable (mixed)"...; a tag only some cards have shows a dash chip and a click gives it to all; `screens/gamedef/bulk_mix.rs`);
+        (2) Suggest Extra Data reads a declared field as its kind: the Claude prompt says what is wanted (whole number, yes or no, one of the
+        choices), values are tidied ("3.0" -> "3", a choice takes the list's spelling, a yes/no follows the card's style), values that don't fit
+        are listed unticked with the reason and re-checked as they are edited, and declared fields no card has yet are offered in the field list;
+        (3) opening a game that declares no fields but has extra data on its cards offers to declare them (Declare Fields / Not now / Don't ask
+        again, remembered per game; one undo step; not shown for the dev screenshot hooks).
+  - [x] Problems page additions (same pass): duplicate set ids (error: a set's cards would be saved into each), set ids a folder name can't
+        have, duplicate scenario ids, card tags no tag group lists (games with tag groups), scenario token images missing from `_tokens`, and
+        the reasons an import's image downloads failed, grouped (these were only a toast, whose text said they were on the Problems page).
+        Run over the 13 real games: no new problems reported, so no false alarms (`examples/problems_report.rs`).
 - [x] Stage 3: JSON importer (wizard, presets, update mode, image downloads)
   - [x] 3a: engine in `gametable-core/src/import/`: `scan` (JSON or JSON Lines, finds record lists incl. cards inside sets with `^` holder
         values, flattens nested objects, `list[].key` for lists of objects, per-field summaries), `mapping` (sources: field or `{template}`;

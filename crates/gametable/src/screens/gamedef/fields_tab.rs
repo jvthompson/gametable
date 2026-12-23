@@ -207,6 +207,29 @@ impl FieldsTab {
         message
     }
 
+    /// What to tell a designer who opens a game that declares no fields although its cards carry extra data:
+    /// what declaring them would do and which fields were found. `None` when there is nothing to declare.
+    pub fn first_open_message(model: &EditorModel) -> Option<String> {
+        if !model.game.field_schema.is_empty() {
+            return None;
+        }
+        let suggestion = FieldsTab::find_suggestion(model)?;
+        Some(format!(
+            "This game's cards carry extra data that has not been declared as fields. Declaring it gives the card form \
+             number boxes, yes/no switches and lists, lets the card lists sort and search by number, and lets the \
+             Problems page check the values. The cards' data is not rewritten, apart from any spellings merged as \
+             listed.\n\n{}\n\n\
+             You can also do this later from Fields > Find fields on the cards.",
+            suggestion.message.trim_end()
+        ))
+    }
+
+    /// Declares the fields the cards' extra data suggests; returns what to tell the designer.
+    pub fn apply_found_fields(&mut self, model: &mut EditorModel) -> Option<String> {
+        let suggestion = FieldsTab::find_suggestion(model)?;
+        Some(self.apply_suggestion(model, suggestion))
+    }
+
     /// Development hook: opens the "Fields found on the cards" suggestion.
     pub fn open_suggestion_for_development(&mut self, model: &EditorModel) {
         self.suggestion = FieldsTab::find_suggestion(model);
@@ -627,6 +650,34 @@ mod tests {
         let decimal = FieldDefinition::new("weight", FieldKind::Decimal);
         assert_eq!(step_number(&decimal, "1.5", 1), "2.5");
         assert_eq!(step_number(&decimal, "2.0", 1), "3");
+    }
+
+    #[test]
+    fn a_game_with_undeclared_extra_data_is_offered_its_fields_once() {
+        use gametable_core::json::JsonValue;
+        let mut game = gametable_core::models::GameDefinition::new("g", "G");
+        for (id, cost) in [("a", "1"), ("b", "2"), ("c", "3")] {
+            let mut card = CardDefinition::new(id, id);
+            card.extra_fields.insert("cost", JsonValue::String(cost.to_string()));
+            game.cards_mut().push(card);
+        }
+        let mut model = EditorModel { folder_path: "x".into(), game, card_keys: StableKeys::default() };
+        let message = FieldsTab::first_open_message(&model).expect("a field to declare");
+        assert!(message.contains("Add 1 field") && message.contains("Cost (whole number)"), "{message}");
+        assert!(message.contains("Fields > Find fields on the cards"), "{message}");
+
+        let mut tab = FieldsTab::default();
+        let done = tab.apply_found_fields(&mut model).expect("declared");
+        assert_eq!(done, "Added 1 field.");
+        assert_eq!(model.game.field_schema[0].key, "cost");
+        assert_eq!(FieldsTab::first_open_message(&model), None, "nothing more to offer once fields are declared");
+
+        let no_extra = EditorModel {
+            folder_path: "x".into(),
+            game: gametable_core::models::GameDefinition::new("g", "G").with_cards(vec![CardDefinition::new("a", "A")]),
+            card_keys: StableKeys::default(),
+        };
+        assert_eq!(FieldsTab::first_open_message(&no_extra), None, "cards with no extra data have nothing to declare");
     }
 
     #[test]

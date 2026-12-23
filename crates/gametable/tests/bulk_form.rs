@@ -29,27 +29,29 @@ fn has_region(harness: &UiHarness, id: &str) -> bool {
     harness.ui.recorded_regions.as_ref().unwrap().contains_key(id)
 }
 
+/// Draws the bulk form for every card, then clicks the region `click` if given.
+fn draw_and_click(harness: &mut UiHarness, tab: &mut CardViewTab, model: &mut EditorModel, click: Option<&str>) {
+    let mut draw = |frame: &mut Frame| tab.draw(frame, model, 0.0, 40.0, 1280.0, 680.0);
+    harness.frame(|frame| draw(frame));
+    if let Some(id) = click {
+        harness.click_region(id, &mut draw);
+    }
+}
+
 #[test]
 fn a_tag_some_cards_have_is_given_to_all_by_a_click_and_taken_from_all_by_the_next() {
     let mut model = model();
     let mut tab = CardViewTab::new(&model.game);
     tab.select_all_for_development(&model);
     let mut harness = UiHarness::new();
-    let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
-    harness.frame(|frame| draw(frame));
+    draw_and_click(&mut harness, &mut tab, &mut model, None);
     assert!(has_region(&harness, "cv:bulk:tag:type:1"), "the Hero chip is drawn in the bulk form");
 
-    harness.click_region("cv:bulk:tag:type:1", &mut draw);
-    drop(draw);
+    draw_and_click(&mut harness, &mut tab, &mut model, Some("cv:bulk:tag:type:1"));
     assert_eq!(model.game.cards()[0].types, ["Type|Hero"], "the card that had the tag is not given it twice");
     assert_eq!(model.game.cards()[1].types, ["Type|Hero"], "the other card now has it");
 
-    let mut tab = CardViewTab::new(&model.game);
-    tab.select_all_for_development(&model);
-    let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
-    harness.frame(|frame| draw(frame));
-    harness.click_region("cv:bulk:tag:type:1", &mut draw);
-    drop(draw);
+    draw_and_click(&mut harness, &mut tab, &mut model, Some("cv:bulk:tag:type:1"));
     assert!(model.game.cards().iter().all(|card| card.types.is_empty()), "every card lost it");
 }
 
@@ -59,12 +61,10 @@ fn a_flag_that_differs_between_the_cards_is_set_on_all_by_the_toggle() {
     let mut tab = CardViewTab::new(&model.game);
     tab.select_all_for_development(&model);
     let mut harness = UiHarness::new();
-    let mut draw = |frame: &mut Frame| tab.draw(frame, &mut model, 0.0, 40.0, 1280.0, 680.0);
-    harness.frame(|frame| draw(frame));
+    draw_and_click(&mut harness, &mut tab, &mut model, None);
     assert!(has_region(&harness, "cv:bulk:unownable"));
     // The first card is unownable and the second is not; the toggle shows the first card's value, so a
     // click turns it off for both.
-    harness.click_region("cv:bulk:unownable", &mut draw);
-    drop(draw);
+    draw_and_click(&mut harness, &mut tab, &mut model, Some("cv:bulk:unownable"));
     assert!(model.game.cards().iter().all(|card| !card.unownable));
 }

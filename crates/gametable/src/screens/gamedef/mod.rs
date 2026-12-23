@@ -215,6 +215,15 @@ fn show_open_picker(frame: &mut Frame, picker: &mut Option<FilePicker>) -> Optio
 // Editor
 // ---------------------------------------------------------------------------
 
+/// Where the offer to declare a game's card fields stands.
+#[derive(Debug, Clone, PartialEq)]
+enum FieldsPrompt {
+    NotChecked,
+    /// Showing this message.
+    Asking(String),
+    Done,
+}
+
 /// A page of the editor, chosen from the navigation rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -371,6 +380,8 @@ pub struct GameDefinitionEditor {
     cards_tab: CardViewTab,
     tokens_tab: Option<TokensTab>,
     fields_tab: Option<FieldsTab>,
+    /// Whether to offer declaring the fields the cards use, when the game is opened.
+    fields_prompt: FieldsPrompt,
     /// File > Import Data while it is open.
     import_wizard: Option<ImportWizard>,
     /// The image downloads of an import while they run.
@@ -434,6 +445,7 @@ impl GameDefinitionEditor {
             sets_tab: SetsTab::default(),
             tokens_tab: None,
             fields_tab: None,
+            fields_prompt: FieldsPrompt::NotChecked,
             import_wizard: None,
             import_download: None,
             custom_dice_tab: None,
@@ -1356,7 +1368,59 @@ impl GameDefinitionEditor {
         frame.ui.toast(&message, Some(10.0));
     }
 
+    /// The dialog offered when a game is opened that has extra data on its cards but declares no fields:
+    /// "Declare Fields" adds them (one undo step); "Not now" is remembered for this game.
+    fn show_fields_prompt(&mut self, frame: &mut Frame) {
+        let setting_key = format!("gde_fields_prompt:{}", self.model.folder_path);
+        match &self.fields_prompt {
+            FieldsPrompt::Done => {}
+            FieldsPrompt::NotChecked => {
+                self.fields_prompt = FieldsPrompt::Done;
+                let skipped = self.model.folder_path.is_empty()
+                    || std::env::var_os("GAMETABLE_GAMEDEF_TAB").is_some()
+                    || frame.settings.text(&setting_key) == Some("dismissed");
+                if skipped {
+                    return;
+                }
+                if let Some(message) = FieldsTab::first_open_message(&self.model) {
+                    self.fields_prompt = FieldsPrompt::Asking(message);
+                }
+            }
+            FieldsPrompt::Asking(message) => {
+                let actions = [
+                    DialogAction::text("Don't ask again"),
+                    DialogAction::text("Not now"),
+                    DialogAction::filled("Declare Fields"),
+                ];
+                let spec = DialogSpec {
+                    title: Some("Declare this game's card fields?"),
+                    message: Some(message),
+                    width: 460.0,
+                    actions: &actions,
+                    ..DialogSpec::default()
+                };
+                match frame.dialog("gde:fieldsprompt", &spec, |_, _, _, _| 0.0) {
+                    DialogResponse::Open | DialogResponse::Enter => {}
+                    DialogResponse::Action(0) => {
+                        frame.settings.set(&setting_key, "dismissed");
+                        self.fields_prompt = FieldsPrompt::Done;
+                    }
+                    DialogResponse::Action(2) => {
+                        self.fields_prompt = FieldsPrompt::Done;
+                        let tab = self.fields_tab.get_or_insert_with(FieldsTab::default);
+                        if let Some(done) = tab.apply_found_fields(&mut self.model) {
+                            frame.ui.toast(&format!("{done} Undo with Ctrl+Z."), None);
+                        }
+                    }
+                    // Not now (or closed): ask again the next time the game is opened.
+                    _ => self.fields_prompt = FieldsPrompt::Done,
+                }
+            }
+        }
+    }
+
     fn draw_dialogs(&mut self, frame: &mut Frame) {
+        self.show_fields_prompt(frame);
         if let Some(dialog) = &mut self.new_game {
             match dialog.show(frame) {
                 NewGameResponse::Open => {}

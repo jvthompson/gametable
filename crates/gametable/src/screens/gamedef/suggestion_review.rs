@@ -24,6 +24,9 @@ pub struct ReviewRow {
     pub apply: bool,
 }
 
+/// Says why a suggested value is not acceptable, or `None` when it is.
+pub type ValueCheck<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// The cards a review covers and how they draw.
 pub struct ReviewCards<'a> {
     pub game: &'a GameDefinition,
@@ -43,7 +46,7 @@ pub fn draw_review_rows(
     summary: &str,
     rows: &mut [ReviewRow],
     cards: &ReviewCards,
-    validate: Option<&dyn Fn(&str) -> Option<String>>,
+    validate: Option<ValueCheck>,
     x: f32,
     y: f32,
     width: f32,
