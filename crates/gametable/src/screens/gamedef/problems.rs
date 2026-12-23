@@ -343,11 +343,18 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
             format!("{} {} no name.", plural(unnamed, "token", "tokens"), agree(unnamed, "has", "have")),
         ));
     }
+    // Tokens that share a name and type but have different images are variants (the same character with
+    // different art), which is fine; only an exact repeat, image included, is worth a warning.
     let mut seen_tokens = HashSet::new();
     let mut duplicate_tokens = HashSet::new();
     for token in &game.tokens {
         let name = token.display_name().trim();
-        if !name.is_empty() && !seen_tokens.insert((name.to_lowercase(), token.token_type().map(str::to_lowercase))) {
+        let identity = (
+            name.to_lowercase(),
+            token.token_type().map(str::to_lowercase),
+            token.image_path.as_deref().map(str::to_lowercase),
+        );
+        if !name.is_empty() && !seen_tokens.insert(identity) {
             duplicate_tokens.insert(name.to_string());
         }
     }
@@ -356,11 +363,11 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
             Severity::Warning,
             ProblemPage::Tokens,
             format!(
-                "{} a name and type with another token.",
+                "{} the same name, type and image as another token. (Tokens with different images can share a name.)",
                 if duplicate_tokens.len() == 1 {
-                    "1 token name shares".to_string()
+                    "1 token has".to_string()
                 } else {
-                    format!("{} token names share", duplicate_tokens.len())
+                    format!("{} tokens have", duplicate_tokens.len())
                 }
             ),
         ));
@@ -551,6 +558,35 @@ mod tests {
         let problems = find_problems(&game);
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(problems.iter().all(|problem| problem.severity == Severity::Warning));
+    }
+
+    #[test]
+    fn tokens_sharing_a_name_are_only_a_problem_when_the_image_is_the_same_too() {
+        let token = |id: &str, name: &str, image: Option<&str>| gametable_core::models::TokenDefinition {
+            id: id.into(),
+            name: name.into(),
+            image_path: image.map(str::to_string),
+        };
+        let mut game = game();
+        game.tokens = vec![
+            token("a", "Shield|Token", Some("shield_1.png")),
+            token("b", "Shield|Token", Some("shield_2.png")),
+            token("c", "shield|token", Some("shield_3.png")),
+        ];
+        assert!(
+            find_problems(&game).iter().all(|problem| !problem.message.contains("same name")),
+            "art variants are fine"
+        );
+
+        game.tokens.push(token("d", "Shield|Token", Some("SHIELD_2.png")));
+        let problems = find_problems(&game);
+        let repeated: Vec<_> = problems.iter().filter(|problem| problem.message.contains("same name")).collect();
+        assert_eq!(repeated.len(), 1);
+        assert!(
+            repeated[0].message.starts_with("1 token has the same name, type and image"),
+            "{}",
+            repeated[0].message
+        );
     }
 
     #[test]
