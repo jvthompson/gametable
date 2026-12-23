@@ -209,10 +209,13 @@ fn find_tag_problems(game: &GameDefinition, found: &mut Vec<Problem>) {
     }
 }
 
+/// An image an import could not download: its file name, its address and why.
+pub type DownloadFailure = (String, String, String);
+
 /// Problems for the images an import could not download: one line per reason, naming the first file.
 /// `failures` is (file name, address, reason).
-pub fn download_failure_problems(failures: &[(String, String, String)]) -> Vec<Problem> {
-    let mut by_reason: Vec<(&str, Vec<&(String, String, String)>)> = Vec::new();
+pub fn download_failure_problems(failures: &[DownloadFailure]) -> Vec<Problem> {
+    let mut by_reason: Vec<(&str, Vec<&DownloadFailure>)> = Vec::new();
     for failure in failures {
         match by_reason.iter_mut().find(|(reason, _)| *reason == failure.2) {
             Some((_, group)) => group.push(failure),

@@ -14,6 +14,8 @@ use gametable_core::models::{
     CardBackDefinition, CardDefinition, CardList, CardOrientation, GameDefinition, UNIQUE_CARD_BACK_ID,
 };
 use gametable_core::tag_match::{card_has_tag, encode_tag_entry, remove_tag};
+
+use super::bulk_mix::{BulkSummary, TagPresence};
 use gametable_core::uuid::new_v4_uuid;
 
 use crate::app::Frame;
@@ -158,6 +160,9 @@ pub struct CardViewTab {
     filters: CardFilterState,
     /// The cards as they were when the selection was last checked against them.
     cards_checked: CardList,
+    /// What the selected cards have in common, for the bulk form: the cards and the selection it was
+    /// worked out for, and the answer.
+    bulk_summary: Option<(CardList, Vec<usize>, std::sync::Arc<BulkSummary>)>,
     pool_fraction: f32,
     preview_fraction: f32,
     /// Whether the saved pane widths have been read, and whether a drag has changed them since.
@@ -230,6 +235,7 @@ impl CardViewTab {
             split_drag: HashMap::new(),
             image_files: ImageFileInfoCache::default(),
             cards_checked: CardList::default(),
+            bulk_summary: None,
         }
     }
 
@@ -282,6 +288,12 @@ impl CardViewTab {
         if !model.game.cards().is_empty() {
             self.select_only(Some(model.card_keys.key(0)));
         }
+    }
+
+    /// Development hook: selects every card.
+    pub fn select_all_for_development(&mut self, model: &EditorModel) {
+        self.selected_keys = (0..model.game.cards().len()).map(|index| model.card_keys.key(index)).collect();
+        self.anchor = self.selected_keys.iter().next().copied();
     }
 
     /// The pane widths the user last chose, kept in the app settings.
@@ -846,6 +858,7 @@ impl CardViewTab {
         game: &GameDefinition,
         id_prefix: &str,
         is_on: &dyn Fn(&str, &str) -> bool,
+        is_partial: &dyn Fn(&str, &str) -> bool,
         toggles: &mut Vec<(String, String, bool)>,
         x: f32,
         mut y: f32,
@@ -878,7 +891,9 @@ impl CardViewTab {
                 let mut flow = Flow::new(x, y, width, CHIP_HEIGHT, 8.0);
                 for (tag_index, tag) in group.tags.iter().enumerate() {
                     let selected = is_on(&group.name, tag);
-                    let chip_width = frame.chip_width(tag, selected, false);
+                    // A tag only some of the selected cards have shows a dash instead of a check.
+                    let partial = !selected && is_partial(&group.name, tag);
+                    let chip_width = frame.chip_width(tag, selected, partial);
                     let (chip_x, chip_y) = flow.place(chip_width);
                     let chip_id = format!("{id_prefix}:tag:{}:{}", group.id, tag_index + 1);
                     let (clicked, _) = frame.chip(
@@ -886,7 +901,12 @@ impl CardViewTab {
                         chip_x,
                         chip_y,
                         selected,
-                        &ChipOptions { id: Some(&chip_id), ..ChipOptions::default() },
+                        &ChipOptions {
+                            id: Some(&chip_id),
+                            icon: partial.then_some("remove"),
+                            tooltip: partial
+                                .then_some("Some of the selected cards have this tag. Click to give it to all."),
+                        },
                     );
                     if clicked {
                         toggles.push((group.name.clone(), tag.clone(), selected));
@@ -902,10 +922,23 @@ impl CardViewTab {
         for (group, tag, was_on) in toggles {
             if *was_on {
                 remove_tag(&mut card.types, group, tag);
-            } else {
+            } else if !card_has_tag(&card.types, group, tag) {
                 card.types.push(encode_tag_entry(group, tag));
             }
         }
+    }
+
+    /// What the selected cards have in common, worked out again only when the cards or the selection change.
+    fn bulk_summary(&mut self, model: &EditorModel, selected: &[usize]) -> std::sync::Arc<BulkSummary> {
+        if let Some((cards, indexes, summary)) = &self.bulk_summary
+            && cards == model.game.cards()
+            && indexes == selected
+        {
+            return summary.clone();
+        }
+        let summary = std::sync::Arc::new(BulkSummary::of(selected.iter().map(|&index| &model.game.cards()[index])));
+        self.bulk_summary = Some((model.game.cards().clone(), selected.to_vec(), summary.clone()));
+        summary
     }
 
     /// The bulk form for several selected cards: only fields that needn't be unique per card.
@@ -923,6 +956,8 @@ impl CardViewTab {
     ) {
         let palette = frame.palette();
         let representative = model.game.cards()[selected[0]].clone();
+        let summary = self.bulk_summary(model, selected);
+        let mixed = summary.mixed;
         let offset = frame.begin_scroll("cv:bulkform", x, y, width, height);
         let padding = 16.0;
         let (form_x, form_width) = (x + padding, width - 2.0 * padding);
@@ -965,7 +1000,8 @@ impl CardViewTab {
         if frame.button(&delete_label, form_x - 12.0, row_y, Some(delete_width), Some(36.0), &delete_options) {
             delete_selected = true;
         }
-        let hint = "The fields show the first selected card's values; changing one changes every selected card.";
+        let hint = "A field marked (mixed) differs between the selected cards and shows the first card's value. \
+                    Changing a field changes every selected card.";
         let hint_options = TextOptions::new()
             .width((form_width - delete_width - 4.0).max(0.0))
             .size(12.0)
@@ -983,7 +1019,11 @@ impl CardViewTab {
         };
 
         let has_sets = !model.game.sets.is_empty();
-        let options = DropdownOptions { label: Some("Orientation"), height: Some(44.0), ..DropdownOptions::default() };
+        let options = DropdownOptions {
+            label: Some(if mixed.orientation { "Orientation (mixed)" } else { "Orientation" }),
+            height: Some(44.0),
+            ..DropdownOptions::default()
+        };
         let orientation = frame.dropdown(
             "cv:bulk:orient",
             form_x,
@@ -997,7 +1037,11 @@ impl CardViewTab {
             apply(model, &|card| card.orientation = orientation);
         }
         if has_sets {
-            let options = DropdownOptions { label: Some("Set"), height: Some(44.0), ..DropdownOptions::default() };
+            let options = DropdownOptions {
+                label: Some(if mixed.set { "Set (mixed)" } else { "Set" }),
+                height: Some(44.0),
+                ..DropdownOptions::default()
+            };
             let set_id = frame.dropdown(
                 "cv:bulk:set",
                 form_x + half_width + GAP,
@@ -1014,7 +1058,11 @@ impl CardViewTab {
         row_y += 44.0 + GAP;
 
         let mut unique = representative.card_back_id.as_deref() == Some(UNIQUE_CARD_BACK_ID);
-        let options = DropdownOptions { label: Some("Card Back"), height: Some(44.0), ..DropdownOptions::default() };
+        let options = DropdownOptions {
+            label: Some(if mixed.card_back { "Card Back (mixed)" } else { "Card Back" }),
+            height: Some(44.0),
+            ..DropdownOptions::default()
+        };
         let back_id = frame.dropdown(
             "cv:bulk:back",
             form_x,
@@ -1029,8 +1077,11 @@ impl CardViewTab {
             apply(model, &|card| card.card_back_id = back_id.clone());
         }
         if unique {
-            let options =
-                DropdownOptions { label: Some("Back Orientation"), height: Some(44.0), ..DropdownOptions::default() };
+            let options = DropdownOptions {
+                label: Some(if mixed.back_orientation { "Back Orientation (mixed)" } else { "Back Orientation" }),
+                height: Some(44.0),
+                ..DropdownOptions::default()
+            };
             let back_orientation = frame.dropdown(
                 "cv:bulk:backorient",
                 form_x + half_width + GAP,
@@ -1046,18 +1097,28 @@ impl CardViewTab {
         }
         row_y += 44.0;
 
-        let types = representative.types.clone();
-        let is_on = |group: &str, tag: &str| card_has_tag(&types, group, tag);
+        let is_on = |group: &str, tag: &str| summary.tag_presence(group, tag) == TagPresence::All;
+        let is_partial = |group: &str, tag: &str| summary.tag_presence(group, tag) == TagPresence::Some;
         let mut toggles = Vec::new();
         let game = model.game.clone();
-        row_y = self.draw_tag_sections(frame, &game, "cv:bulk", &is_on, &mut toggles, form_x, row_y, form_width);
+        row_y = self.draw_tag_sections(
+            frame,
+            &game,
+            "cv:bulk",
+            &is_on,
+            &is_partial,
+            &mut toggles,
+            form_x,
+            row_y,
+            form_width,
+        );
         if !toggles.is_empty() {
             apply(model, &|card| CardViewTab::apply_tag_toggles(card, &toggles));
         }
 
         let (unownable, toggle_height) = frame.toggle_row(
             "cv:bulk:unownable",
-            "Unownable",
+            if mixed.unownable { "Unownable (mixed)" } else { "Unownable" },
             Some("Always stays unowned on the table -- any player can interact with it"),
             form_x,
             row_y,
@@ -1071,7 +1132,7 @@ impl CardViewTab {
         row_y += toggle_height + padding;
         let (free, toggle_height) = frame.toggle_row(
             "cv:bulk:freecard",
-            "Free Card",
+            if mixed.free_card { "Free Card (mixed)" } else { "Free Card" },
             Some("On collection-mode servers, every player always has unlimited copies"),
             form_x,
             row_y,
@@ -1086,7 +1147,7 @@ impl CardViewTab {
         if model.game.has_scenarios {
             let (scenario, toggle_height) = frame.toggle_row(
                 "cv:bulk:scenariocard",
-                "Scenario Card",
+                if mixed.scenario_card { "Scenario Card (mixed)" } else { "Scenario Card" },
                 Some(
                     "Belongs to a scenario's card pool (Card Placement / Deck Builder) instead of the regular player \
                      card pool",
@@ -1331,7 +1392,8 @@ impl CardViewTab {
         let is_on = |group: &str, tag: &str| card_has_tag(&types, group, tag);
         let mut toggles = Vec::new();
         let game = model.game.clone();
-        row_y = self.draw_tag_sections(frame, &game, &id, &is_on, &mut toggles, form_x, row_y, form_width);
+        row_y =
+            self.draw_tag_sections(frame, &game, &id, &is_on, &|_, _| false, &mut toggles, form_x, row_y, form_width);
         CardViewTab::apply_tag_toggles(&mut changed, &toggles);
 
         let (unownable, toggle_height) = frame.toggle_row(

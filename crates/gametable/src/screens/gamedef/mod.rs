@@ -10,6 +10,7 @@
 
 pub mod autosave;
 pub mod board_zone_placement;
+pub mod bulk_mix;
 pub mod card_art_job;
 pub mod card_view_tab;
 pub mod common;
@@ -83,7 +84,8 @@ use self::history::UndoHistory;
 use self::import_wizard::{ImportWizard, WizardResponse};
 use self::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
 use self::problems::{
-    Problem, ProblemPage, Severity, download_failure_problems, find_missing_image_files, find_problems,
+    DownloadFailure, Problem, ProblemPage, Severity, download_failure_problems, find_missing_image_files,
+    find_problems,
 };
 use self::progress_tray::{TraySlot, mark_file_job};
 use self::renames::update_references_to_renamed_ids;
@@ -1340,7 +1342,7 @@ impl GameDefinitionEditor {
         if let Some((done, total)) = stopped_early {
             message.push_str(&format!(" Stopped after {done} of {total}; run the import again to fetch the rest."));
         }
-        let failed: Vec<(String, String, String)> = failures
+        let failed: Vec<DownloadFailure> = failures
             .iter()
             .map(|(item, outcome)| {
                 let file_name =
