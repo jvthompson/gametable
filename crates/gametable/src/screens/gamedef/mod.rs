@@ -82,7 +82,9 @@ use self::game_board_tab::GameBoardTab;
 use self::history::UndoHistory;
 use self::import_wizard::{ImportWizard, WizardResponse};
 use self::list_picker_dialog::{ListPickerDialog, PickerEntry, PickerResponse};
-use self::problems::{Problem, ProblemPage, Severity, find_missing_image_files, find_problems};
+use self::problems::{
+    Problem, ProblemPage, Severity, download_failure_problems, find_missing_image_files, find_problems,
+};
 use self::progress_tray::{TraySlot, mark_file_job};
 use self::renames::update_references_to_renamed_ids;
 use self::save_to_zip_dialog::SaveToZipFlow;
@@ -358,6 +360,8 @@ pub struct GameDefinitionEditor {
     problems: Vec<Problem>,
     /// Missing image files, found when the Problems page's check is run (it reads the disk).
     image_problems: Option<Vec<Problem>>,
+    /// Images the last import could not download, with the reasons.
+    download_problems: Vec<Problem>,
     settings_tab: SettingsTab,
     game_board_tab: GameBoardTab,
     zones_tab: ZonesTab,
@@ -411,6 +415,7 @@ impl GameDefinitionEditor {
             history: UndoHistory::new(game.clone()),
             problems: find_problems(&game),
             image_problems: None,
+            download_problems: Vec::new(),
             model: EditorModel { folder_path, game, card_keys },
             page: Page::Overview,
             rail_collapsed: None,
@@ -580,7 +585,7 @@ impl GameDefinitionEditor {
 
     /// Every problem known, the data ones and any missing image files.
     fn problem_count(&self) -> usize {
-        self.problems.len() + self.image_problems.as_ref().map_or(0, Vec::len)
+        self.problems.len() + self.download_problems.len() + self.image_problems.as_ref().map_or(0, Vec::len)
     }
 
     /// The rail's groups, each page with its item count where it has one.
@@ -1147,6 +1152,8 @@ impl GameDefinitionEditor {
             ProblemPage::CustomDice => Page::CustomDice,
             ProblemPage::Cards => Page::Cards,
             ProblemPage::Fields => Page::Fields,
+            ProblemPage::Sets => Page::Sets,
+            ProblemPage::Tags => Page::Tags,
             ProblemPage::Tokens => Page::Tokens,
             ProblemPage::CardBacks => Page::CardBacks,
         }
@@ -1187,6 +1194,8 @@ impl GameDefinitionEditor {
             };
             frame.ui.toast(message, None);
             self.image_problems = Some(found);
+            // The files were looked for just now: what an import could not fetch is among what is missing.
+            self.download_problems.clear();
         }
         let note = "Looks for the card, card back, board, token and glyph images in the game folder.";
         let note_options = TextOptions::new().size(12.0).middle_of(40.0).color(palette.on_surface_variant);
@@ -1199,6 +1208,7 @@ impl GameDefinitionEditor {
             row_y += 40.0;
         }
         let mut problems = self.problems.clone();
+        problems.extend(self.download_problems.clone());
         problems.extend(self.image_problems.clone().unwrap_or_default());
         for (index, problem) in problems.iter().enumerate() {
             let button_label = problem.page.label();
@@ -1288,6 +1298,7 @@ impl GameDefinitionEditor {
                 let mut message = format!("Imported: {}.", request.summary);
                 if !request.downloads.is_empty() {
                     message.push_str(&format!(" Downloading {} images...", request.downloads.len()));
+                    self.download_problems.clear();
                     self.import_download = Some(CardArtJob::start(request.downloads, "import-images", fetch_image));
                 }
                 frame.ui.toast(&format!("{message} Undo with Ctrl+Z."), None);
@@ -1329,6 +1340,16 @@ impl GameDefinitionEditor {
         if let Some((done, total)) = stopped_early {
             message.push_str(&format!(" Stopped after {done} of {total}; run the import again to fetch the rest."));
         }
+        let failed: Vec<(String, String, String)> = failures
+            .iter()
+            .map(|(item, outcome)| {
+                let file_name =
+                    item.destination.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                let reason = if let DownloadOutcome::Failed(reason) = outcome { reason.clone() } else { String::new() };
+                (file_name, item.url.clone(), reason)
+            })
+            .collect();
+        self.download_problems = download_failure_problems(&failed);
         self.image_problems = None;
         frame.ui.toast(&message, Some(10.0));
     }

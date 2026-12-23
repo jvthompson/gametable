@@ -1,9 +1,10 @@
 //! The Problems page: things in the game definition that will misbehave in play, found by
 //! looking at the data. Nothing here reads files, so it is cheap enough to run after every edit.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gametable_core::models::{FieldKind, GameDefinition, UNIQUE_CARD_BACK_ID, glyph_id_problem};
+use gametable_core::tag_match::parse_tag_entry;
 
 use crate::data::file_system::join_path;
 use crate::data::gamedef_ops::{cards_outside_sets, duplicate_id_groups};
@@ -30,6 +31,8 @@ pub enum ProblemPage {
     Tokens,
     CardBacks,
     Fields,
+    Sets,
+    Tags,
 }
 
 impl ProblemPage {
@@ -44,6 +47,8 @@ impl ProblemPage {
             ProblemPage::Tokens => "Go to Tokens",
             ProblemPage::CardBacks => "Go to Card Backs",
             ProblemPage::Fields => "Go to Fields",
+            ProblemPage::Sets => "Go to Sets",
+            ProblemPage::Tags => "Go to Tags",
         }
     }
 }
@@ -160,6 +165,78 @@ fn find_field_problems(game: &GameDefinition, found: &mut Vec<Problem>) {
     }
 }
 
+/// Card tags that no tag group lists. Such a tag still works, but it is not one of the group's tags (so it
+/// is not in the filters) and it is saved as text, not as the tag's id. Only for games that have tag groups.
+fn find_tag_problems(game: &GameDefinition, found: &mut Vec<Problem>) {
+    if game.tag_groups.is_empty() {
+        return;
+    }
+    let tags_by_group_name: HashMap<&str, HashSet<&str>> = game
+        .tag_groups
+        .iter()
+        .map(|group| (group.name.as_str(), group.tags.iter().map(String::as_str).collect()))
+        .collect();
+    let any_group_lists = |tag: &str| tags_by_group_name.values().any(|tags| tags.contains(tag));
+    let mut unknown: Vec<&str> = Vec::new();
+    let mut cards_with_unknown = 0;
+    for card in game.cards().iter() {
+        let mut has_unknown = false;
+        for entry in &card.types {
+            let (group, tag) = parse_tag_entry(entry);
+            let listed = match group {
+                Some(group) => tags_by_group_name.get(group).is_some_and(|tags| tags.contains(tag)),
+                None => any_group_lists(tag),
+            };
+            if !listed {
+                has_unknown = true;
+                if !unknown.contains(&entry.as_str()) && unknown.len() < 4 {
+                    unknown.push(entry.as_str());
+                }
+            }
+        }
+        cards_with_unknown += usize::from(has_unknown);
+    }
+    if cards_with_unknown > 0 {
+        found.push(problem(
+            Severity::Warning,
+            ProblemPage::Tags,
+            format!(
+                "{} a tag that no tag group lists (for example {}).",
+                plural(cards_with_unknown, "card has", "cards have"),
+                unknown.join(", ")
+            ),
+        ));
+    }
+}
+
+/// Problems for the images an import could not download: one line per reason, naming the first file.
+/// `failures` is (file name, address, reason).
+pub fn download_failure_problems(failures: &[(String, String, String)]) -> Vec<Problem> {
+    let mut by_reason: Vec<(&str, Vec<&(String, String, String)>)> = Vec::new();
+    for failure in failures {
+        match by_reason.iter_mut().find(|(reason, _)| *reason == failure.2) {
+            Some((_, group)) => group.push(failure),
+            None => by_reason.push((failure.2.as_str(), vec![failure])),
+        }
+    }
+    by_reason
+        .into_iter()
+        .map(|(reason, group)| {
+            let first = group[0];
+            problem(
+                Severity::Warning,
+                ProblemPage::Cards,
+                format!(
+                    "{} could not be downloaded: {reason} (for example {} from {}).",
+                    plural(group.len(), "card image", "card images"),
+                    first.0,
+                    first.1
+                ),
+            )
+        })
+        .collect()
+}
+
 /// Every problem in the game, errors first.
 pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
     let mut found = Vec::new();
@@ -241,6 +318,45 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
                     "Scenario \"{}\" has {} in its decks that no longer exist.",
                     scenario.name,
                     plural(missing_in_decks, "entry", "entries")
+                ),
+            ));
+        }
+    }
+
+    // Scenario ids: "Load Scenario" and the saved files go by them.
+    let mut seen_scenario_ids = HashSet::new();
+    let mut reported_scenario_ids = HashSet::new();
+    for scenario in &game.scenarios {
+        if !seen_scenario_ids.insert(scenario.id.as_str()) && reported_scenario_ids.insert(scenario.id.as_str()) {
+            found.push(problem(
+                Severity::Warning,
+                ProblemPage::Scenarios,
+                format!(
+                    "More than one scenario has the ID \"{}\", so only one of them can be told apart when loading.",
+                    scenario.id
+                ),
+            ));
+        }
+    }
+
+    // Sets: the cards of a set, its folder of art and its cards file all go by the set's ID.
+    let mut seen_set_ids = HashSet::new();
+    let mut reported_set_ids = HashSet::new();
+    for set in &game.sets {
+        if !seen_set_ids.insert(set.id.as_str()) && reported_set_ids.insert(set.id.as_str()) {
+            found.push(problem(
+                Severity::Error,
+                ProblemPage::Sets,
+                format!("More than one set has the ID \"{}\", so its cards would be saved into each of them.", set.id),
+            ));
+        }
+        if let Some(character) = set.id.chars().find(|character| "<>:\"/\\|?*".contains(*character)) {
+            found.push(problem(
+                Severity::Warning,
+                ProblemPage::Sets,
+                format!(
+                    "The set \"{}\" has an ID with \"{character}\" in it, which a folder name can't have, so its art and cards file can't be kept under that name.",
+                    set.name
                 ),
             ));
         }
@@ -333,6 +449,7 @@ pub fn find_problems(game: &GameDefinition) -> Vec<Problem> {
     }
 
     find_field_problems(game, &mut found);
+    find_tag_problems(game, &mut found);
 
     // Tokens.
     let unnamed = game.tokens.iter().filter(|token| token.display_name().trim().is_empty()).count();
@@ -442,6 +559,14 @@ pub fn find_missing_image_files(
         .filter(|name| in_folder("_tokens", name))
         .map(str::to_string)
         .collect();
+    let mut missing_tokens = missing_tokens;
+    for scenario in &game.scenarios {
+        for placement in &scenario.token_placements {
+            if in_folder("_tokens", &placement.image_path) && !missing_tokens.contains(&placement.image_path) {
+                missing_tokens.push(placement.image_path.clone());
+            }
+        }
+    }
     report(ProblemPage::Tokens, missing_tokens, "token image");
     let missing_glyphs: Vec<String> = game
         .custom_glyphs
@@ -587,6 +712,84 @@ mod tests {
             "{}",
             repeated[0].message
         );
+    }
+
+    #[test]
+    fn sets_and_scenarios_that_share_an_id_are_reported() {
+        use gametable_core::models::{GameSet, Scenario};
+        let mut game = game();
+        game.sets = vec![
+            GameSet { id: "a".into(), name: "A".into(), ..GameSet::default() },
+            GameSet { id: "a".into(), name: "A again".into(), ..GameSet::default() },
+            GameSet { id: "x/y".into(), name: "Slashed".into(), ..GameSet::default() },
+        ];
+        game.scenarios = vec![Scenario::new("s", "One"), Scenario::new("s", "Two")];
+        let problems = find_problems(&game);
+        let on =
+            |page: ProblemPage| -> Vec<&Problem> { problems.iter().filter(|problem| problem.page == page).collect() };
+        let sets = on(ProblemPage::Sets);
+        assert_eq!(sets.len(), 2, "{sets:?}");
+        assert!(sets[0].severity == Severity::Error && sets[0].message.contains("More than one set has the ID \"a\""));
+        assert!(sets[1].message.contains("\"/\" in it") && sets[1].message.contains("Slashed"), "{}", sets[1].message);
+        let scenarios = on(ProblemPage::Scenarios);
+        assert_eq!(scenarios.len(), 1);
+        assert!(scenarios[0].message.contains("More than one scenario has the ID \"s\""));
+    }
+
+    #[test]
+    fn tags_no_group_lists_are_reported_only_for_games_with_tag_groups() {
+        use gametable_core::models::TagGroup;
+        let mut tagged = card_with("a", &[]);
+        tagged.types = vec!["Rarity|Rare".into(), "Rarity|Gone".into(), "Cost|3".into(), "Rare".into()];
+        let mut plain = card_with("b", &[]);
+        plain.types = vec!["Rarity|Common".into()];
+        let mut game = game().with_cards(vec![tagged, plain]);
+        assert!(find_problems(&game).iter().all(|problem| problem.page != ProblemPage::Tags), "no groups, no check");
+
+        game.tag_groups =
+            vec![TagGroup { id: "r".into(), name: "Rarity".into(), tags: vec!["Rare".into(), "Common".into()] }];
+        let problems = find_problems(&game);
+        let tags: Vec<&Problem> = problems.iter().filter(|problem| problem.page == ProblemPage::Tags).collect();
+        assert_eq!(tags.len(), 1);
+        // Only the first card has tags nobody lists: Rarity|Gone and Cost|3 (the bare "Rare" matches a group's tag).
+        assert_eq!(tags[0].message, "1 card has a tag that no tag group lists (for example Rarity|Gone, Cost|3).");
+    }
+
+    #[test]
+    fn images_an_import_could_not_download_are_grouped_by_reason() {
+        let failures = vec![
+            ("a.png".to_string(), "https://x.test/a.png".to_string(), "HTTP 404".to_string()),
+            ("b.png".to_string(), "https://x.test/b.png".to_string(), "timed out".to_string()),
+            ("c.png".to_string(), "https://x.test/c.png".to_string(), "HTTP 404".to_string()),
+        ];
+        let problems = download_failure_problems(&failures);
+        assert_eq!(problems.len(), 2);
+        assert_eq!(
+            problems[0].message,
+            "2 card images could not be downloaded: HTTP 404 (for example a.png from https://x.test/a.png)."
+        );
+        assert!(problems[1].message.starts_with("1 card image could not be downloaded: timed out"));
+        assert!(
+            problems.iter().all(|problem| problem.page == ProblemPage::Cards && problem.severity == Severity::Warning)
+        );
+        assert!(download_failure_problems(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_scenarios_token_images_are_looked_for_in_the_tokens_folder() {
+        use gametable_core::models::{Scenario, ScenarioTokenPlacement};
+        let mut scenario = Scenario::new("s", "One");
+        scenario.token_placements = vec![
+            ScenarioTokenPlacement::new("here.png", 0.0, 0.0),
+            ScenarioTokenPlacement::new("gone.png", 0.0, 0.0),
+            ScenarioTokenPlacement::new("gone.png", 1.0, 1.0),
+        ];
+        let mut game = game();
+        game.scenarios = vec![scenario];
+        let problems = find_missing_image_files("folder", &game, |path| path.ends_with("here.png"));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].page, ProblemPage::Tokens);
+        assert!(problems[0].message.starts_with("1 token image is missing"), "{}", problems[0].message);
     }
 
     #[test]
