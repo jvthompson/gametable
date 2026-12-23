@@ -1701,6 +1701,12 @@ fix-unmatched-cards step), lobby and server screens, docked table panel, practic
   placement inspector and drag gate, practice-game undo, the Clippy cleanup) were merged into `main` and released with
   `tools/package.py --publish`. The live server (`192.168.1.119`) was redeployed first with `tools/deploy-server.ps1` (dry run, then
   the real run: tests passed, trial on port 51299 clean, backup `~/backups/20261222-204938`, all 14 games loaded).
+- 2026-12-23: **Release `v0.5.0+63`: the game format rework.** `gamedef-rework` was merged into `main` and released with
+  `tools/package.py --publish`. Games are saved in format 2 (manifest, per-set card files, per-scenario files, typed values and tag ids);
+  format 1 games still open and convert on their first editor save (a `gamedef.v1.json.bak` is kept). Protocol 7 -> 8: `gameData` is a
+  reference to the game the client already downloaded, so old clients cannot join new servers and the reverse. The live server
+  (`192.168.1.119`) was redeployed first with `tools/deploy-server.ps1` (dry run, then the real run: tests passed, trial on port 51299
+  clean, backup `~/backups/20261223-151947`, all 14 games loaded).
 
 ### Game format rework (branch `gamedef-rework`, started 2026-12-22)
 Plan: memory first, then typed fields (schema), then a JSON importer (with URL image downloads), then a v2 on-disk format
