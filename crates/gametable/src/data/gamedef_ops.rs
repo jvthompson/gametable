@@ -7,7 +7,6 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use gametable_core::json;
 use gametable_core::models::{CARD_BACK_FILE_SUFFIX, CardDefinition, CardList, GameDefinition, TagGroup};
 use gametable_core::tag_match::{encode_tag_entry, parse_tag_entry};
 use gametable_core::util::trim_lua_whitespace;
@@ -109,11 +108,10 @@ pub fn build_cards_from_image_folder(
         .collect()
 }
 
-/// `O.writeGameDefinition`: `gamedef.json` with a 2-space indent.
+/// `O.writeGameDefinition`: the game's files in the game folder (`gamedef.json` and, beside it, each
+/// set's cards and each scenario; see [`super::game_folder`]), written only where they changed.
 pub fn write_game_definition(folder_path: &str, game: &GameDefinition) -> Result<(), String> {
-    std::fs::create_dir_all(folder_path).map_err(|error| error.to_string())?;
-    let text = json::encode_indented(&game.to_json()).map_err(|error| error.to_string())?;
-    std::fs::write(join_path(&[folder_path, "gamedef.json"]), text).map_err(|error| error.to_string())
+    super::game_folder::write_game(folder_path, game).map(|_| ())
 }
 
 /// `O.validateGameId`: an id must work as a folder name.
@@ -132,9 +130,7 @@ pub fn validate_game_id(id: &str) -> Option<&'static str> {
 
 /// `O.loadGameDefFile`: loads a `gamedef.json` with its image paths left bare.
 pub fn load_game_definition_file(json_path: &str, folder_path: &str) -> Result<GameDefinition, String> {
-    let bytes = std::fs::read(json_path).map_err(|error| format!("{json_path}: {error}"))?;
-    let raw = json::decode_bytes(&bytes).map_err(|error| error.to_string())?;
-    let mut game = GameDefinition::from_json(&raw).map_err(|error| error.to_string())?;
+    let mut game = super::game_folder::read_game(json_path)?;
     game.folder_path = Some(folder_path.to_string());
     Ok(game)
 }
@@ -143,9 +139,11 @@ pub fn load_game_definition_file(json_path: &str, folder_path: &str) -> Result<G
 /// is the package (so the entry screen can offer to extract it).
 pub fn load_packaged_game_definition(package_path: &str) -> Result<GameDefinition, String> {
     let archive = gametable_core::game_archive::open_game_archive(Path::new(package_path))?;
-    let bytes = archive.game_definition_bytes()?;
-    let raw = json::decode_bytes(&bytes).map_err(|error| error.to_string())?;
-    let mut game = GameDefinition::from_json(&raw).map_err(|error| error.to_string())?;
+    let definition_path = archive
+        .game_definition_path()
+        .ok_or_else(|| format!("No gamedef.json found inside {package_path}."))?
+        .to_string();
+    let mut game = super::game_folder::read_game(&join_path(&[package_path, &definition_path]))?;
     game.folder_path = Some(package_path.to_string());
     Ok(game)
 }
@@ -386,7 +384,10 @@ mod tests {
         let games = scan_game_library(&root_text).unwrap();
         assert_eq!(games.iter().map(|game| game.id.as_str()).collect::<Vec<_>>(), ["newgame"]);
         let written = std::fs::read_to_string(root.join("newgame").join("gamedef.json")).unwrap();
-        assert_eq!(written, "{\n  \"id\": \"newgame\",\n  \"name\": \"newgame\",\n  \"cards\": []\n}");
+        assert_eq!(
+            written,
+            "{\n  \"formatVersion\": 2,\n  \"id\": \"newgame\",\n  \"name\": \"newgame\",\n  \"cards\": []\n}"
+        );
         assert_eq!(scan_game_library(&join_path(&[&root_text, "missing"])).unwrap(), Vec::new());
         std::fs::remove_dir_all(&root).unwrap();
     }

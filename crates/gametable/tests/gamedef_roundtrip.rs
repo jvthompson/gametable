@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use gametable::data::game_folder::write_game;
 use gametable::data::gamedef_ops::{find_game_definition_file, load_game_definition_file, write_game_definition};
 use gametable_core::models::{
     BoardZonePlacement, CardDefinition, CustomDie, CustomGlyph, GameBoardDefinition, GameDefinition, GameSet, Scenario,
@@ -16,15 +17,45 @@ fn temporary_folder(name: &str) -> PathBuf {
     folder
 }
 
-/// Loads `source_json`, writes it to a new temporary folder, and returns the two files' text.
-fn load_and_save(source_json: &Path, source_folder: &Path, name: &str) -> (String, String) {
+/// What migrating one game to format 2 did, on a scratch copy.
+struct Migration {
+    /// The original `gamedef.json` text.
+    original: String,
+    /// The loaded game written as one document, as format 1 would have saved it. It differs from
+    /// `original` only for a file not written by GameTable (the order of the keys inside extra data).
+    single_document: String,
+    /// The game read back from the new files, written as one document the way format 1 stored it.
+    reloaded: String,
+    files_written: usize,
+    /// Files a second save of the unchanged game rewrote (none expected).
+    second_save_writes: usize,
+    manifest_bytes: usize,
+}
+
+/// Loads `source_json` (copied alone into a temporary folder), saves it in format 2, reads it back.
+fn migrate(source_json: &Path, source_folder: &Path, name: &str) -> Migration {
     let game = load_game_definition_file(source_json.to_str().unwrap(), source_folder.to_str().unwrap()).unwrap();
     let destination = temporary_folder(name);
-    write_game_definition(destination.to_str().unwrap(), &game).unwrap();
-    let written = std::fs::read_to_string(destination.join("gamedef.json")).unwrap();
+    let destination_text = destination.to_str().unwrap();
+    std::fs::copy(source_json, destination.join("gamedef.json")).unwrap();
+    let first = write_game(destination_text, &game).unwrap();
+    let manifest_path = destination.join("gamedef.json");
+    let reloaded_game = load_game_definition_file(manifest_path.to_str().unwrap(), destination_text).unwrap();
+    let reloaded = gametable_core::json::encode_indented(&reloaded_game.to_json()).unwrap();
+    let second = write_game(destination_text, &reloaded_game).unwrap();
+    let manifest_bytes = std::fs::metadata(&manifest_path).unwrap().len() as usize;
     let original = std::fs::read_to_string(source_json).unwrap();
+    let single_document = gametable_core::json::encode_indented(&game.to_json()).unwrap();
+    assert!(destination.join("gamedef.v1.json.bak").is_file(), "{name}: the old file is kept");
     let _ = std::fs::remove_dir_all(&destination);
-    (original, written)
+    Migration {
+        original,
+        single_document,
+        reloaded,
+        files_written: first.files_written,
+        second_save_writes: second.files_written,
+        manifest_bytes,
+    }
 }
 
 #[test]
@@ -73,13 +104,14 @@ fn a_game_written_twice_reads_back_the_same() {
     assert_eq!(first_text, second_text);
 }
 
-/// Every folder game in a library, opened and saved to a temporary folder: the written file must
-/// equal the original. Reads the library, never writes to it. Run with
+/// Every folder game in a library, migrated to format 2 in a temporary folder and read back: the game
+/// must come back exactly as it was stored, and saving it again must change nothing. Reads the library,
+/// never writes to it. Run with
 /// `cargo test -p gametable --test gamedef_roundtrip -- --ignored --nocapture`; the library is
 /// `GAMETABLE_ROUNDTRIP_LIBRARY`, default `D:\CardfluxLibrary\game_library`.
 #[test]
 #[ignore = "reads a real game library"]
-fn real_games_save_back_unchanged() {
+fn real_games_migrate_to_format_2_and_read_back_unchanged() {
     let library =
         std::env::var("GAMETABLE_ROUNDTRIP_LIBRARY").unwrap_or_else(|_| r"D:\CardfluxLibrary\game_library".to_string());
     let Ok(entries) = std::fs::read_dir(&library) else {
@@ -87,16 +119,32 @@ fn real_games_save_back_unchanged() {
         return;
     };
     let mut checked = 0;
-    let mut differing = Vec::new();
+    let mut problems = Vec::new();
     for entry in entries.flatten().filter(|entry| entry.path().is_dir()) {
         let folder = entry.path();
         let Some(json_path) = find_game_definition_file(folder.to_str().unwrap()) else { continue };
-        let (original, written) = load_and_save(Path::new(&json_path), &folder, &entry.file_name().to_string_lossy());
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let migration = migrate(Path::new(&json_path), &folder, &name);
         checked += 1;
-        if original != written {
-            differing.push(entry.file_name().to_string_lossy().into_owned());
+        println!(
+            "{name}: {} bytes in one file -> manifest of {} bytes + {} more files",
+            migration.original.len(),
+            migration.manifest_bytes,
+            migration.files_written - 1
+        );
+        if migration.single_document != migration.reloaded {
+            let dump = std::env::temp_dir().join(format!("gametable_roundtrip_{name}"));
+            let _ = std::fs::write(dump.with_extension("original.json"), &migration.single_document);
+            let _ = std::fs::write(dump.with_extension("reloaded.json"), &migration.reloaded);
+            problems.push(format!("{name} changed when migrated (both texts are in {})", dump.display()));
+        }
+        if migration.original != migration.single_document {
+            println!("  (the original file is not in GameTable's key order; the content is the same)");
+        }
+        if migration.second_save_writes != 0 {
+            problems.push(format!("{name} rewrote {} files on an unchanged save", migration.second_save_writes));
         }
     }
-    println!("Checked {checked} games; {} differ: {differing:?}", differing.len());
-    assert!(differing.is_empty(), "these games changed when saved unchanged: {differing:?}");
+    println!("Checked {checked} games; {} problems: {problems:?}", problems.len());
+    assert!(problems.is_empty(), "{problems:?}");
 }

@@ -22,7 +22,7 @@ Status legend: `[ ]` not started · `[~]` in progress · `[x]` done and tested
 - All data files are plain JSON (plus images, Markdown, PDF). No game definition contains code; no Lua interpreter is needed.
 - The server is Go (`cardflux-love/server/`, ~5.3k LOC) and runs the client's Lua rules engine in gopher-lua. It is fully
   authoritative. In Rust the rules engine is the shared `gametable-core` crate.
-- Wire format: newline-delimited JSON `{"type","payload"}` over plain TCP, default port 51234, protocol version 7,
+- Wire format: newline-delimited JSON `{"type","payload"}` over plain TCP, default port 51234, protocol version 8 (7 until the format 2 change),
   full-state snapshots filtered per recipient (no deltas).
 - No undo/redo, touch, joystick, IME composition, localization, or card-database web APIs.
 
@@ -1770,5 +1770,27 @@ reader keeps existing games opening.
         chains from presets or saved profiles are kept but shown as unchanged extras; image download progress shows in the tray, failures are
         summarised in a toast (not yet listed on the Problems page; "Check image files" finds what is still missing).
 - [ ] Stage 4: format v2 (manifest + per-set and per-scenario files, tag ids, faces, deck rules), wire and server
-- [ ] Stage 5: docs and release
+  - [x] 4a: file layout. `gamedef.json` becomes a manifest (`"formatVersion": 2`, everything but cards and scenario bodies, plus an index:
+        `sets[]` with `cardCount` and `file`, `scenarios[]` as `{id, name, file}`); cards live in `<setId>/cards.json` beside the art (a
+        set-less game's in `cards.json`; an empty list stays inline), each scenario in `_scenarios/<id>.json`. The cut is made on the game's
+        single-document JSON (`gametable-core/src/game_format.rs`: `split_game` / `assemble_game`, no file access), so the in-memory model, the
+        wire (`gameData`) and autosave drafts are unchanged and the pieces always reassemble to exactly the old document. A file without
+        `formatVersion` is format 1 and is read forever; a newer version is refused with a clear message; paths in a manifest that leave the
+        game folder are rejected.
+  - [x] 4b: client I/O (`data/game_folder.rs`): `read_game` (loose folder or `.gamedef` package, any format), `write_game` (writes only files whose
+        bytes changed, atomic temp-file rename, manifest last, removes the set and scenario files the game no longer lists but never art or
+        other files, keeps the first format 1 `gamedef.json` as `gamedef.v1.json.bak`). The game loader, editor open/save, library scan and
+        Convert to WebP all go through it; the editor's save toast says when a game was converted. The library cache's stamp now includes
+        each set's `cards.json` and the scenario files (an edit that leaves `gamedef.json` alone still reloads). Packages skip `.bak`.
+  - [x] 4c: server (`gametable-server/src/games.rs`): scan reads set and scenario files from the folder or package, the manifest lists every
+        file (so clients download them like any asset), a room start assembles the game; protocol 7 -> 8 so an old build says so instead of
+        misreading a format 2 game. Test: format 2 folder scan, missing set file reported by name.
+  - [x] Check against real data (ignored `gamedef_roundtrip::real_games_migrate_to_format_2_and_read_back_unchanged`, scratch copies of
+        gamedef.json only): all 12 games in the library (ahlcg 5.2 MB -> 45 KB manifest + 103 files) read back identical, a second save
+        writes nothing. End to end: `gametable-server` on a scratch copy of `hack` converted with `examples/gamedef_convert.rs`, then
+        `server_interop` passes every check (download of 631 files, 619 cards, room start, packs, trade).
+  - [ ] 4d (not started; each needs a decision, they change what the engine sees): tag ids instead of `"Group|Tag"` strings, `faces` for
+        two-sided cards (replacing `backText`/`backName`), typed values stored as numbers/booleans in `cards.json`, declarative deck rules,
+        lazy loading of set and scenario bodies, and the editor saving only the sets that were edited (the writer already skips unchanged files).
+- [ ] Stage 5: docs and release (`docs/GAME_FORMAT.md` written with 4a)
 

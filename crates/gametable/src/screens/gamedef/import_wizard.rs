@@ -25,7 +25,8 @@ use crate::ui::text_field::TextFieldOptions;
 use crate::ui::theme::{Weight, fixed};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, Choice, ToggleOptions};
 
-const SOURCE_FILTERS: &[FileFilter] = &[FileFilter { name: "JSON, JSON Lines, NDJSON", extensions: &["json", "jsonl", "ndjson"] }];
+const SOURCE_FILTERS: &[FileFilter] =
+    &[FileFilter { name: "JSON, JSON Lines, NDJSON", extensions: &["json", "jsonl", "ndjson"] }];
 /// Files bigger than this are refused: the whole file is read and decoded at once.
 const MAX_SOURCE_BYTES: u64 = 250 * 1024 * 1024;
 const PROFILE_FOLDER: &str = "_import";

@@ -1,0 +1,82 @@
+# GameTable game format
+
+A game is a folder (or a `.gamedef` package, which is that folder zipped). This describes **format 2**,
+written by GameTable since the game-format rework. Format 1 (one big `gamedef.json`) is still read, and a
+game in it is converted the first time the Game Definition Editor saves it.
+
+## Layout
+
+```text
+<game id>/
+  gamedef.json                  the manifest (below)
+  gamedef.v1.json.bak           the old single-file gamedef.json, kept when a format 1 game is converted
+  <setId>/cards.json            the cards of one set
+  <setId>/<card art>            the art of that set (jpg, png, webp)
+  cards.json                    the cards of a game that has no sets (empty lists stay in the manifest)
+  _scenarios/<scenarioId>.json  one scenario each
+  _decks/  _tokens/  _documents/  ...  as before
+```
+
+A set folder is self-contained: drop one in, replace it, or delete it, and the manifest is the only other
+thing to touch. Set and scenario ids that are not valid file names (`/ \ : * ? " < > |`, leading or trailing
+dots) are written with `_` in their place; the manifest's `file` says where each one is.
+
+## `gamedef.json` (the manifest)
+
+The same fields as format 1 (`id`, `name`, `zones`, `tagGroups`, `fieldSchema`, `cardBacks`, `gameBoards`,
+`tokens`, `customDice`, ...), with these differences:
+
+| field | format 1 | format 2 |
+|---|---|---|
+| `formatVersion` | absent | `2`, first in the file |
+| `sets[]` | `{id, name, packSettings, cards: [...]}` | `{id, name, packSettings, cardCount, file}`; `file` is `<setId>/cards.json` |
+| `cards` (game without sets) | the list | `"cardsFile": "cards.json"`, or an empty `"cards": []` inline |
+| `scenarios[]` | the whole scenarios | `{id, name, file}`; `file` is `_scenarios/<id>.json` |
+
+`cardCount` is for people and tools reading the manifest; the file's own list is the truth.
+
+## `<setId>/cards.json`
+
+```json
+{ "cards": [ { "id": "hack_001", "cardTitle": "...", "imagePath": "hack_001.webp", "types": ["Rarity|Rare"],
+               "extraFields": { "cost": "3" } } ] }
+```
+
+Cards are written as in format 1 without `setId` (the file's set is the set). Image paths stay bare file
+names, relative to the set's folder.
+
+## `_scenarios/<id>.json`
+
+One scenario, exactly as it was written inside the single file (`id`, `name`, `zones`, `placements`, ...).
+
+## Rules for readers
+
+- A `gamedef.json` without `formatVersion` is format 1: read it as a single document.
+- A `formatVersion` newer than the reader knows is refused; do not guess.
+- A `file` path must stay inside the game folder: relative, `/` separators, no `..`, no drive or leading `/`.
+- Reassembling a game (manifest plus the files it lists) gives exactly the format 1 document; both the
+  network protocol (`gameData`) and the editor's autosave drafts still carry that single document.
+
+## Writing (what the editor does)
+
+1. Cut the game into files (`gametable_core::game_format::split_game`).
+2. Write each set and scenario file only if its bytes changed, through a temporary file renamed into place.
+3. Write the manifest last, so an interrupted save leaves the old manifest pointing at files that exist.
+4. Remove files the previous manifest listed that the new one does not (an emptied folder goes with its file;
+   art and anything else is never touched).
+5. If the folder held a format 1 file, copy it to `gamedef.v1.json.bak` first, unless a backup is already there.
+
+`cargo run -p gametable --example gamedef_convert -- <game folder>` does the conversion from the command line.
+
+## Server and sync
+
+The server lists every `.json` of the game in its download manifest, so clients fetch the set and scenario
+files like any other asset, and its manifest hash changes when any of them does. The protocol version
+went from 7 to 8 with this format: an older build refuses to join with a message instead of misreading a
+format 2 game.
+
+## Not in format 2 yet
+
+Tag ids (tags are still `"Group|Tag"` strings), a `faces` list for two-sided cards, typed values stored as
+numbers and booleans, deck rules in the manifest, and loading set or scenario files only when opened. See
+the Stage 4 notes in `PORT_PLAN.md`.

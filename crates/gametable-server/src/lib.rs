@@ -1,5 +1,5 @@
 //! GameTable lobby server. Port of the Go `cardflux-server`: accounts, chat, rooms running the
-//! shared rules engine, decks, collections and administration, over protocol v7.
+//! shared rules engine, decks, collections and administration, over protocol v8.
 
 pub mod connection;
 pub mod games;

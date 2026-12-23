@@ -48,10 +48,11 @@ use crate::app::{Frame, Screen, ScreenCommand};
 use crate::data::file_system::{base_name, join_path, parent_folder};
 use crate::data::game_extract::{GameExtractJob, extraction_folder};
 use crate::data::game_files::is_packaged_game_folder;
+use crate::data::game_folder::write_game;
 use crate::data::game_package::game_package_path;
 use crate::data::gamedef_ops::{
     cards_outside_sets, create_game_definition, find_game_definition_file, load_game_definition_file,
-    scan_game_library, validate_game_id, write_game_definition,
+    scan_game_library, validate_game_id,
 };
 use crate::data::image_download::{DownloadItem, DownloadOutcome, fetch_image};
 use crate::data::image_resolver::clear_existence_cache;
@@ -68,6 +69,7 @@ use crate::ui::overlays::{
 use crate::ui::text_field::{TextFieldOptions, text_field_height};
 use crate::ui::theme::{Weight, with_alpha};
 use crate::ui::widgets::{ButtonOptions, ButtonVariant, IconButtonOptions};
+use gametable_core::game_format::FORMAT_1_BACKUP_FILE_NAME;
 
 use self::card_art_job::CardArtJob;
 use self::card_view_tab::CardViewTab;
@@ -667,16 +669,24 @@ impl GameDefinitionEditor {
     }
 
     fn write(&mut self, frame: &mut Frame) {
-        let result = write_game_definition(&self.model.folder_path, &self.model.game);
+        let result = write_game(&self.model.folder_path, &self.model.game);
         clear_existence_cache();
         match result {
-            Ok(()) => {
+            Ok(report) => {
                 self.saved_game = self.model.game.clone();
                 self.save_count += 1;
                 self.unsaved_checked_at = f64::NEG_INFINITY;
                 self.draft_dirty = false;
                 autosave::delete_draft(frame.paths.save_folder(), &self.model.folder_path);
-                frame.ui.toast(&format!("Saved to {}", self.model.folder_path), None)
+                let message = if report.converted_from_format_1 {
+                    format!(
+                        "Saved to {}. This game now uses the newer file layout (cards in a file per set, a file per scenario); the old gamedef.json is kept as {FORMAT_1_BACKUP_FILE_NAME}.",
+                        self.model.folder_path
+                    )
+                } else {
+                    format!("Saved to {}", self.model.folder_path)
+                };
+                frame.ui.toast(&message, None)
             }
             Err(error) => frame.ui.toast(&format!("Could not save: {error}"), None),
         }
