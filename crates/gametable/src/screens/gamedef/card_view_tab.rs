@@ -257,16 +257,7 @@ impl CardViewTab {
 
     /// The filtered cards as (index, key), in the filter's order.
     fn visible(&self, model: &EditorModel) -> Vec<(usize, u64)> {
-        // `visible` returns references to cards, so each one's index is found by its address (every card
-        // has its own, and it stays put while the list is only read).
-        let index_of_card: HashMap<*const CardDefinition, usize> =
-            model.game.cards().iter().enumerate().map(|(index, card)| (card as *const CardDefinition, index)).collect();
-        self.filters
-            .visible(&model.game)
-            .into_iter()
-            .filter_map(|card| index_of_card.get(&(card as *const CardDefinition)).copied())
-            .map(|index| (index, model.card_keys.key(index)))
-            .collect()
+        self.filters.visible_indices(&model.game).iter().map(|&index| (index, model.card_keys.key(index))).collect()
     }
 
     /// Selected cards' indexes, in card list order.

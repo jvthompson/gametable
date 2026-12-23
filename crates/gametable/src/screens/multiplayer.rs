@@ -1030,6 +1030,22 @@ pub struct ServerGameContext {
     pub collection_mode: bool,
 }
 
+/// The game a `gameData` reference names, built from the copy this machine downloaded (`downloaded_hash` is
+/// that copy's manifest hash), or `None` when the copy is another game or another version of it.
+fn game_from_reference(
+    reference: &JsonValue,
+    downloaded_hash: Option<&str>,
+    downloaded_game: &GameDefinition,
+) -> Option<GameDefinition> {
+    let game_id = reference.get("id")?.as_str()?;
+    let manifest_hash = reference.get("manifestHash")?.as_str()?;
+    if downloaded_hash != Some(manifest_hash) || downloaded_game.id != game_id {
+        return None;
+    }
+    // The same game as the whole-game message would give, built from the downloaded copy.
+    Some(merge_local_image_paths(downloaded_game, downloaded_game))
+}
+
 /// The server room's chat for the table's chat panel.
 struct ServerRoomChat {
     server: SharedServer,
@@ -1144,6 +1160,15 @@ impl ClientGame {
         }
     }
 
+    /// The game a `gameData` reference names (`{"id", "manifestHash"}`), when the copy this machine
+    /// downloaded from the server is that very version.
+    fn game_named_by_reference(&self, reference: &JsonValue) -> Option<GameDefinition> {
+        let context = self.server.as_ref()?;
+        let game_id = reference.get("id")?.as_str()?;
+        let downloaded_hash = context.server.borrow().loaded_games.get(game_id).map(|(hash, _)| hash.clone());
+        game_from_reference(reference, downloaded_hash.as_deref(), &context.local_game)
+    }
+
     /// Uses this machine's own image paths for the host's game (none where a card is missing).
     fn resolve_local_images(&self, frame: &Frame, remote: GameDefinition) -> GameDefinition {
         if let Some(context) = &self.server {
@@ -1202,8 +1227,19 @@ impl ClientGame {
                 }
             }
             "gameData" => {
-                let Ok(game) = GameDefinition::from_json(payload) else { return };
-                let game = self.resolve_local_images(frame, game);
+                let game = if let Some(reference) = payload.get("gameRef") {
+                    match self.game_named_by_reference(reference) {
+                        Some(game) => game,
+                        None => {
+                            // Not the copy this machine downloaded: ask for the whole game.
+                            self.client.borrow_mut().send("requestGameData", JsonValue::Object(JsonObject::new()));
+                            return;
+                        }
+                    }
+                } else {
+                    let Ok(game) = GameDefinition::from_json(payload) else { return };
+                    self.resolve_local_images(frame, game)
+                };
                 if let Some(table) = &mut self.table {
                     table.replace_game(game.clone());
                 }
@@ -1419,5 +1455,36 @@ impl Screen for ClientGame {
         if let Some(table) = &mut self.table {
             table.key_pressed(frame, key, is_repeat);
         }
+    }
+}
+
+#[cfg(test)]
+mod game_reference_tests {
+    use super::*;
+    use gametable_core::json;
+    use gametable_core::models::CardDefinition;
+
+    fn downloaded_game() -> GameDefinition {
+        let mut game = GameDefinition::new("g", "G").with_cards(vec![CardDefinition::new("c1", "One")]);
+        game.cards_mut().get_mut(0).unwrap().image_path = Some("C:/cache/g/one.png".into());
+        game
+    }
+
+    #[test]
+    fn a_reference_to_the_downloaded_version_gives_the_downloaded_game() {
+        let reference = json::decode(r#"{"id":"g","manifestHash":"abc"}"#).unwrap();
+        let game = game_from_reference(&reference, Some("abc"), &downloaded_game()).expect("the same version");
+        assert_eq!(game.cards()[0].image_path.as_deref(), Some("C:/cache/g/one.png"));
+        assert_eq!(game.cards().len(), 1);
+    }
+
+    #[test]
+    fn another_version_another_game_or_nothing_downloaded_asks_for_the_whole_game() {
+        let reference = json::decode(r#"{"id":"g","manifestHash":"abc"}"#).unwrap();
+        assert!(game_from_reference(&reference, Some("old"), &downloaded_game()).is_none());
+        assert!(game_from_reference(&reference, None, &downloaded_game()).is_none());
+        let other = json::decode(r#"{"id":"h","manifestHash":"abc"}"#).unwrap();
+        assert!(game_from_reference(&other, Some("abc"), &downloaded_game()).is_none());
+        assert!(game_from_reference(&json::decode("{}").unwrap(), Some("abc"), &downloaded_game()).is_none());
     }
 }

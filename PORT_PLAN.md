@@ -1802,5 +1802,14 @@ reader keeps existing games opening.
   - [ ] 4d-3 (not started; each needs a decision, they change what the engine sees): `faces` for two-sided cards (replacing
         `backText`/`backName`), declarative deck rules, lazy loading of set and scenario bodies, and the editor saving only the sets that were
         edited (the writer already skips unchanged files).
+  - [x] Large games (a 31,504-card test game made from swdestiny, 264 sets, 22 MB single file; `examples/filter_speed.rs`,
+        `gamedef_memory`): client load 315 ms and 38 MB (release), server 93 MB with it loaded, an undo step 0.4 MB, so no lazy loading
+        needed yet (it would touch the 272 places that read the whole card list; revisit past ~100K cards). Two costs did grow with the game
+        and are fixed: (1) the card list filtered and sorted every card on every frame it was drawn (56-97 ms per frame in a debug build,
+        7-19 ms release); `CardFilterState::visible_indices` now keeps its answer until the cards, tags, sets, fields or choices change (0.27 ms
+        per frame; typing in the search box still pays one pass per change); (2) a server room sent every player the whole game in `gameData`
+        (13.5 MB for 31.5K cards) although they had downloaded it: it now sends `{"gameRef": {"id", "manifestHash"}}`, the client uses its
+        downloaded copy when the hash matches and otherwise sends `requestGameData` and gets the whole game (peer-hosted games and spectators
+        still get the whole game). Protocol stays 8 (not released yet).
 - [ ] Stage 5: docs and release (`docs/GAME_FORMAT.md` written with 4a)
 

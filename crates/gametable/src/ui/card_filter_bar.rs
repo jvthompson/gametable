@@ -3,11 +3,12 @@
 //! (see `gametable_core::card_filters`). Port of `src/ui/kit/card_filter_bar.lua`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use gametable_core::card_filters::{
     CardFilterSelection, CardSortOrder, card_matches_filters, sort_card_definitions_with_fields,
 };
-use gametable_core::models::{CardDefinition, GameDefinition};
+use gametable_core::models::{CardDefinition, CardList, FieldDefinition, GameDefinition, GameSet, TagGroup};
 
 use crate::app::Frame;
 use crate::graphics::draw_list::Color;
@@ -26,6 +27,45 @@ pub struct CardFilterState {
     pub query: String,
     /// `"set"`, `"name"`, a tag group id, or `None` for the game's order.
     pub sort_key: Option<String>,
+    /// The last answer of [`visible_indices`](Self::visible_indices). Never takes part in equality.
+    cache: VisibleCache,
+}
+
+/// What a list showed last time and what it was worked out from, so a list that is drawn every frame is
+/// only filtered again when the game or the choices change.
+#[derive(Debug, Default)]
+struct VisibleCache(Mutex<Option<CachedVisible>>);
+
+#[derive(Debug)]
+struct CachedVisible {
+    cards: CardList,
+    tag_groups: Vec<TagGroup>,
+    sets: Vec<GameSet>,
+    field_schema: Vec<FieldDefinition>,
+    choices: ChoiceKey,
+    indices: Arc<Vec<usize>>,
+}
+
+/// The filter choices an answer was worked out for.
+#[derive(Debug, Clone, PartialEq)]
+struct ChoiceKey {
+    selected: HashMap<String, HashSet<String>>,
+    excluded: HashMap<String, HashSet<String>>,
+    sets: HashSet<String>,
+    query: String,
+    sort_key: Option<String>,
+}
+
+impl Clone for VisibleCache {
+    fn clone(&self) -> Self {
+        VisibleCache::default()
+    }
+}
+
+impl PartialEq for VisibleCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 impl CardFilterState {
@@ -50,8 +90,54 @@ impl CardFilterState {
             || self.excluded.values().any(|tags| !tags.is_empty())
     }
 
+    fn choices(&self) -> ChoiceKey {
+        ChoiceKey {
+            selected: self.selected.clone(),
+            excluded: self.excluded.clone(),
+            sets: self.sets.clone(),
+            query: self.query.clone(),
+            sort_key: self.sort_key.clone(),
+        }
+    }
+
     /// The game's cards that pass the filters, in the chosen order.
     pub fn visible<'game>(&self, game: &'game GameDefinition) -> Vec<&'game CardDefinition> {
+        self.visible_indices(game).iter().map(|&index| &game.cards()[index]).collect()
+    }
+
+    /// Where the cards that pass the filters are in the game's card list, in the chosen order. The answer
+    /// is kept until the cards, the game's tags, sets or fields, or the choices change, so asking for it on
+    /// every frame costs only the comparison.
+    pub fn visible_indices(&self, game: &GameDefinition) -> Arc<Vec<usize>> {
+        let choices = self.choices();
+        let mut cache = self.cache.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cached) = cache.as_ref()
+            && cached.choices == choices
+            && &cached.cards == game.cards()
+            && cached.tag_groups == game.tag_groups
+            && cached.sets == game.sets
+            && cached.field_schema == game.field_schema
+        {
+            return cached.indices.clone();
+        }
+        let cards: Vec<&CardDefinition> = self.filter_and_sort(game);
+        let index_of_card: HashMap<*const CardDefinition, usize> =
+            game.cards().iter().enumerate().map(|(index, card)| (card as *const CardDefinition, index)).collect();
+        let indices: Arc<Vec<usize>> = Arc::new(
+            cards.into_iter().filter_map(|card| index_of_card.get(&(card as *const CardDefinition)).copied()).collect(),
+        );
+        *cache = Some(CachedVisible {
+            cards: game.cards().clone(),
+            tag_groups: game.tag_groups.clone(),
+            sets: game.sets.clone(),
+            field_schema: game.field_schema.clone(),
+            choices,
+            indices: indices.clone(),
+        });
+        indices
+    }
+
+    fn filter_and_sort<'game>(&self, game: &'game GameDefinition) -> Vec<&'game CardDefinition> {
         let selection = CardFilterSelection {
             included_tags_by_group_id: self.selected.clone(),
             excluded_tags_by_group_id: self.excluded.clone(),
@@ -318,5 +404,36 @@ mod tests {
         state.clear(&game);
         assert!(!state.is_filtered());
         assert_eq!(state.query, "zzz", "clear leaves the search alone");
+    }
+
+    #[test]
+    fn the_filtered_list_is_kept_until_the_cards_or_the_choices_change() {
+        let mut game = game();
+        let mut state = CardFilterState::new(&game);
+        state.sort_key = Some("name".into());
+        let first = state.visible_indices(&game);
+        assert_eq!(*first, [0, 1]);
+        assert!(Arc::ptr_eq(&first, &state.visible_indices(&game)), "asked again, it is not worked out again");
+        assert!(!Arc::ptr_eq(&first, &state.clone().visible_indices(&game)), "a copy of the choices starts afresh");
+
+        // A card edited in place (as the editor does) is noticed.
+        game.cards_mut().get_mut(0).unwrap().card_title = "Zulu".into();
+        let after_edit = state.visible_indices(&game);
+        assert_eq!(*after_edit, [1, 0], "sorted by name, Zulu is now last");
+        assert_eq!(
+            state.visible(&game).iter().map(|card| card.card_title.as_str()).collect::<Vec<_>>(),
+            ["Beta", "Zulu"]
+        );
+
+        // So are a new card, a changed choice, and a changed tag list.
+        game.cards_mut().push(CardDefinition::new("c3", "Alpha"));
+        assert_eq!(*state.visible_indices(&game), [2, 1, 0]);
+        state.query = "alp".into();
+        assert_eq!(*state.visible_indices(&game), [2]);
+        state.query.clear();
+        state.selected.get_mut("type").unwrap().insert("Hero".into());
+        assert_eq!(*state.visible_indices(&game), [0]);
+        game.tag_groups[0].tags.clear();
+        assert_eq!(state.visible_indices(&game).len(), 1, "the group still lists the cards that have the tag");
     }
 }

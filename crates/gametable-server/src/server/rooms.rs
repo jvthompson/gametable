@@ -261,6 +261,8 @@ impl HostTransport for RoomTransport<'_> {
 struct GameStartPlan {
     /// The whole game as one JSON document.
     definition: JsonValue,
+    /// The game's manifest hash, which tells a client whether the copy it downloaded is this one.
+    manifest_hash: String,
     seats: Vec<Seat>,
     /// Zone id -> built-in deck JSON, for shared zones with a `deckName`.
     shared_deck_bytes: Vec<(String, Vec<u8>)>,
@@ -304,10 +306,11 @@ impl RoomGame {
             SessionEnvironment::system(),
         );
         let mut host = HostEngine::new(session, SERVER_PLAYER_ID, Some(plan.owner_id));
+        host.send_game_data_by_reference(&plan.manifest_hash);
         let (live_players, live_spectators) = runtime_members;
         let mut transport = RoomTransport { seated_players: &seated_players, live_players, live_spectators };
         // Everyone already has the game from the lobby, but gameData moves a waiting client onto the table.
-        let game_data = host.game().to_json();
+        let game_data = host.game_data_payload();
         for player in &seated_players {
             transport.send_to(&player.id, "gameData", game_data.clone());
         }
@@ -819,7 +822,7 @@ impl Request<'_> {
         let Some(room_id) = self.owned_waiting_room_id(user) else { return };
         let server = self.server;
         let game_id = server.state().rooms.get(&room_id).map(|room| room.game_id.clone()).unwrap_or_default();
-        let (definition, shared_deck_bytes) = {
+        let (definition, manifest_hash, shared_deck_bytes) = {
             let library = server.library.read().unwrap();
             let Some(game) = library.game(&game_id) else {
                 drop(library);
@@ -840,7 +843,7 @@ impl Request<'_> {
                 }
             }
             match game.assemble_definition() {
-                Ok(definition) => (definition, shared_deck_bytes),
+                Ok(definition) => (definition, game.manifest_hash.clone(), shared_deck_bytes),
                 Err(error) => {
                     drop(library);
                     self.fail("noGame", &format!("The server could not read this game: {error}"));
@@ -873,6 +876,7 @@ impl Request<'_> {
                 .collect();
             let plan = GameStartPlan {
                 definition,
+                manifest_hash,
                 seats: room.seats.clone(),
                 shared_deck_bytes,
                 owner_id: room.owner_id.clone(),
